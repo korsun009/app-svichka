@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace CodexAccountSwitcher.Core;
@@ -64,5 +65,19 @@ internal sealed class WindowsStoreAppActivator : IAppActivator
         [PreserveSig]
         int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
             [MarshalAs(UnmanagedType.LPWStr)] string? arguments, uint options, out uint processId);
+    }
+}
+
+internal sealed class ExplorerStoreAppActivator : IAppActivator
+{
+    public void Activate(string aumid)
+    {
+        if (aumid != CodexAppIdentity.StoreAumid) throw new ArgumentException("Unexpected Codex package.", nameof(aumid));
+        using var shell = Process.Start(new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+            Arguments = $@"shell:AppsFolder\{aumid}",
+            UseShellExecute = true
+        });
     }
 }

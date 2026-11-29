@@ -31,8 +31,8 @@
       "version": "Версия {{version}}"
     },
     "sidebar": {
-      "codexRunning": "Codex запущен",
-      "codexStopped": "Codex не запущен",
+      "codexRunning": "Окно Codex открыто",
+      "codexStopped": "Окно Codex недоступно",
       "noProfile": "Профиль не выбран"
     },
     "firstRun": {
@@ -249,8 +249,8 @@
       "version": "Version {{version}}"
     },
     "sidebar": {
-      "codexRunning": "Codex is running",
-      "codexStopped": "Codex is not running",
+      "codexRunning": "Codex window open",
+      "codexStopped": "Codex window unavailable",
       "noProfile": "No profile selected"
     },
     "firstRun": {
@@ -467,8 +467,8 @@
       "version": "版本 {{version}}"
     },
     "sidebar": {
-      "codexRunning": "Codex 正在运行",
-      "codexStopped": "Codex 未运行",
+      "codexRunning": "Codex 窗口已打开",
+      "codexStopped": "Codex 窗口不可用",
       "noProfile": "未选择配置文件"
     },
     "firstRun": {

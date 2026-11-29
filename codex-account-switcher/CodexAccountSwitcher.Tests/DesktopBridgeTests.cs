@@ -104,13 +104,15 @@ public sealed class DesktopBridgeTests : IDisposable
         Assert.DoesNotContain("refresh_token", serialized, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public async Task DiagnosticsReportRunningPackageAndAppServerSeparately()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiagnosticsReportOpenWindowAndAppServerSeparately(bool hasWindow)
     {
         var database = new SqliteAppDatabase(_databasePath);
         database.SetSelectedCodexHome(_root);
         var processService = new FakeProcessService([
-            new CodexProcessInfo("ChatGPT", 10, @"C:\Program Files\WindowsApps\OpenAI.Codex_1.0_x64__test\ChatGPT.exe"),
+            new CodexProcessInfo("ChatGPT", 10, @"C:\Program Files\WindowsApps\OpenAI.Codex_1.0_x64__test\ChatGPT.exe") { HasOpenWindow = hasWindow },
             new CodexProcessInfo("codex", 11, @"C:\Program Files\WindowsApps\OpenAI.Codex_1.0_x64__test\resources\codex.exe")
         ]);
         var server = new DesktopBridgeServer(database, processService: processService);
@@ -121,7 +123,7 @@ public sealed class DesktopBridgeTests : IDisposable
         var serialized = JsonSerializer.Serialize(response);
 
         Assert.True(response.Ok);
-        Assert.Contains("\"CodexShells\":1", serialized);
+        Assert.Contains($"\"CodexShells\":{(hasWindow ? 1 : 0)}", serialized);
         Assert.Contains("\"CodexAppServers\":1", serialized);
     }
 

@@ -30,7 +30,12 @@ describe('desktop contracts', () => {
 
   it('allows multi-account usage refresh to outlive individual HTTP timeouts', () => {
     expect(backendCommandTimeout('getLimits')).toBeGreaterThanOrEqual(120_000)
-    expect(backendCommandTimeout('switchProfile')).toBeGreaterThan((90 + 12 + 60 + 30) * 1000)
+    const startupRecovery = 105_000
+    const stop = 12_000
+    const rollback = 2 * (startupRecovery + stop)
+    expect(backendCommandTimeout('openCodex')).toBeGreaterThan(startupRecovery)
+    expect(backendCommandTimeout('switchProfile')).toBeGreaterThan(90_000 + rollback)
+    expect(backendCommandTimeout('restoreBackup')).toBeGreaterThan(rollback)
     expect(backendCommandTimeout('bootstrap')).toBe(30_000)
   })
 })

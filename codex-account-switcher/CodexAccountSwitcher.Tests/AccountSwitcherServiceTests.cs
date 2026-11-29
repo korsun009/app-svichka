@@ -297,6 +297,25 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task FailedLaunchDoesNotChangeAuthBackUnderAProcessThatCannotBeStopped()
+    {
+        AddProfiles("a", "b");
+        Assert.True((await _service.CaptureCurrentAuthAsProfileAsync("a", default)).Success);
+        File.WriteAllText(_layout.ProfileAuthPath("b"), """{"token":"fixture-b"}""");
+        _processService.Reset();
+        _processService.ThrowOnLaunch = true;
+        _processService.FailStopAfterLaunch = true;
+
+        var result = await _service.SwitchToAsync("b", default);
+
+        Assert.False(result.Success);
+        Assert.Contains("Не удалось остановить", result.Message);
+        Assert.Equal("b", _service.ReadActiveProfile());
+        Assert.Equal("""{"token":"fixture-b"}""", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.True(_service.VerifyAuthBackup(result.BackupDirectory!));
+    }
+
+    [Fact]
     public async Task SwitchRefusesCorruptActiveProfileMarkerBeforeChangingAuth()
     {
         AddProfiles("acc2");
@@ -813,6 +832,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public bool StopCalled { get; private set; }
         public bool LaunchCalled { get; private set; }
         public bool ThrowOnLaunch { get; set; }
+        public bool FailStopAfterLaunch { get; set; }
 
         public bool Running { get; set; }
         public IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses() => Running ? [new("Codex", 1, "fixture")] : [];
@@ -820,6 +840,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
             StopCalled = true;
+            if (FailStopAfterLaunch && LaunchCalled) throw new TimeoutException("Fixture process is still running.");
             return Task.CompletedTask;
         }
 

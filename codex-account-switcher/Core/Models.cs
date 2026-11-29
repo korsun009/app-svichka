@@ -44,7 +44,10 @@ public sealed record ProfileDefinition(
 public sealed record ProfileRegistry(
     [property: JsonPropertyName("profiles")] IReadOnlyList<ProfileDefinition> Profiles);
 
-public sealed record CodexProcessInfo(string ProcessName, int ProcessId, string? Path);
+public sealed record CodexProcessInfo(string ProcessName, int ProcessId, string? Path)
+{
+    public bool HasOpenWindow { get; init; }
+}
 
 public sealed record SwitchResult(bool Success, string? ActiveProfile, string Message, string? BackupDirectory);
 

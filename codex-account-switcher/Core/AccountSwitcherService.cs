@@ -153,6 +153,7 @@ public sealed partial class AccountSwitcherService
         var markerWriteAttempted = false;
         string? backupDirectory = null;
         var stopped = false;
+        var launchAttempted = false;
         try
         {
             ChatSessionSnapshot? chatSnapshot = null;
@@ -196,6 +197,7 @@ public sealed partial class AccountSwitcherService
             AuthDocumentValidator.Validate(_fileSystem.ReadAllBytes(_layout.AuthJsonPath));
             markerWriteAttempted = true;
             WriteActiveProfile(profile.Name);
+            launchAttempted = true;
             await _processService.LaunchCodexAsync(cancellationToken);
 
             if (continueChats && chatSnapshot is not null && _chatSessions is not null)
@@ -214,6 +216,9 @@ public sealed partial class AccountSwitcherService
         }
         catch (Exception ex) when (stopped || ex is not OperationCanceledException)
         {
+            if (launchAttempted && !await StopFailedLaunchAsync())
+                return new SwitchResult(false, ReadActiveProfile(), $"Вход переключён на «{profile.DisplayName}», но Codex не открыл окно. Не удалось остановить оставшийся процесс для отката. {ex.Message}", backupDirectory);
+
             var rollbackErrors = new List<string>();
             if (stopped)
             {
@@ -264,8 +269,11 @@ public sealed partial class AccountSwitcherService
         }
         catch
         {
-            if (original is not null) _fileSystem.WriteAllBytesAtomic(SidebarPath, original);
-            await _processService.LaunchCodexAsync(CancellationToken.None);
+            if (original is not null && await StopFailedLaunchAsync())
+            {
+                _fileSystem.WriteAllBytesAtomic(SidebarPath, original);
+                await _processService.LaunchCodexAsync(CancellationToken.None);
+            }
             throw;
         }
 
@@ -294,6 +302,7 @@ public sealed partial class AccountSwitcherService
 
         var backupDirectory = await CreateAccountFileBackupAsync(cancellationToken);
         var changeAttempted = false;
+        var launchAttempted = false;
         try
         {
             if (previous is not null && !VerifyAuthBackup(backupDirectory))
@@ -301,10 +310,14 @@ public sealed partial class AccountSwitcherService
             changeAttempted = true;
             if (previous is not null) _fileSystem.DeleteFile(_layout.AuthJsonPath);
             ClearActiveProfile();
+            launchAttempted = true;
             await _processService.LaunchCodexAsync(cancellationToken);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            if (launchAttempted && !await StopFailedLaunchAsync())
+                return new SwitchResult(false, ReadActiveProfile(), $"Codex не открыл окно чистого входа. Не удалось остановить оставшийся процесс для восстановления входа. {ex.Message}", backupDirectory);
+
             var failures = new List<string>();
             if (changeAttempted)
             {
@@ -443,6 +456,7 @@ public sealed partial class AccountSwitcherService
         byte[]? original = null;
         SqliteRendererState.Change[]? rendererChanges = null;
         var authWriteAttempted = false;
+        var launchAttempted = false;
         try
         {
             if (previous is not null && !VerifyAuthBackup(rollback))
@@ -452,10 +466,14 @@ public sealed partial class AccountSwitcherService
             authWriteAttempted = true;
             _fileSystem.WriteAllBytesAtomic(_layout.AuthJsonPath, authDocument);
             if (previous is null || !previous.AsSpan().SequenceEqual(authDocument)) ClearActiveProfile();
+            launchAttempted = true;
             await _processService.LaunchCodexAsync(cancellationToken);
         }
         catch (Exception ex)
         {
+            if (launchAttempted && !await StopFailedLaunchAsync())
+                return new SwitchResult(false, ReadActiveProfile(), $"Вход из копии записан, но Codex не открыл окно. Не удалось остановить оставшийся процесс для отката. {ex.Message}", rollback);
+
             var rollbackErrors = new List<string>();
             if (authWriteAttempted)
             {
@@ -564,6 +582,21 @@ public sealed partial class AccountSwitcherService
             _fileSystem.WriteAllBytesAtomic(Path.Combine(backup, "renderer-state.dpapi"),
                 _secretProtector.Protect(JsonSerializer.SerializeToUtf8Bytes(
                     changes.Select(change => new { change.Scope, change.Key, change.Original })))));
+    }
+
+    private async Task<bool> StopFailedLaunchAsync()
+    {
+        // Activation can leave a usable or suspended process behind even when
+        // opening the window failed. Never replace its auth files underneath it.
+        try
+        {
+            await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), CancellationToken.None);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return false;
+        }
     }
 
     private static void TryRollback(string component, Action action, List<string> failures)

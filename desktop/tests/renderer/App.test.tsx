@@ -71,7 +71,7 @@ describe('App', () => {
   it('reports the active Codex process state from backend metadata', async () => {
     render(<App />)
 
-    await waitFor(() => expect(screen.getByText('Codex запущен')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Окно Codex открыто')).toBeInTheDocument())
     expect(screen.getByText('Профиль не выбран')).toBeInTheDocument()
   })
 

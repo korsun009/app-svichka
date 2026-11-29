@@ -8,7 +8,8 @@ public sealed record ProcessInventoryEntry(
     int ProcessId,
     int ParentProcessId,
     string ProcessName,
-    string? ExecutablePath);
+    string? ExecutablePath,
+    DateTime? StartedUtc = null);
 
 public interface IProcessInventory
 {
@@ -19,10 +20,20 @@ public interface IProcessController
 {
     bool TryCloseMainWindow(ProcessInventoryEntry process);
     void KillProcessTree(ProcessInventoryEntry process);
+    nint FindDesktopWindow(ProcessInventoryEntry process, bool requireResponsive, bool restoreMinimized);
+    bool IsSuspended(ProcessInventoryEntry process);
 }
 
 public sealed class WindowsProcessInventory : IProcessInventory
 {
+    private static readonly int SessionId = GetCurrentSessionId();
+
+    private static int GetCurrentSessionId()
+    {
+        using var current = Process.GetCurrentProcess();
+        return current.SessionId;
+    }
+
     public IReadOnlyList<ProcessInventoryEntry> Capture()
     {
         var parentProcessIds = NativeProcessSnapshot.CaptureParentProcessIds();
@@ -34,13 +45,17 @@ public sealed class WindowsProcessInventory : IProcessInventory
             {
                 try
                 {
+                    if (process.SessionId != SessionId) continue;
                     var processId = process.Id;
                     parentProcessIds.TryGetValue(processId, out var parentProcessId);
+                    var executablePath = TryGetExecutablePath(processId);
+                    var started = CodexProcessLocator.IsStoreCodexExecutablePath(executablePath)
+                        ? process.StartTime.ToUniversalTime() : (DateTime?)null;
                     result.Add(new ProcessInventoryEntry(
                         processId,
                         parentProcessId,
                         process.ProcessName,
-                        TryGetExecutablePath(processId)));
+                        executablePath, started));
                 }
                 catch
                 {
@@ -176,6 +191,81 @@ public sealed class WindowsProcessController : IProcessController
         }
     }
 
+    public nint FindDesktopWindow(ProcessInventoryEntry process, bool requireResponsive, bool restoreMinimized)
+    {
+        if (!CodexProcessLocator.IsDesktopProcess(process)) return 0;
+        using var runningProcess = GetValidatedStoreProcess(process);
+        if (runningProcess is null) return 0;
+
+        nint window;
+        try { window = runningProcess.MainWindowHandle; }
+        catch (InvalidOperationException) { return 0; }
+        if (window == 0 || !IsWindowVisible(window) ||
+            GetWindowThreadProcessId(window, out var windowProcessId) == 0 ||
+            windowProcessId != process.ProcessId) return 0;
+
+        const uint cloaked = 14;
+        // A cloaked window on another desktop must still protect an existing
+        // instance from cleanup, but it cannot confirm a successful launch.
+        if (!requireResponsive) return window;
+        if (DwmGetWindowAttribute(window, cloaked, out var cloakState, sizeof(int)) == 0 && cloakState != 0)
+            return 0;
+
+        const uint abortIfHungOrExited = 0x0002 | 0x0020;
+        if (SendMessageTimeoutW(window, 0, 0, 0, abortIfHungOrExited, 150, out _) == 0) return 0;
+
+        if (restoreMinimized && IsIconic(window))
+        {
+            ShowWindowAsync(window, 9); // SW_RESTORE
+            return 0;
+        }
+        return window;
+    }
+
+    public bool IsSuspended(ProcessInventoryEntry process)
+    {
+        using var runningProcess = GetValidatedStoreProcess(process);
+        if (runningProcess is null) return false;
+        try
+        {
+            var threads = runningProcess.Threads;
+            var suspended = threads.Count > 0;
+            foreach (ProcessThread thread in threads)
+            {
+                using var inspected = thread;
+                if (thread.ThreadState != System.Diagnostics.ThreadState.Wait ||
+                    thread.WaitReason != ThreadWaitReason.Suspended) suspended = false;
+            }
+            return suspended;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint window, uint attribute, out int value, int valueSize);
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessageTimeoutW(nint window, uint message, nuint wParam, nint lParam,
+        uint flags, uint timeout, out nuint result);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindowAsync(nint window, int command);
+
     private static Process? GetValidatedStoreProcess(ProcessInventoryEntry expected)
     {
         Process? process = null;
@@ -190,7 +280,8 @@ public sealed class WindowsProcessController : IProcessController
 
             var currentPath = WindowsProcessInventory.TryGetExecutablePath(process.Id);
             if (!CodexProcessLocator.IsStoreCodexExecutablePath(currentPath)
-                || !string.Equals(currentPath, expected.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                || !string.Equals(currentPath, expected.ExecutablePath, StringComparison.OrdinalIgnoreCase)
+                || (expected.StartedUtc is { } started && process.StartTime.ToUniversalTime() != started))
             {
                 process.Dispose();
                 return null;

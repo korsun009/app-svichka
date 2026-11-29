@@ -390,7 +390,7 @@ public sealed class DesktopBridgeServer
         return new DesktopDiagnosticsDto(
             Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.2",
             layout?.CodexHome,
-            processes.Count > 0 ? 1 : 0,
+            processes.Count(process => process.HasOpenWindow),
             appServers,
             remoteApiConfigured,
             layout is null ? new[] { "Codex Home не найден." } : Array.Empty<string>());

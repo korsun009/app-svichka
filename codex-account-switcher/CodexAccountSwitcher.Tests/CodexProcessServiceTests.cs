@@ -75,6 +75,85 @@ public sealed class CodexProcessServiceTests
         Assert.Equal([200, 201, 300, 301, 302], inventory.Capture().Select(process => process.ProcessId));
     }
 
+    [Fact]
+    public async Task AcceptedActivationWithoutWindowDoesNotReportSuccess()
+    {
+        var inventory = new MutableProcessInventory([]);
+        var service = new WindowsCodexProcessService(inventory, new RecordingProcessController(inventory),
+            new RecordingCodexAppLauncher(), TimeSpan.Zero, TimeSpan.FromMilliseconds(1));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(60));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.LaunchCodexAsync(cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LaunchRecyclesSuspendedAttemptThenWaitsForRespondingWindow(bool helperOnly)
+    {
+        var inventory = new MutableProcessInventory([]);
+        var controller = new RecordingProcessController(inventory);
+        var primary = new RecordingCodexAppLauncher(() =>
+        {
+            inventory.Add(helperOnly
+                ? Process(100, 10, "codex", Path.Combine(StoreRoot, "resources", "codex.exe"))
+                : Process(100, 10, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe")));
+            controller.Suspended.Add(100);
+        });
+        var shell = new RecordingCodexAppLauncher(() =>
+        {
+            Assert.DoesNotContain(inventory.Capture(), process => process.ProcessId == 100);
+            inventory.Add(Process(110, 10, "Codex", Path.Combine(StoreRoot, "Codex.exe")));
+            controller.Windows[110] = 1234;
+        });
+        var service = new WindowsCodexProcessService(inventory, controller, primary,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), shellLauncher: shell,
+            attemptTimeout: TimeSpan.FromSeconds(1), windowStableFor: TimeSpan.FromMilliseconds(10),
+            suspendedFor: TimeSpan.FromMilliseconds(10), exitQuietPeriod: TimeSpan.FromMilliseconds(10));
+
+        await service.LaunchCodexAsync(default);
+
+        Assert.Equal(1, primary.Activations);
+        Assert.Equal(1, shell.Activations);
+        Assert.Contains("kill:100", controller.Operations);
+        Assert.DoesNotContain("kill:110", controller.Operations);
+        Assert.True(Assert.Single(service.FindRunningCodexProcesses()).HasOpenWindow);
+    }
+
+    [Fact]
+    public async Task OpenDoesNotKillAnExistingAppServerWithoutAWindow()
+    {
+        var server = Process(102, 100, "codex", Path.Combine(StoreRoot, "resources", "codex.exe"));
+        var inventory = new MutableProcessInventory([server]);
+        var controller = new RecordingProcessController(inventory);
+        var launcher = new RecordingCodexAppLauncher();
+        var service = new WindowsCodexProcessService(inventory, controller, launcher,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), attemptTimeout: TimeSpan.FromMilliseconds(20));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => service.LaunchCodexAsync(default));
+
+        Assert.Equal(3, launcher.Activations);
+        Assert.Empty(controller.Operations);
+        Assert.False(Assert.Single(service.FindRunningCodexProcesses()).HasOpenWindow);
+    }
+
+    [Fact]
+    public async Task StopWaitsThroughBriefEmptySnapshotWhenAnOrphanIsStillStarting()
+    {
+        var desktop = Process(100, 10, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var orphan = Process(102, 100, "codex", Path.Combine(StoreRoot, "resources", "codex.exe"));
+        var inventory = new MutableProcessInventory([desktop]);
+        inventory.OnCapture = count => { if (count == 4) inventory.Add(orphan); };
+        var controller = new RecordingProcessController(inventory);
+        var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), exitQuietPeriod: TimeSpan.FromMilliseconds(30));
+
+        await service.StopCodexAsync(TimeSpan.FromSeconds(2), default);
+
+        Assert.Contains("kill:102", controller.Operations);
+        Assert.Empty(inventory.Capture());
+    }
+
     private static IReadOnlyList<ProcessInventoryEntry> CurrentTopology()
     {
         return
@@ -118,7 +197,15 @@ public sealed class CodexProcessServiceTests
             _processes = processes.ToList();
         }
 
-        public IReadOnlyList<ProcessInventoryEntry> Capture() => _processes.OrderBy(process => process.ProcessId).ToArray();
+        private int _captures;
+        public Action<int>? OnCapture { get; set; }
+        public void Add(ProcessInventoryEntry process) => _processes.Add(process);
+
+        public IReadOnlyList<ProcessInventoryEntry> Capture()
+        {
+            OnCapture?.Invoke(++_captures);
+            return _processes.OrderBy(process => process.ProcessId).ToArray();
+        }
 
         public void RemoveTree(int rootProcessId)
         {
@@ -150,6 +237,12 @@ public sealed class CodexProcessServiceTests
         }
 
         public List<string> Operations { get; } = [];
+        public Dictionary<int, nint> Windows { get; } = [];
+        public HashSet<int> Suspended { get; } = [];
+
+        public nint FindDesktopWindow(ProcessInventoryEntry process, bool requireResponsive, bool restoreMinimized) =>
+            requireResponsive && IsSuspended(process) ? 0 : Windows.GetValueOrDefault(process.ProcessId);
+        public bool IsSuspended(ProcessInventoryEntry process) => Suspended.Contains(process.ProcessId);
 
         public bool TryCloseMainWindow(ProcessInventoryEntry process)
         {
@@ -174,8 +267,15 @@ public sealed class CodexProcessServiceTests
         }
     }
 
-    private sealed class RecordingCodexAppLauncher : ICodexAppLauncher
+    private sealed class RecordingCodexAppLauncher(Action? onLaunch = null) : ICodexAppLauncher
     {
-        public Task LaunchAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public int Activations { get; private set; }
+
+        public Task LaunchAsync(CancellationToken cancellationToken)
+        {
+            Activations++;
+            onLaunch?.Invoke();
+            return Task.CompletedTask;
+        }
     }
 }

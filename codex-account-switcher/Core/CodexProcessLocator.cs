@@ -4,6 +4,7 @@ public static class CodexProcessLocator
 {
     private const string WindowsAppsDirectoryName = "WindowsApps";
     private const string StorePackageDirectoryPrefix = "OpenAI.Codex_";
+    private const string StorePublisherSuffix = "__2p2nqsd0c76g0";
 
     public static bool IsStoreCodexExecutablePath(string? executablePath)
     {
@@ -20,7 +21,7 @@ public static class CodexProcessLocator
         {
             if (segments[index].Equals(WindowsAppsDirectoryName, StringComparison.OrdinalIgnoreCase)
                 && segments[index + 1].StartsWith(StorePackageDirectoryPrefix, StringComparison.OrdinalIgnoreCase)
-                && segments[index + 1].Length > StorePackageDirectoryPrefix.Length)
+                && segments[index + 1].EndsWith(StorePublisherSuffix, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -62,7 +63,7 @@ public static class CodexProcessLocator
         IReadOnlyCollection<ProcessInventoryEntry> processes)
     {
         return FindTopLevelStoreCodexProcesses(processes)
-            .Where(process => NormalizeProcessName(process.ProcessName).Equals("ChatGPT", StringComparison.OrdinalIgnoreCase))
+            .Where(IsDesktopProcess)
             .ToArray();
     }
 
@@ -78,8 +79,11 @@ public static class CodexProcessLocator
             .ToArray();
     }
 
-    private static string NormalizeProcessName(string processName)
+    internal static bool IsDesktopProcess(ProcessInventoryEntry process)
     {
-        return Path.GetFileNameWithoutExtension(processName);
+        if (!IsStoreCodexExecutablePath(process.ExecutablePath)) return false;
+        var executable = process.ExecutablePath!.Replace('/', '\\');
+        return executable.EndsWith(@"\app\ChatGPT.exe", StringComparison.OrdinalIgnoreCase) ||
+            executable.EndsWith(@"\app\Codex.exe", StringComparison.OrdinalIgnoreCase);
     }
 }
