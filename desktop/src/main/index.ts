@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -8,6 +8,7 @@ import { registerIpc, unregisterIpc } from './ipc'
 import { UpdateManager } from './update-manager'
 import { configureE2EUpdateFeed } from './update-feed'
 import { createWindowOptions } from './window-security'
+import { Workers } from './workers'
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url))
 const { autoUpdater } = electronUpdater
@@ -15,6 +16,7 @@ const isE2E = process.env.CODEX_SWITCHER_E2E === '1'
 configureE2EUpdateFeed(autoUpdater, isE2E, process.env.CODEX_SWITCHER_E2E_UPDATE_URL)
 let mainWindow: BrowserWindow | null = null
 const backend = new BackendClient()
+const workers = new Workers(backend, isE2E)
 const updates = new UpdateManager({
   isPackaged: app.isPackaged,
   currentVersion: app.getVersion(),
@@ -39,10 +41,7 @@ async function createMainWindow(): Promise<void> {
   nativeTheme.themeSource = 'system'
   mainWindow = new BrowserWindow(createWindowOptions(preload, nativeTheme.shouldUseDarkColors ? '#0d0f0e' : '#f3f5f2'))
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://github.com/korsun009/codex-account-switcher')) {
-      void shell.openExternal(url)
-    }
+  mainWindow.webContents.setWindowOpenHandler(() => {
     return { action: 'deny' }
   })
   mainWindow.webContents.on('will-navigate', (event, url) => {
@@ -55,7 +54,7 @@ async function createMainWindow(): Promise<void> {
     mainWindow = null
   })
 
-  registerIpc(backend, updates, entry)
+  registerIpc(backend, updates, entry, () => void workers.reconcile())
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
     await mainWindow.loadURL(entry)
   } else {
@@ -85,7 +84,16 @@ if (!hasLock) {
     mainWindow.focus()
   })
 
-  app.whenReady().then(createMainWindow)
+  void app.whenReady().then(async () => {
+    try {
+      await workers.migrate()
+      await createMainWindow()
+      workers.start()
+    } catch {
+      dialog.showErrorBox('Codex Account Switcher', 'Не удалось открыть данные приложения. Проверь доступ к папке данных и запусти Switcher ещё раз.')
+      app.quit()
+    }
+  })
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       void createMainWindow()
@@ -95,6 +103,7 @@ if (!hasLock) {
 
 app.on('before-quit', () => {
   unregisterIpc()
+  workers.dispose()
   backend.dispose()
 })
 

@@ -1,7 +1,9 @@
-import { dialog, ipcMain, nativeTheme, type IpcMainInvokeEvent } from 'electron'
+import { dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron'
 import { isBackendCommand, type DesktopApi } from '../shared/contracts'
 import {
   allowedIpcChannels,
+  IPC_SAVE_LOGS,
+  IPC_OPEN_COMPATIBILITY,
   IPC_EXPORT_PROFILES,
   IPC_IMPORT_PROFILES,
   IPC_INVOKE,
@@ -22,7 +24,7 @@ function assertTrusted(event: IpcMainInvokeEvent, trustedEntryUrl: string): void
   }
 }
 
-export function registerIpc(backend: BackendClient, updates: UpdateManager, trustedEntryUrl: string): void {
+export function registerIpc(backend: BackendClient, updates: UpdateManager, trustedEntryUrl: string, reconcileWorkers: () => void): void {
   ipcMain.handle(IPC_EXPORT_PROFILES, async (event, names: unknown, password: unknown) => {
     assertTrusted(event, trustedEntryUrl)
     validateTransferPassword(password)
@@ -48,6 +50,7 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
       throw new Error('Unsupported desktop command.')
     }
     const response = await backend.invoke(command, payload)
+    if (response.ok && (command === 'createApiKey' || command === 'deleteApiKey' || command === 'setRealtimeChats')) reconcileWorkers()
     if (command === 'setTheme' && response.ok && payload && typeof payload === 'object' && 'theme' in payload) {
       const theme = (payload as { theme?: unknown }).theme
       if (theme === 'system' || theme === 'dark' || theme === 'light') {
@@ -55,6 +58,28 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
       }
     }
     return response
+  })
+
+  ipcMain.handle(IPC_OPEN_COMPATIBILITY, async (event) => {
+    assertTrusted(event, trustedEntryUrl)
+    await shell.openExternal('https://github.com/korsun009/app-codex-account-switcher/issues')
+  })
+
+  ipcMain.handle(IPC_SAVE_LOGS, async (event) => {
+    assertTrusted(event, trustedEntryUrl)
+    const destination = await dialog.showSaveDialog({
+      defaultPath: 'codex-switcher-log.jsonl',
+      filters: [{ name: 'JSON Lines', extensions: ['jsonl'] }],
+      properties: ['dontAddToRecent']
+    })
+    if (destination.canceled || !destination.filePath) return { canceled: true }
+    try {
+      const response = await backend.invoke('exportLogs', { path: destination.filePath })
+      if (!response.ok) return { canceled: false, error: 'logs.exportError' }
+      return { canceled: false }
+    } catch {
+      return { canceled: false, error: 'logs.exportError' }
+    }
   })
 
   ipcMain.handle(IPC_SELECT_CODEX_HOME, async (event, requestedTitle?: unknown) => {
@@ -104,6 +129,8 @@ export function unregisterIpc(): void {
 export type { DesktopApi }
 export {
   allowedIpcChannels,
+  IPC_SAVE_LOGS,
+  IPC_OPEN_COMPATIBILITY,
   IPC_EXPORT_PROFILES,
   IPC_IMPORT_PROFILES,
   IPC_INVOKE,

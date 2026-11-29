@@ -104,6 +104,33 @@ public sealed class CodexUsageServiceTests : IDisposable
         Assert.Equal(80, result.Weekly?.PercentLeft);
     }
 
+    [Fact]
+    public async Task MainQuotaWinsOverAdditionalModelQuotas()
+    {
+        var result = await FetchAsync("""
+            {
+              "additional_rate_limits": [{"rate_limit": {"primary_window":
+                {"used_percent": 99, "limit_window_seconds": 18000, "reset_at": 1785924000}}}],
+              "rate_limit": {"primary_window": {"used_percent": 36, "limit_window_seconds": 18000}}
+            }
+            """);
+        Assert.Equal(64, result.FiveHour?.PercentLeft);
+    }
+
+    [Fact]
+    public async Task InvalidResetAndNonFinitePercentageDoNotDestroyOtherWindows()
+    {
+        var result = await FetchAsync("""
+            {"rate_limit":{
+              "primary_window":{"used_percent":"NaN","limit_window_seconds":18000,"reset_at":9223372036854775807},
+              "secondary_window":{"used_percent":17,"limit_window_seconds":604800,"reset_at":"1785924000"}
+            }}
+            """);
+        Assert.True(result.Success);
+        Assert.Null(result.FiveHour);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1785924000), result.Weekly?.ResetAt);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))

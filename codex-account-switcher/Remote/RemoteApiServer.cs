@@ -23,6 +23,8 @@ public sealed class RemoteApiServer
     private readonly CodexUsageService _usageService;
     private readonly ProfileCredentialStore _credentialStore;
     private readonly V2RayTunService _v2RayTunService;
+    private readonly SqliteAppDatabase? _database;
+    private readonly Action<string>? _backupCreated;
 
     public RemoteApiServer(
         RemoteApiOptions options,
@@ -30,9 +32,13 @@ public sealed class RemoteApiServer
         AccountSwitcherService switcher,
         ICodexProcessService processService,
         CodexUsageService? usageService = null,
-        V2RayTunService? v2RayTunService = null)
+        V2RayTunService? v2RayTunService = null,
+        SqliteAppDatabase? database = null,
+        Action<string>? backupCreated = null)
     {
         _options = options;
+        _database = database;
+        _backupCreated = backupCreated;
         _layout = layout;
         _switcher = switcher;
         _processService = processService;
@@ -150,6 +156,13 @@ public sealed class RemoteApiServer
             return ApiResult.Ok(ApiEnvelope.Success("Limits loaded.", usages));
         }
 
+        var accountMutation = request.HttpMethod == "POST" && path is "/switch-account" or "/start-codex" or "/stop-codex";
+        await using var gate = accountMutation && _database is not null
+            ? await ApplicationOperationGate.AcquireAsync(_database, cancellationToken)
+            : null;
+        if (accountMutation && _switcher.HasPendingProfileLogin())
+            return ApiResult.BadRequest(ApiEnvelope.Failure("Finish or cancel the active profile login first."));
+
         if (request.HttpMethod == "POST" && path == "/switch-account")
         {
             var body = await ReadJsonAsync<SwitchAccountRequest>(request, cancellationToken);
@@ -159,6 +172,8 @@ public sealed class RemoteApiServer
             }
 
             var result = await _switcher.SwitchToAsync(body.Account, cancellationToken);
+            if (result.BackupDirectory is not null)
+                _backupCreated?.Invoke(_layout.CodexHome);
             return ApiResult.Ok(result.Success
                 ? ApiEnvelope.Success(result.Message, new { activeProfile = result.ActiveProfile })
                 : ApiEnvelope.Failure(result.Message));

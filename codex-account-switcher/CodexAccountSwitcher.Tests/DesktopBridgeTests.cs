@@ -194,7 +194,7 @@ public sealed class DesktopBridgeTests : IDisposable
             httpClientFactory: () => new HttpClient(handler, disposeHandler: false));
 
         var response = await server.HandleLineAsync(
-            """{"id":"limits","command":"getLimits"}""",
+            """{"id":"limits","command":"refreshLimits"}""",
             CancellationToken.None);
 
         Assert.True(response.Ok);

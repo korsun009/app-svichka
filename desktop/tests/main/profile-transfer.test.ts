@@ -9,7 +9,7 @@ let invoke = vi.fn()
 beforeEach(() => {
   invoke = vi.fn(async () => ({ ok: true, data: { count: 1 } }))
   mocks.save.mockReset(); mocks.open.mockReset()
-  registerIpc({ invoke } as unknown as BackendClient, {} as UpdateManager, 'file:///app/index.html')
+  registerIpc({ invoke } as unknown as BackendClient, {} as UpdateManager, 'file:///app/index.html', vi.fn())
 })
 it('accepts legal legacy names but uses only the main-selected save path', async () => {
   mocks.save.mockResolvedValue({ canceled: false, filePath: 'X:/chosen.codexprofiles' })

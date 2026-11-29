@@ -15,7 +15,9 @@ public sealed partial class AccountSwitcherService
     private readonly ISecretProtector _secretProtector;
     private readonly ProfileCredentialStore _credentialStore;
     private readonly IChatSessionService? _chatSessions;
+    private readonly bool _useChatCaptureWorker;
     private readonly Func<bool> _continueChats;
+    private readonly Func<bool> _realtimeChats;
 
     public AccountSwitcherService(
         CodexHomeLayout layout,
@@ -24,7 +26,8 @@ public sealed partial class AccountSwitcherService
         IProfileStore? profileStore = null,
         ISecretProtector? secretProtector = null,
         IChatSessionService? chatSessions = null,
-        Func<bool>? continueChats = null)
+        Func<bool>? continueChats = null,
+        Func<bool>? realtimeChats = null)
     {
         _layout = layout;
         _fileSystem = fileSystem;
@@ -32,10 +35,14 @@ public sealed partial class AccountSwitcherService
         _profileStore = profileStore;
         _secretProtector = secretProtector ?? new WindowsDpapiSecretProtector();
         _credentialStore = new ProfileCredentialStore(layout, fileSystem, _secretProtector);
-        _chatSessions = chatSessions ?? (processService is WindowsCodexProcessService
-            ? new ChatSessionService(layout, protector: _secretProtector, files: fileSystem) : null);
+        _useChatCaptureWorker = chatSessions is null && processService is WindowsCodexProcessService;
+        _chatSessions = chatSessions ?? (_useChatCaptureWorker
+            ? new ChatSessionService(layout, protector: _secretProtector, files: fileSystem,
+                database: profileStore as SqliteAppDatabase) : null);
         _continueChats = continueChats ?? (() => profileStore is SqliteAppDatabase database &&
             database.GetSetting("continueActiveChats") == "true");
+        _realtimeChats = realtimeChats ?? (() => profileStore is not SqliteAppDatabase database ||
+            ChatMonitorWorker.IsEnabled(database));
     }
 
     public static AccountSwitcherService CreateDefault(CodexHomeLayout layout, IProfileStore? profileStore = null)
@@ -53,11 +60,7 @@ public sealed partial class AccountSwitcherService
     public IReadOnlyList<AccountProfile> ListProfiles()
     {
         EnsureRuntimeDirectories();
-        return LoadProfileDefinitions().Select(profile => new AccountProfile(
-            profile.Name,
-            profile.DisplayName,
-            _layout.ProfileDirectory(profile.Name),
-            _credentialStore.HasCredentials(profile.Name))).ToArray();
+        return LoadProfileDefinitions().Select(DescribeProfile).ToArray();
     }
 
     public AccountProfile AddProfile(string displayName)
@@ -124,25 +127,24 @@ public sealed partial class AccountSwitcherService
         var profiles = LoadProfileDefinitions();
         var profile = EnsureKnownProfile(profileName, profiles);
 
-        if (!_credentialStore.HasCredentials(profile.Name))
-        {
-            return new SwitchResult(false, ReadActiveProfile(), $"Для профиля «{profile.DisplayName}» ещё нет auth.json. Сначала сохраните текущий вход в этот профиль.", null);
-        }
-
-        byte[] targetBytes;
-        try
-        {
-            targetBytes = _credentialStore.Read(profile.Name);
-        }
-        catch (Exception ex)
-        {
-            return new SwitchResult(false, ReadActiveProfile(), $"Сохраненный вход профиля не прошел проверку: {ex.Message}", null);
-        }
-
         var previousProfile = ReadValidatedActiveProfile(out var activeProfileError);
         if (activeProfileError is not null)
         {
             return new SwitchResult(false, null, activeProfileError, null);
+        }
+        var sameProfile = string.Equals(previousProfile, profile.Name, StringComparison.OrdinalIgnoreCase);
+        byte[]? savedTarget = null;
+        if (!sameProfile || !_fileSystem.FileExists(_layout.AuthJsonPath))
+        {
+            if (!_credentialStore.HasCredentials(profile.Name))
+                return new SwitchResult(false, previousProfile, $"Для профиля «{profile.DisplayName}» ещё нет auth.json. Сначала сохраните текущий вход в этот профиль.", null);
+            try { savedTarget = _credentialStore.Read(profile.Name); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return new SwitchResult(false, previousProfile, $"Сохраненный вход профиля не прошел проверку: {ex.Message}", null);
+            }
+            if (!ProfileAuthentication.CanOpen(savedTarget))
+                return new SwitchResult(false, previousProfile, "Сохранённый вход профиля не прошёл проверку. Войди в профиль заново.", null);
         }
 
         byte[]? previousAuth = null;
@@ -158,19 +160,34 @@ public sealed partial class AccountSwitcherService
         {
             ChatSessionSnapshot? chatSnapshot = null;
             var continueChats = _continueChats();
+            var realtimeChats = _realtimeChats();
             var chatNotice = "";
-            if (_chatSessions is not null && _processService.FindRunningCodexProcesses().Count > 0)
+            string? chatWarning = null;
+            var wasOpen = _processService is WindowsCodexProcessService
+                ? WindowsCodexDesktopProbe.FindOpenProcess(requireResponsive: false) is not null
+                : _processService.FindRunningCodexProcesses().Count > 0;
+            if (_chatSessions is not null && wasOpen)
             {
-                using var captureTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                captureTimeout.CancelAfter(TimeSpan.FromSeconds(90));
-                try { chatSnapshot = await _chatSessions.CaptureAsync(captureTimeout.Token); }
+                var workerDatabase = realtimeChats || !_useChatCaptureWorker ? null : _profileStore as SqliteAppDatabase;
+                try { chatSnapshot = await ChatMonitorWorker.CaptureOnceAsync(_chatSessions, _layout, workerDatabase, cancellationToken); }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     if (continueChats) throw new InvalidOperationException("Не удалось сохранить активные чаты. Переключение остановлено до закрытия Codex.", ex);
                     cancellationToken.ThrowIfCancellationRequested();
                     chatNotice = " Снимок состояний чатов недоступен для этой версии Codex.";
+                    chatWarning = "captureUnavailable";
                 }
             }
+            else if (_chatSessions is not null && realtimeChats)
+            {
+                try { chatSnapshot = _chatSessions.ReadLatestForColdStart(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    chatNotice = " Сохранённый снимок чатов недоступен.";
+                    chatWarning = "captureUnavailable";
+                }
+            }
+            cancellationToken.ThrowIfCancellationRequested();
             await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
             stopped = true;
             if (_fileSystem.FileExists(_layout.AuthJsonPath))
@@ -182,21 +199,35 @@ public sealed partial class AccountSwitcherService
             {
                 previousMarker = _fileSystem.ReadAllBytes(_layout.ActiveProfilePath);
             }
-            if (!string.IsNullOrWhiteSpace(previousProfile) && previousAuth is not null)
+            // Codex may have refreshed its credentials since this profile was saved.
+            var hasUsableLiveAuth = previousAuth is not null && ProfileAuthentication.CanOpen(previousAuth);
+            var targetBytes = sameProfile && hasUsableLiveAuth ? previousAuth!
+                : savedTarget ?? _credentialStore.Read(profile.Name);
+            if (!ProfileAuthentication.CanOpen(targetBytes))
+                throw new InvalidDataException("Вход профиля не прошёл проверку. Войди в профиль заново.");
+            if (!string.IsNullOrWhiteSpace(previousProfile) && hasUsableLiveAuth)
             {
-                _credentialStore.Write(previousProfile, previousAuth);
+                _credentialStore.Write(previousProfile, previousAuth!);
             }
 
-            backupDirectory = await CreateAccountFileBackupAsync(cancellationToken);
+            backupDirectory = await CreateAccountFileBackupAsync(cancellationToken, AuthBackupKind.Automatic);
             if (previousAuth is not null && !VerifyAuthBackup(backupDirectory))
                 throw new IOException("Резервная копия входа не прошла проверку.");
-            previousSidebar = NormalizeSidebar(previousAuth, targetBytes, backupDirectory);
-            rendererChanges = TransferSqliteRenderer(previousAuth, targetBytes, backupDirectory);
-            authWriteAttempted = true;
-            _fileSystem.WriteAllBytesAtomic(_layout.AuthJsonPath, targetBytes);
-            AuthDocumentValidator.Validate(_fileSystem.ReadAllBytes(_layout.AuthJsonPath));
-            markerWriteAttempted = true;
-            WriteActiveProfile(profile.Name);
+            var transferUnread = wasOpen || chatSnapshot is not null || _chatSessions is null && realtimeChats;
+            previousSidebar = NormalizeSidebar(previousAuth, targetBytes, backupDirectory, transferUnread);
+            rendererChanges = TransferSqliteRenderer(previousAuth, targetBytes, backupDirectory, transferUnread);
+            if (!ReferenceEquals(previousAuth, targetBytes))
+            {
+                authWriteAttempted = true;
+                _fileSystem.WriteAllBytesAtomic(_layout.AuthJsonPath, targetBytes);
+                AuthDocumentValidator.Validate(_fileSystem.ReadAllBytes(_layout.AuthJsonPath));
+            }
+            if (!sameProfile)
+            {
+                markerWriteAttempted = true;
+                WriteActiveProfile(profile.Name);
+            }
+            _chatSessions?.InvalidateColdStart();
             launchAttempted = true;
             await _processService.LaunchCodexAsync(cancellationToken);
 
@@ -206,13 +237,19 @@ public sealed partial class AccountSwitcherService
                 // must not roll back an account under a newly started task.
                 using var resumeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 resumeTimeout.CancelAfter(TimeSpan.FromSeconds(60));
-                try { chatNotice = " " + await _chatSessions.ContinueAsync(chatSnapshot, resumeTimeout.Token); }
+                try
+                {
+                    var continuation = await _chatSessions.ContinueAsync(chatSnapshot, resumeTimeout.Token);
+                    chatNotice = " " + continuation.Message;
+                    if (continuation.RequiresReview) chatWarning = "continuationIncomplete";
+                }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     chatNotice = " Аккаунт переключён, но продолжение чатов требует проверки в настройках.";
+                    chatWarning = "continuationIncomplete";
                 }
             }
-            return new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory);
+            return new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory, chatWarning);
         }
         catch (Exception ex) when (stopped || ex is not OperationCanceledException)
         {
@@ -258,7 +295,7 @@ public sealed partial class AccountSwitcherService
         await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
         var authDocument = _fileSystem.ReadAllBytes(_layout.AuthJsonPath);
         AuthDocumentValidator.Validate(authDocument);
-        var backupDirectory = await CreateAccountFileBackupAsync(cancellationToken);
+        var backupDirectory = await CreateAccountFileBackupAsync(cancellationToken, AuthBackupKind.Automatic);
         _credentialStore.Write(profile.Name, authDocument);
         WriteActiveProfile(profile.Name);
         byte[]? original = null;
@@ -300,7 +337,7 @@ public sealed partial class AccountSwitcherService
         if (!string.IsNullOrWhiteSpace(activeProfile) && previous is not null)
             _credentialStore.Write(activeProfile, previous);
 
-        var backupDirectory = await CreateAccountFileBackupAsync(cancellationToken);
+        var backupDirectory = await CreateAccountFileBackupAsync(cancellationToken, AuthBackupKind.Automatic);
         var changeAttempted = false;
         var launchAttempted = false;
         try
@@ -336,37 +373,9 @@ public sealed partial class AccountSwitcherService
         return new SwitchResult(true, null, $"Codex открыт для чистого входа. Не нажимайте обычный «Выйти»; войдите в нужный аккаунт и затем сохраните вход в профиль. Резервная копия: {backupDirectory}", backupDirectory);
     }
 
-    public Task<string> CreateAccountFileBackupAsync(CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        EnsureRuntimeDirectories();
-        var backupDirectory = Path.Combine(_layout.BackupsDirectory, "pre-switch-" + DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-fff"));
-        PathSafety.EnsurePathInside(backupDirectory, _layout.BackupsDirectory);
-        _fileSystem.CreateDirectory(backupDirectory);
-
-        if (_fileSystem.FileExists(_layout.AuthJsonPath))
-        {
-            var authDocument = _fileSystem.ReadAllBytes(_layout.AuthJsonPath);
-            AuthDocumentValidator.Validate(authDocument);
-            _fileSystem.WriteAllBytesAtomic(
-                Path.Combine(backupDirectory, "auth.dpapi"),
-                _secretProtector.Protect(authDocument));
-        }
-
-        var manifest = new
-        {
-            createdUtc = DateTimeOffset.UtcNow,
-            files = _fileSystem.FileExists(_layout.AuthJsonPath)
-                ? new[] { new { relativePath = "auth.dpapi", plaintextSha256 = _fileSystem.ComputeSha256(_layout.AuthJsonPath) } }
-                : []
-        };
-        _fileSystem.WriteAllTextAtomic(Path.Combine(backupDirectory, "manifest.json"), JsonSerializer.Serialize(manifest, JsonOptions));
-        return Task.FromResult(backupDirectory);
-    }
-
     public async Task<SwitchResult> RestoreLatestAuthBackupAsync(CancellationToken cancellationToken)
     {
-        var latest = _fileSystem.EnumerateBackupDirectories(_layout.BackupsDirectory).FirstOrDefault();
+        var latest = ListAuthBackups().FirstOrDefault(item => item.Valid)?.Path;
         if (latest is null)
         {
             return new SwitchResult(false, ReadActiveProfile(), "Резервные копии не найдены.", null);
@@ -379,47 +388,8 @@ public sealed partial class AccountSwitcherService
     {
         try
         {
-            PathSafety.EnsurePathInside(backupDirectory, _layout.BackupsDirectory);
-            var manifestPath = Path.Combine(backupDirectory, "manifest.json");
-            if (!_fileSystem.FileExists(manifestPath))
-            {
-                return false;
-            }
-
-            using var manifest = JsonDocument.Parse(_fileSystem.ReadAllText(manifestPath));
-            if (!manifest.RootElement.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
-            {
-                return false;
-            }
-
-            var entry = files.EnumerateArray().FirstOrDefault();
-            if (entry.ValueKind != JsonValueKind.Object
-                || !entry.TryGetProperty("relativePath", out var relativePathNode)
-                || !entry.TryGetProperty("plaintextSha256", out var hashNode))
-            {
-                return false;
-            }
-
-            var relativePath = relativePathNode.GetString();
-            var expectedHash = hashNode.GetString();
-            if (relativePath is not ("auth.dpapi" or "auth.json") || string.IsNullOrWhiteSpace(expectedHash))
-            {
-                return false;
-            }
-
-            var credentialPath = Path.Combine(backupDirectory, relativePath);
-            PathSafety.EnsurePathInside(credentialPath, backupDirectory);
-            if (!_fileSystem.FileExists(credentialPath))
-            {
-                return false;
-            }
-
-            var authDocument = relativePath == "auth.dpapi"
-                ? _secretProtector.Unprotect(_fileSystem.ReadAllBytes(credentialPath))
-                : _fileSystem.ReadAllBytes(credentialPath);
-            AuthDocumentValidator.Validate(authDocument);
-            var actualHash = Convert.ToHexString(SHA256.HashData(authDocument));
-            return string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase);
+            CryptographicOperations.ZeroMemory(ReadVerifiedBackupAuth(backupDirectory));
+            return true;
         }
         catch
         {
@@ -433,25 +403,18 @@ public sealed partial class AccountSwitcherService
         EnsureBaseRuntimeDirectories();
         using var heldLock = TryLockProfileChange();
         if (heldLock is null) return ProfileBusy;
-        PathSafety.EnsurePathInside(backupDirectory, _layout.BackupsDirectory);
-        if (!VerifyAuthBackup(backupDirectory))
+        byte[] authDocument;
+        try
         {
-            return new SwitchResult(false, ReadActiveProfile(), $"Резервная копия не прошла проверку целостности: {backupDirectory}", backupDirectory);
+            authDocument = ReadVerifiedBackupAuth(backupDirectory);
         }
-        var encryptedBackup = Path.Combine(backupDirectory, "auth.dpapi");
-        var legacyBackup = Path.Combine(backupDirectory, "auth.json");
-        if (!_fileSystem.FileExists(encryptedBackup) && !_fileSystem.FileExists(legacyBackup))
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return new SwitchResult(false, ReadActiveProfile(), $"В резервной копии нет данных входа: {backupDirectory}", backupDirectory);
+            return new SwitchResult(false, ReadActiveProfile(), "Резервная копия не прошла проверку целостности.", backupDirectory);
         }
-
-        var authDocument = _fileSystem.FileExists(encryptedBackup)
-            ? _secretProtector.Unprotect(_fileSystem.ReadAllBytes(encryptedBackup))
-            : _fileSystem.ReadAllBytes(legacyBackup);
-        AuthDocumentValidator.Validate(authDocument);
         await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
         var previous = _fileSystem.FileExists(_layout.AuthJsonPath) ? _fileSystem.ReadAllBytes(_layout.AuthJsonPath) : null;
-        var rollback = await CreateAccountFileBackupAsync(cancellationToken);
+        var rollback = await CreateAccountFileBackupAsync(cancellationToken, AuthBackupKind.Automatic);
         var marker = _fileSystem.FileExists(_layout.ActiveProfilePath) ? _fileSystem.ReadAllBytes(_layout.ActiveProfilePath) : null;
         byte[]? original = null;
         SqliteRendererState.Change[]? rendererChanges = null;
@@ -553,35 +516,27 @@ public sealed partial class AccountSwitcherService
 
     private static SwitchResult ProfileBusy => new(false, null, "Уже выполняется переключение профиля.", null);
 
-    private FileStream? TryLockProfileChange()
-    {
-        try
-        {
-            // GUI and Remote API can run in different processes for the same home.
-            return new FileStream(Path.Combine(_layout.ProfilesDirectory, "switch.lock"),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
-        }
-        catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { return null; }
-    }
+    private FileStream? TryLockProfileChange() => TryLockProfileChangeCore(allowPendingLogin: false);
 
-    private byte[]? NormalizeSidebar(byte[]? previousAuth, byte[] targetAuth, string backup)
+    private byte[]? NormalizeSidebar(byte[]? previousAuth, byte[] targetAuth, string backup, bool transferUnread = true)
     {
         if (_fileSystem.FileExists(SqliteRendererState.PathIn(_layout.CodexHome)) || !_fileSystem.FileExists(SidebarPath)) return null;
         var original = _fileSystem.ReadAllBytes(SidebarPath);
-        var updated = LocalSidebarTransfer.Prepare(original, previousAuth, targetAuth, _layout.CodexHome);
+        var updated = LocalSidebarTransfer.Prepare(original, previousAuth, targetAuth, _layout.CodexHome, transferUnread);
         if (updated is null) return null;
         _fileSystem.WriteAllBytesAtomic(Path.Combine(backup, "sidebar.dpapi"), _secretProtector.Protect(original));
         _fileSystem.WriteAllBytesAtomic(SidebarPath, updated);
         return original;
     }
 
-    private SqliteRendererState.Change[]? TransferSqliteRenderer(byte[]? previousAuth, byte[] targetAuth, string backup)
+    private SqliteRendererState.Change[]? TransferSqliteRenderer(byte[]? previousAuth, byte[] targetAuth, string backup,
+        bool transferUnread = true)
     {
         if (!_fileSystem.FileExists(SqliteRendererState.PathIn(_layout.CodexHome))) return null;
         return new SqliteRendererState(_layout.CodexHome).Transfer(previousAuth, targetAuth, changes =>
             _fileSystem.WriteAllBytesAtomic(Path.Combine(backup, "renderer-state.dpapi"),
                 _secretProtector.Protect(JsonSerializer.SerializeToUtf8Bytes(
-                    changes.Select(change => new { change.Scope, change.Key, change.Original })))));
+                    changes.Select(change => new { change.Scope, change.Key, change.Original })))), transferUnread);
     }
 
     private async Task<bool> StopFailedLaunchAsync()
@@ -691,7 +646,7 @@ public sealed partial class AccountSwitcherService
         _fileSystem.WriteAllTextAtomic(ProfilesRegistryPath, JsonSerializer.Serialize(new ProfileRegistry(normalized), JsonOptions));
     }
 
-    private static List<ProfileDefinition> NormalizeProfiles(IEnumerable<ProfileDefinition> profiles)
+    internal static List<ProfileDefinition> NormalizeProfiles(IEnumerable<ProfileDefinition> profiles)
     {
         var normalized = new List<ProfileDefinition>();
         foreach (var profile in profiles)
@@ -715,7 +670,7 @@ public sealed partial class AccountSwitcherService
                 continue;
             }
 
-            normalized.Add(new ProfileDefinition(profile.Name, CleanDisplayName(profile.DisplayName)));
+            normalized.Add(profile with { DisplayName = CleanDisplayName(profile.DisplayName) });
         }
 
         return normalized;

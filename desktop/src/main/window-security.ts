@@ -2,10 +2,10 @@ import type { BrowserWindowConstructorOptions } from 'electron'
 
 export function createWindowOptions(preloadPath: string, backgroundColor = '#0d0f0e'): BrowserWindowConstructorOptions {
   return {
-    width: 1360,
-    height: 820,
-    minWidth: 980,
-    minHeight: 660,
+    width: 900,
+    height: 560,
+    minWidth: 730,
+    minHeight: 480,
     show: false,
     autoHideMenuBar: true,
     backgroundColor,

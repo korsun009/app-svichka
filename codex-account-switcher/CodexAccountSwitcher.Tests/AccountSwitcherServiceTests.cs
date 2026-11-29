@@ -16,7 +16,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         _root = Path.Combine(Path.GetTempPath(), "codex-switcher-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
         File.WriteAllText(Path.Combine(_root, "config.toml"), "model = \"gpt-test\"" + Environment.NewLine);
-        File.WriteAllText(Path.Combine(_root, "auth.json"), "{\"token\":\"live-secret\"}");
+        File.WriteAllText(Path.Combine(_root, "auth.json"), "{\"OPENAI_API_KEY\":\"live-secret\"}");
         Directory.CreateDirectory(Path.Combine(_root, "sessions"));
         File.WriteAllText(Path.Combine(_root, "sessions", "thread.jsonl"), "{}");
         _layout = CodexHomeLayout.FromHome(_root);
@@ -34,7 +34,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         bool failCapture, bool failContinue, bool success)
     {
         AddProfiles("target");
-        File.WriteAllText(_layout.ProfileAuthPath("target"), "{\"token\":\"target-secret\"}");
+        File.WriteAllText(_layout.ProfileAuthPath("target"), "{\"OPENAI_API_KEY\":\"target-secret\"}");
         _processService.Running = running;
         var sessions = new FakeSessions(_processService, failCapture, failContinue);
         var service = new AccountSwitcherService(_layout, _fileSystem, _processService,
@@ -44,13 +44,121 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.Equal(running, sessions.Captured);
         Assert.Equal(enabled && running && !failCapture, sessions.Continued);
         Assert.Equal(success, _processService.StopCalled);
-        Assert.Equal(success ? "{\"token\":\"target-secret\"}" : "{\"token\":\"live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal(success ? "{\"OPENAI_API_KEY\":\"target-secret\"}" : "{\"OPENAI_API_KEY\":\"live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
+    }
+
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public async Task ColdStartLoadsOnlyAnEligibleSnapshotWhileRealtimeIsEnabled(bool realtime, bool hasSnapshot,
+        bool continues)
+    {
+        AddProfiles("target");
+        File.WriteAllText(_layout.ProfileAuthPath("target"), "{\"OPENAI_API_KEY\":\"target-secret\"}");
+        var sessions = new FakeSessions(_processService, false, false) { HasColdSnapshot = hasSnapshot };
+        var service = new AccountSwitcherService(_layout, _fileSystem, _processService,
+            chatSessions: sessions, continueChats: () => true, realtimeChats: () => realtime);
+
+        Assert.True((await service.SwitchToAsync("target", default)).Success);
+        Assert.False(sessions.Captured);
+        Assert.Equal(realtime, sessions.ReadColdSnapshot);
+        Assert.Equal(continues, sessions.Continued);
+        Assert.True(sessions.Invalidated);
+    }
+
+    [Fact]
+    public async Task AHotRestartCapturesOnceWithRealtimeDisabled()
+    {
+        AddProfiles("target");
+        File.WriteAllText(_layout.ProfileAuthPath("target"), "{\"OPENAI_API_KEY\":\"target-secret\"}");
+        Assert.True((await _service.SwitchToAsync("target", default)).Success);
+        _processService.Reset();
+        Assert.Equal("target", _service.ReadActiveProfile());
+        _processService.Running = true;
+        var sessions = new FakeSessions(_processService, false, false);
+        var service = new AccountSwitcherService(_layout, _fileSystem, _processService,
+            chatSessions: sessions, continueChats: () => true, realtimeChats: () => false);
+
+        Assert.True((await service.SwitchToAsync("target", default)).Success);
+        Assert.True(sessions.Captured);
+        Assert.False(sessions.ReadColdSnapshot);
+        Assert.True(sessions.Continued);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SameProfileRestartKeepsNewlyRefreshedLiveAuthEvenIfLaunchFails(bool failLaunch)
+    {
+        const string savedAuth = "{\"OPENAI_API_KEY\":\"older-saved-fixture\"}";
+        const string currentAuth = "{\"OPENAI_API_KEY\":\"refreshed-live-fixture\"}";
+        AddProfiles("target");
+        File.WriteAllText(_layout.ProfileAuthPath("target"), savedAuth);
+        Assert.True((await _service.SwitchToAsync("target", default)).Success);
+        _processService.Reset();
+        _processService.Running = true;
+        _processService.ThrowOnLaunch = failLaunch;
+        File.WriteAllText(_layout.AuthJsonPath, currentAuth);
+        var authSeenByLaunch = new List<string>();
+        _processService.OnLaunch = () => authSeenByLaunch.Add(File.ReadAllText(_layout.AuthJsonPath));
+
+        var result = await _service.SwitchToAsync("target", default);
+        Assert.Equal(!failLaunch, result.Success);
+        Assert.NotEmpty(authSeenByLaunch);
+        Assert.All(authSeenByLaunch, observed => Assert.Equal(currentAuth, observed));
+        Assert.Equal(currentAuth, File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal(currentAuth, ReadProfileAuthText("target"));
+        Assert.Equal("target", _service.ReadActiveProfile());
+        Assert.True(_service.VerifyAuthBackup(result.BackupDirectory!));
+    }
+
+    [Fact]
+    public async Task UnusableSavedLoginIsRejectedBeforeClosingCodex()
+    {
+        AddProfiles("target");
+        File.WriteAllText(_layout.ProfileAuthPath("target"), """{"tokens":{"account_id":"fixture-without-access"}}""");
+        var priorAuth = File.ReadAllText(_layout.AuthJsonPath);
+        _processService.Running = true;
+
+        var result = await _service.SwitchToAsync("target", default);
+        Assert.False(result.Success);
+        Assert.False(_processService.StopCalled);
+        Assert.False(_processService.LaunchCalled);
+        Assert.Equal(priorAuth, File.ReadAllText(_layout.AuthJsonPath));
+    }
+
+    [Theory]
+    [InlineData("other", false)]
+    [InlineData("current", false)]
+    [InlineData("current", true)]
+    public async Task UnusableLiveAuthCannotOverwriteTheSavedLogin(string target, bool failLaunch)
+    {
+        const string savedAuth = """{"OPENAI_API_KEY":"working-saved-fixture"}""";
+        const string otherAuth = """{"OPENAI_API_KEY":"other-saved-fixture"}""";
+        AddProfiles("current", "other");
+        File.WriteAllText(_layout.ProfileAuthPath("current"), savedAuth);
+        File.WriteAllText(_layout.ProfileAuthPath("other"), otherAuth);
+        Assert.True((await _service.SwitchToAsync("current", default)).Success);
+        _processService.Reset();
+        _processService.Running = true;
+        _processService.ThrowOnLaunch = failLaunch;
+        File.WriteAllText(_layout.AuthJsonPath, "{}");
+
+        var result = await _service.SwitchToAsync(target, default);
+        Assert.Equal(!failLaunch, result.Success);
+        Assert.Equal(savedAuth, ReadProfileAuthText("current"));
+        Assert.Equal(failLaunch ? "{}" : target == "current" ? savedAuth : otherAuth, File.ReadAllText(_layout.AuthJsonPath));
+        Assert.True(_service.VerifyAuthBackup(result.BackupDirectory!));
     }
 
     private sealed class FakeSessions(FakeProcessService processes, bool failCapture, bool failContinue) : IChatSessionService
     {
+        public bool HasColdSnapshot { get; init; }
         public bool Captured { get; private set; }
         public bool Continued { get; private set; }
+        public bool ReadColdSnapshot { get; private set; }
+        public bool Invalidated { get; private set; }
         public Task<ChatSessionSnapshot> CaptureAsync(CancellationToken cancellationToken)
         {
             Assert.False(processes.StopCalled);
@@ -58,13 +166,19 @@ public sealed class AccountSwitcherServiceTests : IDisposable
             if (failCapture) throw new IOException("capture fixture");
             return Task.FromResult(new ChatSessionSnapshot("operation", DateTimeOffset.UtcNow, []));
         }
-        public Task<string> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken)
+        public Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken)
         {
             Assert.True(processes.LaunchCalled);
             Continued = true;
             if (failContinue) throw new IOException("continue fixture");
-            return Task.FromResult("continued");
+            return Task.FromResult(new ChatContinuationOutcome("continued", false));
         }
+        public ChatSessionSnapshot? ReadLatestForColdStart()
+        {
+            ReadColdSnapshot = true;
+            return HasColdSnapshot ? new ChatSessionSnapshot("cold", DateTimeOffset.UtcNow, []) : null;
+        }
+        public void InvalidateColdStart() => Invalidated = true;
     }
 
     [Fact]
@@ -148,7 +262,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("acc1");
         await _service.CaptureCurrentAuthAsProfileAsync("acc1", CancellationToken.None);
-        File.WriteAllText(_layout.AuthJsonPath, "{\"token\":\"refreshed-live-secret\"}");
+        File.WriteAllText(_layout.AuthJsonPath, "{\"OPENAI_API_KEY\":\"refreshed-live-secret\"}");
 
         var result = _service.DeleteProfile("acc1");
 
@@ -156,7 +270,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.Null(result.ActiveProfile);
         Assert.False(File.Exists(_layout.ActiveProfilePath));
         Assert.False(Directory.Exists(_layout.ProfileDirectory("acc1")));
-        Assert.Equal("{\"token\":\"refreshed-live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal("{\"OPENAI_API_KEY\":\"refreshed-live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
         Assert.Empty(_service.ListProfiles());
     }
 
@@ -164,7 +278,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     public void DeleteLastProfileLeavesEmptyAndPreservesLiveAuth()
     {
         var profile = _service.AddProfile("Temporary");
-        File.WriteAllText(_layout.ProfileAuthPath(profile.Name), "{\"token\":\"temporary\"}");
+        File.WriteAllText(_layout.ProfileAuthPath(profile.Name), "{\"OPENAI_API_KEY\":\"temporary\"}");
         var liveAuth = File.ReadAllText(_layout.AuthJsonPath);
 
         var result = _service.DeleteProfile(profile.Name);
@@ -187,7 +301,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         var service = new AccountSwitcherService(_layout, _fileSystem, _processService, store);
 
         var profile = service.AddProfile("Public Profile");
-        File.WriteAllText(_layout.ProfileAuthPath(profile.Name), "{\"token\":\"do-not-store\"}");
+        File.WriteAllText(_layout.ProfileAuthPath(profile.Name), "{\"OPENAI_API_KEY\":\"do-not-store\"}");
         var reloaded = new AccountSwitcherService(_layout, _fileSystem, _processService, new SqliteAppDatabase(databasePath));
 
         Assert.Contains(reloaded.ListProfiles(), item => item.Name == profile.Name && item.DisplayName == "Public Profile");
@@ -261,15 +375,15 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("acc1", "acc2");
         await _service.CaptureCurrentAuthAsProfileAsync("acc1", CancellationToken.None);
-        File.WriteAllText(_layout.AuthJsonPath, "{\"token\":\"refreshed-acc1\"}");
+        File.WriteAllText(_layout.AuthJsonPath, "{\"OPENAI_API_KEY\":\"refreshed-acc1\"}");
         Directory.CreateDirectory(_layout.ProfileDirectory("acc2"));
-        File.WriteAllText(_layout.ProfileAuthPath("acc2"), "{\"token\":\"acc2-secret\"}");
+        File.WriteAllText(_layout.ProfileAuthPath("acc2"), "{\"OPENAI_API_KEY\":\"acc2-secret\"}");
 
         var result = await _service.SwitchToAsync("acc2", CancellationToken.None);
 
         Assert.True(result.Success);
-        Assert.Equal("{\"token\":\"acc2-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
-        Assert.Equal("{\"token\":\"refreshed-acc1\"}", ReadProfileAuthText("acc1"));
+        Assert.Equal("{\"OPENAI_API_KEY\":\"acc2-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal("{\"OPENAI_API_KEY\":\"refreshed-acc1\"}", ReadProfileAuthText("acc1"));
         Assert.True(_processService.StopCalled);
         Assert.True(_processService.LaunchCalled);
         Assert.NotNull(result.BackupDirectory);
@@ -282,9 +396,9 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("acc1", "acc2");
         await _service.CaptureCurrentAuthAsProfileAsync("acc1", CancellationToken.None);
-        File.WriteAllText(_layout.AuthJsonPath, "{\"token\":\"refreshed-acc1\"}");
+        File.WriteAllText(_layout.AuthJsonPath, "{\"OPENAI_API_KEY\":\"refreshed-acc1\"}");
         Directory.CreateDirectory(_layout.ProfileDirectory("acc2"));
-        File.WriteAllText(_layout.ProfileAuthPath("acc2"), "{\"token\":\"acc2-secret\"}");
+        File.WriteAllText(_layout.ProfileAuthPath("acc2"), "{\"OPENAI_API_KEY\":\"acc2-secret\"}");
         _processService.Reset();
         _processService.ThrowOnLaunch = true;
 
@@ -292,7 +406,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Contains("восстановлен", result.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("{\"token\":\"refreshed-acc1\"}", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal("{\"OPENAI_API_KEY\":\"refreshed-acc1\"}", File.ReadAllText(_layout.AuthJsonPath));
         Assert.Equal("acc1", _service.ReadActiveProfile());
     }
 
@@ -301,7 +415,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("a", "b");
         Assert.True((await _service.CaptureCurrentAuthAsProfileAsync("a", default)).Success);
-        File.WriteAllText(_layout.ProfileAuthPath("b"), """{"token":"fixture-b"}""");
+        File.WriteAllText(_layout.ProfileAuthPath("b"), """{"OPENAI_API_KEY":"fixture-b"}""");
         _processService.Reset();
         _processService.ThrowOnLaunch = true;
         _processService.FailStopAfterLaunch = true;
@@ -311,7 +425,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.False(result.Success);
         Assert.Contains("Не удалось остановить", result.Message);
         Assert.Equal("b", _service.ReadActiveProfile());
-        Assert.Equal("""{"token":"fixture-b"}""", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal("""{"OPENAI_API_KEY":"fixture-b"}""", File.ReadAllText(_layout.AuthJsonPath));
         Assert.True(_service.VerifyAuthBackup(result.BackupDirectory!));
     }
 
@@ -320,7 +434,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("acc2");
         Directory.CreateDirectory(_layout.ProfileDirectory("acc2"));
-        File.WriteAllText(_layout.ProfileAuthPath("acc2"), "{\"token\":\"acc2-secret\"}");
+        File.WriteAllText(_layout.ProfileAuthPath("acc2"), "{\"OPENAI_API_KEY\":\"acc2-secret\"}");
         Directory.CreateDirectory(_layout.ProfilesDirectory);
         File.WriteAllText(_layout.ActiveProfilePath, "{\"activeProfile\":\"..\\\\outside\",\"lastSwitchUtc\":\"2026-05-14T00:00:00Z\"}");
 
@@ -328,7 +442,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Contains("профил", result.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal("{\"token\":\"live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal("{\"OPENAI_API_KEY\":\"live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
         Assert.False(_processService.StopCalled);
         Assert.False(_processService.LaunchCalled);
     }
@@ -338,7 +452,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("acc3");
         await _service.CaptureCurrentAuthAsProfileAsync("acc3", CancellationToken.None);
-        File.WriteAllText(_layout.AuthJsonPath, "{\"token\":\"refreshed-acc3\"}");
+        File.WriteAllText(_layout.AuthJsonPath, "{\"OPENAI_API_KEY\":\"refreshed-acc3\"}");
         _processService.Reset();
 
         var result = await _service.PrepareCleanLoginAsync(CancellationToken.None);
@@ -347,7 +461,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.Contains("чистого входа", result.Message);
         Assert.False(File.Exists(_layout.AuthJsonPath));
         Assert.Null(_service.ReadActiveProfile());
-        Assert.Equal("{\"token\":\"refreshed-acc3\"}", ReadProfileAuthText("acc3"));
+        Assert.Equal("{\"OPENAI_API_KEY\":\"refreshed-acc3\"}", ReadProfileAuthText("acc3"));
         Assert.True(_processService.StopCalled);
         Assert.True(_processService.LaunchCalled);
         Assert.NotNull(result.BackupDirectory);
@@ -374,8 +488,8 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     public async Task RestoringDifferentAuthCannotOverwritePreviousProfileOnNextSwitch()
     {
         AddProfiles("a", "b");
-        const string a = """{"token":"fixture-a"}""";
-        const string b = """{"token":"fixture-b"}""";
+        const string a = """{"OPENAI_API_KEY":"fixture-a"}""";
+        const string b = """{"OPENAI_API_KEY":"fixture-b"}""";
         File.WriteAllText(_layout.AuthJsonPath, a);
         Assert.True((await _service.CaptureCurrentAuthAsProfileAsync("a", default)).Success);
         var backup = await _service.CreateAccountFileBackupAsync(default);
@@ -419,13 +533,13 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     public async Task RestoreLatestAuthBackupRestoresAuthJson()
     {
         var backup = await _service.CreateAccountFileBackupAsync(CancellationToken.None);
-        File.WriteAllText(_layout.AuthJsonPath, "{\"token\":\"changed\"}");
+        File.WriteAllText(_layout.AuthJsonPath, "{\"OPENAI_API_KEY\":\"changed\"}");
 
         var result = await _service.RestoreLatestAuthBackupAsync(CancellationToken.None);
 
         Assert.True(result.Success);
         Assert.Equal(backup, result.BackupDirectory);
-        Assert.Equal("{\"token\":\"live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal("{\"OPENAI_API_KEY\":\"live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
     }
 
     [Fact]
@@ -452,7 +566,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
             var claims = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> {
                 ["https://api.openai.com/auth"] = new { chatgpt_user_id = "user-test" }
             });
-            return JsonSerializer.Serialize(new { tokens = new { account_id = account,
+            return JsonSerializer.Serialize(new { tokens = new { account_id = account, access_token = "test-access",
                 id_token = "header." + Convert.ToBase64String(claims).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".unused" } });
         }
 
@@ -531,7 +645,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("current");
         var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture"}}""")).TrimEnd('=');
-        var auth = JsonSerializer.Serialize(new { tokens = new { account_id = "current", id_token = $"h.{payload}.s" } });
+        var auth = JsonSerializer.Serialize(new { tokens = new { account_id = "current", access_token = "test-access", id_token = $"h.{payload}.s" } });
         File.WriteAllText(_layout.AuthJsonPath, auth);
         File.WriteAllText(_layout.ProfileAuthPath("current"), auth);
         static string Owner(string id) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
@@ -603,7 +717,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("a", "b");
         var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture"}}""")).TrimEnd('=');
-        string Auth(string id) => JsonSerializer.Serialize(new { tokens = new { account_id = id, id_token = $"h.{payload}.x" } });
+        string Auth(string id) => JsonSerializer.Serialize(new { tokens = new { account_id = id, access_token = "test-access", id_token = $"h.{payload}.x" } });
         static string Owner(string id) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             JsonSerializer.SerializeToUtf8Bytes(new[] { "fixture", id }))).ToLowerInvariant();
         File.WriteAllText(_layout.AuthJsonPath, Auth(reconnect ? "b" : "a"));
@@ -633,7 +747,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("a", "b");
         var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture"}}""")).TrimEnd('=');
-        string Auth(string id) => JsonSerializer.Serialize(new { tokens = new { account_id = id, id_token = $"h.{payload}.x" } });
+        string Auth(string id) => JsonSerializer.Serialize(new { tokens = new { account_id = id, access_token = "test-access", id_token = $"h.{payload}.x" } });
         static string Identity(string id) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             JsonSerializer.SerializeToUtf8Bytes(new[] { "chatgpt", id, "fixture" }))).ToLowerInvariant();
         File.WriteAllText(_layout.AuthJsonPath, Auth("a"));
@@ -663,7 +777,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         AddProfiles("a", "b");
         var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
             """{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture"}}""")).TrimEnd('=');
-        string Auth(string account) => JsonSerializer.Serialize(new { tokens = new { account_id = account, id_token = $"h.{payload}.x" } });
+        string Auth(string account) => JsonSerializer.Serialize(new { tokens = new { account_id = account, access_token = "test-access", id_token = $"h.{payload}.x" } });
         static string Identity(string account) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             JsonSerializer.SerializeToUtf8Bytes(new[] { "chatgpt", account, "fixture" }))).ToLowerInvariant();
         File.WriteAllText(_layout.AuthJsonPath, Auth("a"));
@@ -722,7 +836,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         AddProfiles("a", "b");
         var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
             """{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture"}}""")).TrimEnd('=');
-        string Auth(string account) => JsonSerializer.Serialize(new { tokens = new { account_id = account, id_token = $"h.{payload}.x" } });
+        string Auth(string account) => JsonSerializer.Serialize(new { tokens = new { account_id = account, access_token = "test-access", id_token = $"h.{payload}.x" } });
         static string Owner(string account) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             JsonSerializer.SerializeToUtf8Bytes(new[] { "fixture", account }))).ToLowerInvariant();
         File.WriteAllText(_layout.AuthJsonPath, Auth("a"));
@@ -770,7 +884,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     {
         AddProfiles("source", "target");
         var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""{"https://api.openai.com/auth":{"chatgpt_user_id":"test"}}""")).TrimEnd('=');
-        string Auth(string account) => JsonSerializer.Serialize(new { tokens = new { account_id = account, id_token = $"x.{payload}.x" } });
+        string Auth(string account) => JsonSerializer.Serialize(new { tokens = new { account_id = account, access_token = "test-access", id_token = $"x.{payload}.x" } });
         static string Owner(string account) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             JsonSerializer.SerializeToUtf8Bytes(new[] { "test", account }))).ToLowerInvariant();
         File.WriteAllText(_layout.AuthJsonPath, Auth("source"));
@@ -833,6 +947,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public bool LaunchCalled { get; private set; }
         public bool ThrowOnLaunch { get; set; }
         public bool FailStopAfterLaunch { get; set; }
+        public Action? OnLaunch { get; set; }
 
         public bool Running { get; set; }
         public IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses() => Running ? [new("Codex", 1, "fixture")] : [];
@@ -847,6 +962,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public Task LaunchCodexAsync(CancellationToken cancellationToken)
         {
             LaunchCalled = true;
+            OnLaunch?.Invoke();
             if (ThrowOnLaunch)
             {
                 throw new InvalidOperationException("Synthetic launch failure.");

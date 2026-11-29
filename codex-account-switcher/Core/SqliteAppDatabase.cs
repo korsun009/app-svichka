@@ -9,27 +9,17 @@ public interface IProfileStore
     void SaveProfiles(CodexHomeLayout layout, IReadOnlyList<ProfileDefinition> profiles);
 }
 
-public sealed class SqliteAppDatabase : IProfileStore
+public sealed partial class SqliteAppDatabase : IProfileStore
 {
+    private const int SchemaVersion = 3;
     private readonly string _databasePath;
+    internal string DataDirectory => Path.GetDirectoryName(_databasePath)!;
 
     public SqliteAppDatabase(string databasePath)
     {
         _databasePath = Path.GetFullPath(databasePath);
         Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
         Initialize();
-    }
-
-    public static SqliteAppDatabase CreateDefault()
-    {
-        var overrideDirectory = Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_DIR");
-        if (!string.IsNullOrWhiteSpace(overrideDirectory))
-        {
-            return new SqliteAppDatabase(Path.Combine(Path.GetFullPath(overrideDirectory), "switcher.db"));
-        }
-
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        return new SqliteAppDatabase(Path.Combine(appData, "CodexAccountSwitcher", "switcher.db"));
     }
 
     public string? GetSetting(string key)
@@ -53,6 +43,24 @@ public sealed class SqliteAppDatabase : IProfileStore
         command.Parameters.AddWithValue("$key", key);
         command.Parameters.AddWithValue("$value", value);
         command.ExecuteNonQuery();
+    }
+
+    internal (bool Enabled, int Days, bool IncludeManual) ReadBackupRetention()
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            select coalesce((select Value from Settings where Key = 'backupCleanupEnabled'), 'true'),
+                   coalesce((select Value from Settings where Key = 'backupRetentionDays'), '30'),
+                   coalesce((select Value from Settings where Key = 'backupCleanupManual'), 'false');
+            """;
+        using var reader = command.ExecuteReader();
+        reader.Read();
+        var enabled = !bool.TryParse(reader.GetString(0), out var configuredEnabled) || configuredEnabled;
+        var days = int.TryParse(reader.GetString(1), out var configuredDays) &&
+            configuredDays is >= 1 and <= 365 ? configuredDays : 30;
+        var manual = bool.TryParse(reader.GetString(2), out var configuredManual) && configuredManual;
+        return (enabled, days, manual);
     }
 
     public string? GetSelectedCodexHome()
@@ -79,7 +87,7 @@ public sealed class SqliteAppDatabase : IProfileStore
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            select Name, DisplayName
+            select Name, DisplayName, Icon
             from Profiles
             where CodexHome = $codexHome
             order by SortOrder, DisplayName collate nocase;
@@ -95,7 +103,10 @@ public sealed class SqliteAppDatabase : IProfileStore
                 var name = reader.GetString(0);
                 var displayName = reader.GetString(1);
                 var repairedDisplayName = TextEncodingRepair.Repair(displayName);
-                profiles.Add(new ProfileDefinition(name, repairedDisplayName));
+                profiles.Add(new ProfileDefinition(name, repairedDisplayName)
+                {
+                    Icon = reader.IsDBNull(2) ? null : reader.GetString(2)
+                });
                 if (!string.Equals(displayName, repairedDisplayName, StringComparison.Ordinal))
                 {
                     repairs.Add((name, repairedDisplayName));
@@ -138,12 +149,13 @@ public sealed class SqliteAppDatabase : IProfileStore
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                insert into Profiles(CodexHome, Name, DisplayName, SortOrder, CreatedUtc)
-                values ($codexHome, $name, $displayName, $sortOrder, $createdUtc);
+                insert into Profiles(CodexHome, Name, DisplayName, SortOrder, CreatedUtc, Icon)
+                values ($codexHome, $name, $displayName, $sortOrder, $createdUtc, $icon);
                 """;
             insert.Parameters.AddWithValue("$codexHome", codexHome);
             insert.Parameters.AddWithValue("$name", profiles[index].Name);
             insert.Parameters.AddWithValue("$displayName", profiles[index].DisplayName);
+            insert.Parameters.AddWithValue("$icon", (object?)profiles[index].Icon ?? DBNull.Value);
             insert.Parameters.AddWithValue("$sortOrder", index);
             insert.Parameters.AddWithValue("$createdUtc", DateTimeOffset.UtcNow.ToString("O"));
             insert.ExecuteNonQuery();
@@ -235,7 +247,16 @@ public sealed class SqliteAppDatabase : IProfileStore
     private void Initialize()
     {
         using var connection = OpenConnection();
+        if (ReadSchemaVersion(connection) == SchemaVersion) return;
+
+        using var transaction = connection.BeginTransaction();
+        var version = ReadSchemaVersion(connection, transaction);
+        if (version == SchemaVersion) return;
+        if (version > SchemaVersion)
+            throw new InvalidDataException("База данных создана более новой версией Codex Account Switcher.");
+
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             create table if not exists Settings(
                 Key text primary key,
@@ -271,6 +292,25 @@ public sealed class SqliteAppDatabase : IProfileStore
             group by CodexHome;
             """;
         command.ExecuteNonQuery();
+        command.CommandText = "select exists(select 1 from pragma_table_info('Profiles') where Name = 'Icon');";
+        if (Convert.ToInt32(command.ExecuteScalar()) == 0)
+        {
+            command.CommandText = "alter table Profiles add column Icon text;";
+            command.ExecuteNonQuery();
+        }
+        InitializeChatRuntime(connection, transaction);
+        InitializeV3Operations(connection, transaction);
+        command.CommandText = $"pragma user_version = {SchemaVersion};";
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    private static int ReadSchemaVersion(SqliteConnection connection, SqliteTransaction? transaction = null)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "pragma user_version;";
+        return Convert.ToInt32(command.ExecuteScalar());
     }
 
     private SqliteConnection OpenConnection()

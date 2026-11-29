@@ -8,10 +8,14 @@ namespace CodexAccountSwitcher.Core;
 public sealed class CodexUsageService
 {
     private static readonly Uri UsageEndpoint = new("https://chatgpt.com/backend-api/wham/usage");
+    private static readonly HttpClient DefaultClient = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(12)
+    };
     private readonly HttpClient _httpClient;
 
     public CodexUsageService()
-        : this(new HttpClient())
+        : this(DefaultClient)
     {
     }
 
@@ -48,7 +52,7 @@ public sealed class CodexUsageService
         using var request = new HttpRequestMessage(HttpMethod.Get, UsageEndpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
         request.Headers.TryAddWithoutValidation("ChatGPT-Account-Id", auth.AccountId);
-        request.Headers.UserAgent.ParseAdd("CodexAccountSwitcher/1.0");
+        request.Headers.UserAgent.ParseAdd("CodexAccountSwitcher/3.0");
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
@@ -58,7 +62,10 @@ public sealed class CodexUsageService
 
         if (!response.IsSuccessStatusCode)
         {
-            return CodexUsageResult.Failed($"ChatGPT usage endpoint вернул HTTP {(int)response.StatusCode}.");
+            return CodexUsageResult.Failed($"Не удалось получить лимиты (HTTP {(int)response.StatusCode}).") with
+            {
+                Retryable = response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500
+            };
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -69,7 +76,7 @@ public sealed class CodexUsageService
             return CodexUsageResult.Failed("Ответ usage endpoint получен, но поля лимитов Codex в нём не распознаны.");
         }
 
-        return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.Now);
+        return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow);
     }
 
     private static AuthReadResult ReadAuth(ReadOnlySpan<byte> authDocument)
@@ -78,6 +85,8 @@ public sealed class CodexUsageService
         {
             using var document = JsonDocument.Parse(authDocument.ToArray());
             var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return AuthReadResult.Failed("auth.json имеет неожиданный формат.");
             var tokens = root.TryGetProperty("tokens", out var tokenNode) ? tokenNode : root;
             var accessToken = GetString(tokens, "access_token") ?? GetString(root, "access_token");
             var accountId = GetString(tokens, "account_id") ?? GetString(root, "account_id");
@@ -98,7 +107,18 @@ public sealed class CodexUsageService
     private static (CodexUsageWindow? FiveHour, CodexUsageWindow? Weekly) ParseUsageWindows(JsonElement root)
     {
         var candidates = new List<CandidateWindow>();
-        CollectCandidates(root, "", candidates);
+        var scope = root;
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var key in new[] { "rate_limit", "rateLimits", "rateLimit" })
+            {
+                if (!root.TryGetProperty(key, out var primary) || primary.ValueKind != JsonValueKind.Object)
+                    continue;
+                scope = primary;
+                break;
+            }
+        }
+        CollectCandidates(scope, "", candidates);
 
         var fiveHour = PickWindow(candidates, TimeSpan.FromHours(5), "five_hour", "five-hour", "5_hour", "5-hour");
         var weekly = PickWindow(candidates, TimeSpan.FromDays(7), "weekly", "week");
@@ -124,7 +144,7 @@ public sealed class CodexUsageService
 
                 if (percentLeft is not null || resetAt is not null)
                 {
-                    candidates.Add(new CandidateWindow(path, label, percentLeft, resetAt, duration));
+                    candidates.Add(new CandidateWindow(path, label, percentLeft is { } percent ? Math.Clamp(percent, 0, 100) : null, resetAt, duration));
                 }
 
                 foreach (var property in element.EnumerateObject())
@@ -198,12 +218,13 @@ public sealed class CodexUsageService
             return null;
         }
 
-        return value.ValueKind switch
+        var parsed = value.ValueKind switch
         {
-            JsonValueKind.Number when value.TryGetDouble(out var number) => number,
-            JsonValueKind.String when double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) => number,
+            JsonValueKind.Number when value.TryGetDouble(out var number) => (double?)number,
+            JsonValueKind.String when double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) => (double?)number,
             _ => null
         };
+        return parsed is { } numberValue && double.IsFinite(numberValue) ? numberValue : null;
     }
 
     private static double? ComplementPercent(double? usedPercent)
@@ -220,16 +241,22 @@ public sealed class CodexUsageService
                 continue;
             }
 
-            if (value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), out var parsed))
+            long unix = 0;
+            var isUnix = value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out unix);
+            if (value.ValueKind == JsonValueKind.String)
             {
-                return parsed;
+                isUnix = long.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out unix);
+                if (!isUnix && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var parsed))
+                    return parsed;
             }
 
-            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var unix))
+            if (isUnix)
             {
-                return unix > 10_000_000_000
-                    ? DateTimeOffset.FromUnixTimeMilliseconds(unix)
-                    : DateTimeOffset.FromUnixTimeSeconds(unix);
+                if (unix is > 10_000_000_000 and <= 253_402_300_799_999)
+                    return DateTimeOffset.FromUnixTimeMilliseconds(unix);
+                if (unix is > 0 and <= 10_000_000_000)
+                    return DateTimeOffset.FromUnixTimeSeconds(unix);
             }
         }
 
@@ -241,7 +268,7 @@ public sealed class CodexUsageService
         var seconds = GetNumber(element, "limit_window_seconds")
             ?? GetNumber(element, "window_duration_seconds")
             ?? GetNumber(element, "windowDurationSeconds");
-        if (seconds is > 0)
+        if (seconds is > 0 and <= 31_536_000)
         {
             return TimeSpan.FromSeconds(seconds.Value);
         }
@@ -249,7 +276,7 @@ public sealed class CodexUsageService
         var minutes = GetNumber(element, "limit_window_minutes")
             ?? GetNumber(element, "window_duration_mins")
             ?? GetNumber(element, "windowDurationMins");
-        return minutes is > 0 ? TimeSpan.FromMinutes(minutes.Value) : null;
+        return minutes is > 0 and <= 525_600 ? TimeSpan.FromMinutes(minutes.Value) : null;
     }
 
     private sealed record CandidateWindow(
@@ -274,6 +301,8 @@ public sealed record CodexUsageResult(
     DateTimeOffset? FetchedAt,
     string Message)
 {
+    public bool Retryable { get; init; }
+
     public static CodexUsageResult Succeeded(CodexUsageWindow? fiveHour, CodexUsageWindow? weekly, DateTimeOffset fetchedAt)
     {
         return new CodexUsageResult(true, fiveHour, weekly, fetchedAt, "Лимиты обновлены.");

@@ -91,7 +91,7 @@ try {
         Pop-Location
     }
 
-    if (-not (Test-Path -LiteralPath (Join-Path $backendData "switcher.db"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $backendData "switcher-v3.db"))) {
         throw "Installed backend did not use the isolated test database."
     }
 

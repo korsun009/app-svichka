@@ -1,0 +1,151 @@
+using System.Text.Json;
+using CodexAccountSwitcher.Core;
+using CodexAccountSwitcher.Remote;
+
+namespace CodexAccountSwitcher.DesktopBridge;
+
+public sealed partial class DesktopBridgeServer
+{
+    private static readonly HashSet<string> AccountMutations = new(StringComparer.Ordinal)
+    {
+        "addProfile", "createProfileFromCurrentLogin", "updateProfile", "deleteProfile", "captureProfile", "prepareLogin",
+        "beginProfileLogin", "finishProfileLogin", "cancelProfileLogin", "switchProfile",
+        "createBackup", "deleteBackup", "restoreBackup", "ensureFileAuth", "openCodex",
+        "setCodexHome", "setRetention", "importProfiles"
+    };
+
+    private static readonly HashSet<string> PreventedDuringLogin = new(StringComparer.Ordinal)
+    {
+        "deleteProfile", "createProfileFromCurrentLogin", "captureProfile", "prepareLogin", "switchProfile", "restoreBackup",
+        "setCodexHome", "ensureFileAuth", "importProfiles", "updateProfile", "createBackup",
+        "deleteBackup", "exportProfiles"
+    };
+
+    private static readonly Dictionary<string, OperationEvent> LoggedCommands = new(StringComparer.Ordinal)
+    {
+        ["switchProfile"] = OperationEvent.SwitchProfile,
+        ["updateProfile"] = OperationEvent.UpdateProfile,
+        ["deleteProfile"] = OperationEvent.DeleteProfile,
+        ["beginProfileLogin"] = OperationEvent.BeginLogin,
+        ["finishProfileLogin"] = OperationEvent.FinishLogin,
+        ["createProfileFromCurrentLogin"] = OperationEvent.FinishLogin,
+        ["cancelProfileLogin"] = OperationEvent.CancelLogin,
+        ["createBackup"] = OperationEvent.CreateBackup,
+        ["deleteBackup"] = OperationEvent.DeleteBackup,
+        ["restoreBackup"] = OperationEvent.RestoreBackup,
+        ["createApiKey"] = OperationEvent.CreateApiKey,
+        ["deleteApiKey"] = OperationEvent.DeleteApiKey,
+        ["openCodex"] = OperationEvent.OpenCodex
+    };
+
+    private async Task<object?> DispatchLoggedAsync(string command, JsonElement? payload,
+        CancellationToken cancellationToken, Func<bool>? authorize)
+    {
+        var log = LoggedCommands.TryGetValue(command, out var operation);
+        var admitted = false;
+        try
+        {
+            await using var gate = AccountMutations.Contains(command) || command == "exportProfiles"
+                ? await ApplicationOperationGate.AcquireAsync(_database, cancellationToken)
+                : null;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (authorize is not null && !authorize())
+                throw new ManagedApiAuthorizationException();
+            admitted = true;
+            var layout = gate is not null ? ResolveLayout() : null;
+            if (layout is not null && PreventedDuringLogin.Contains(command) &&
+                new AccountSwitcherService(layout, _fileSystem, _processService, _database).HasPendingProfileLogin())
+                throw new InvalidOperationException("Закончите или отмените текущий вход в Codex.");
+
+            // Once a remote mutation begins, finish its transaction even if the desktop closes.
+            var executionToken = authorize is not null && gate is not null ? CancellationToken.None : cancellationToken;
+            var data = await DispatchAsync(command, payload, executionToken);
+            if (log)
+            {
+                var result = data switch
+                {
+                    SwitchResult { Success: false } => OperationResult.Failed,
+                    SwitchResult { Warning: not null } => OperationResult.Partial,
+                    _ => OperationResult.Success
+                };
+                DiagnosticLogWorker.Record(_database, operation, result);
+            }
+            if (layout is not null && (command == "createBackup" || data is SwitchResult { BackupDirectory: not null }))
+                _backupCreated?.Invoke(layout.CodexHome);
+            if (layout is not null && command == "deleteProfile" && data is SwitchResult { Success: true })
+            {
+                try { _database.InvalidateLimits(layout.CodexHome, RequiredString(payload, "name")); }
+                catch (Microsoft.Data.Sqlite.SqliteException) { }
+            }
+            if ((command is "setCodexHome" or "addProfile" or "importProfiles") ||
+                (command is "finishProfileLogin" or "createProfileFromCurrentLogin" or "captureProfile" or "switchProfile" or "restoreBackup") && data is SwitchResult { Success: true })
+                UsageRefreshWorker.RequestRefresh(_database);
+            return data;
+        }
+        catch
+        {
+            if (log && admitted)
+                DiagnosticLogWorker.Record(_database, operation, OperationResult.Failed);
+            throw;
+        }
+    }
+
+    private sealed class ManagedApiAuthorizationException : Exception { }
+
+    private object ExportLogs(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Choose a JSON Lines file.");
+        var entries = _database.ListLogs(20_000);
+        var lines = string.Concat(entries.Select(entry => JsonSerializer.Serialize(entry, JsonOptions) + "\n"));
+        _fileSystem.WriteAllBytesAtomic(path, System.Text.Encoding.UTF8.GetBytes(lines));
+        return new { count = entries.Count };
+    }
+
+    private object CreateCachedLimits(CodexHomeLayout layout, AccountSwitcherService switcher)
+    {
+        var profiles = switcher.ListProfiles();
+        var profileNames = profiles.Select(profile => profile.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var active = switcher.ReadActiveProfile();
+        var credentials = new ProfileCredentialStore(layout, _fileSystem);
+        var cached = _database.ReadLimits(layout.CodexHome, name => profileNames.Contains(name)
+            ? UsageRefreshWorker.ReadCredentialVersion(name, layout, active, credentials, _fileSystem)
+            : "");
+        return profiles.Select(profile =>
+        {
+            if (!cached.TryGetValue(profile.Name, out var usage))
+                return new DesktopLimitDto(profile.Name, profile.DisplayName, false, null, null, null,
+                    profile.HasAuthJson ? null : "Вход не сохранён.");
+            return new DesktopLimitDto(profile.Name, profile.DisplayName, usage.Success,
+                usage.FiveHour, usage.Weekly, usage.FetchedAt, usage.Success ? null : usage.Message);
+        }).ToArray();
+    }
+
+    private async Task<object> RefreshCachedLimitsAsync(CodexHomeLayout layout, AccountSwitcherService switcher,
+        CancellationToken cancellationToken)
+    {
+        using var httpClient = _httpClientFactory();
+        await UsageRefreshWorker.RefreshAsync(_database, layout, switcher, _fileSystem, httpClient, cancellationToken);
+        return CreateCachedLimits(layout, switcher);
+    }
+
+    private static string? OptionalString(JsonElement? payload, string name)
+    {
+        if (payload is not { ValueKind: JsonValueKind.Object } body || !body.TryGetProperty(name, out var value) ||
+            value.ValueKind == JsonValueKind.Null)
+            return null;
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : throw new ArgumentException(name);
+    }
+
+    private static bool RequiredBoolean(JsonElement? payload, string name) =>
+        payload is { ValueKind: JsonValueKind.Object } body && body.TryGetProperty(name, out var value) &&
+        value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : throw new ArgumentException($"{name} must be a boolean.");
+
+    private static int RequiredInteger(JsonElement? payload, string name) =>
+        payload is { ValueKind: JsonValueKind.Object } body && body.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
+            ? number
+            : throw new ArgumentException($"{name} must be an integer.");
+}

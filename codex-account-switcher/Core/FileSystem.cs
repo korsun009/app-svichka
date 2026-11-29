@@ -64,8 +64,12 @@ public sealed class RealFileSystem : IFileSystem
         }
 
         var tempPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllBytes(tempPath, bytes);
-        ReplaceOrMove(tempPath, path);
+        try
+        {
+            File.WriteAllBytes(tempPath, bytes);
+            ReplaceOrMove(tempPath, path);
+        }
+        finally { DeleteTemporaryFile(tempPath); }
     }
 
     public byte[] ReadAllBytes(string path) => File.ReadAllBytes(path);
@@ -79,8 +83,12 @@ public sealed class RealFileSystem : IFileSystem
         }
 
         var tempPath = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(tempPath, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        ReplaceOrMove(tempPath, path);
+        try
+        {
+            File.WriteAllText(tempPath, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            ReplaceOrMove(tempPath, path);
+        }
+        finally { DeleteTemporaryFile(tempPath); }
     }
 
     public string ReadAllText(string path) => File.ReadAllText(path, Encoding.UTF8);
@@ -158,6 +166,12 @@ public sealed class RealFileSystem : IFileSystem
         return Directory.EnumerateDirectories(backupsDirectory)
             .OrderByDescending(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+    }
+
+    private static void DeleteTemporaryFile(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static void ReplaceOrMove(string tempPath, string targetPath)

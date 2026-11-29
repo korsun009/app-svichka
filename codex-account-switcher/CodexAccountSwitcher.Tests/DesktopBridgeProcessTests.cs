@@ -22,7 +22,12 @@ public sealed class DesktopBridgeProcessTests : IDisposable
 
         var executable = Path.Combine(AppContext.BaseDirectory, "CodexAccountSwitcher.exe");
         Assert.True(File.Exists(executable), $"Backend executable missing: {executable}");
-        using var process = StartBridge(executable, dataDirectory);
+        var migratedPath = Path.Combine(dataDirectory, "switcher-v3.db");
+        await RunMigrationProcessAsync(executable, dataDirectory);
+        var migratedHash = new RealFileSystem().ComputeSha256(migratedPath);
+        await RunMigrationProcessAsync(executable, dataDirectory);
+        Assert.Equal(migratedHash, new RealFileSystem().ComputeSha256(migratedPath));
+        using var process = StartBackend(executable, dataDirectory, "--desktop-bridge");
 
         const string displayName = "Тестовый аккаунт 🔐 / №1: 工作 café";
         var request = JsonSerializer.Serialize(new
@@ -43,14 +48,22 @@ public sealed class DesktopBridgeProcessTests : IDisposable
         process.Kill(entireProcessTree: true);
         await process.WaitForExitAsync();
 
-        var persisted = Assert.Single(new SqliteAppDatabase(Path.Combine(dataDirectory, "switcher.db"))
+        var persisted = Assert.Single(new SqliteAppDatabase(migratedPath)
             .LoadProfiles(CodexHomeLayout.FromHome(codexHome)));
         Assert.Equal(displayName, persisted.DisplayName);
+        Assert.Empty(database.LoadProfiles(CodexHomeLayout.FromHome(codexHome)));
     }
 
-    private static Process StartBridge(string executable, string dataDirectory)
+    private static async Task RunMigrationProcessAsync(string executable, string dataDirectory)
     {
-        var startInfo = new ProcessStartInfo(executable, "--desktop-bridge")
+        using var migration = StartBackend(executable, dataDirectory, "--migrate-data");
+        await migration.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, migration.ExitCode);
+    }
+
+    private static Process StartBackend(string executable, string dataDirectory, string argument)
+    {
+        var startInfo = new ProcessStartInfo(executable, argument)
         {
             UseShellExecute = false,
             CreateNoWindow = true,

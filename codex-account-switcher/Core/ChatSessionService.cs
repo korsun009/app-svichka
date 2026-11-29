@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -8,10 +9,14 @@ public sealed record ChatState(string Id, string Title, string Status, bool Unre
     string? TurnId, string? TurnStatus, string[] ActiveFlags, string? Error, string Continuation = "");
 public sealed record ChatSessionSnapshot(string OperationId, DateTimeOffset CapturedAt, ChatState[] Chats);
 
+public sealed record ChatContinuationOutcome(string Message, bool RequiresReview);
+
 public interface IChatSessionService
 {
     Task<ChatSessionSnapshot> CaptureAsync(CancellationToken cancellationToken);
-    Task<string> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken);
+    Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken);
+    ChatSessionSnapshot? ReadLatestForColdStart() => null;
+    void InvalidateColdStart() { }
 }
 
 public sealed class ChatSessionService : IChatSessionService
@@ -20,33 +25,91 @@ public sealed class ChatSessionService : IChatSessionService
     private readonly ICodexAppToolsClient _client;
     private readonly ISecretProtector _protector;
     private readonly IFileSystem _files;
+    private readonly SqliteAppDatabase? _database;
+    private Dictionary<string, CachedTurn> _inactiveTurns = new(StringComparer.Ordinal);
+
+    private static readonly TimeSpan MaximumColdSnapshotAge = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan MaximumTurnCacheAge = TimeSpan.FromMinutes(5);
+    private sealed record CapturedTurn(string Status, string? Id, string? TurnStatus, string[] Flags, string? Error);
+    private sealed record CachedTurn(long UpdatedAt, string ListedStatus, DateTimeOffset ReadAt, CapturedTurn Turn);
 
     public ChatSessionService(CodexHomeLayout layout, ICodexAppToolsClient? client = null,
-        ISecretProtector? protector = null, IFileSystem? files = null)
+        ISecretProtector? protector = null, IFileSystem? files = null, SqliteAppDatabase? database = null)
     {
         _layout = layout;
         _client = client ?? new CodexAppToolsClient();
         _protector = protector ?? new WindowsDpapiSecretProtector();
         _files = files ?? new RealFileSystem();
+        _database = database;
     }
 
     private string JournalPath => Path.Combine(_layout.ProfilesDirectory, "chat-session.dpapi");
 
-    public ChatSessionSnapshot? ReadSnapshot() => _files.FileExists(JournalPath)
-        ? JsonSerializer.Deserialize<ChatSessionSnapshot>(_protector.Unprotect(_files.ReadAllBytes(JournalPath))) : null;
+    public ChatSessionSnapshot? ReadSnapshot() => _database is not null
+        ? ReadProtectedSnapshot(_database.ReadChatSnapshot(_layout.CodexHome))
+        : ReadProtectedSnapshot(_files.FileExists(JournalPath) ? _files.ReadAllBytes(JournalPath) : null);
 
-    private void Save(ChatSessionSnapshot snapshot)
+    public ChatSessionSnapshot? ReadLatestForColdStart() =>
+        ReadProtectedSnapshot(_database?.ReadChatSnapshot(_layout.CodexHome,
+            DateTimeOffset.UtcNow - MaximumColdSnapshotAge));
+
+    public void InvalidateColdStart() => _database?.InvalidateColdStartChatSnapshot(_layout.CodexHome);
+
+    private ChatSessionSnapshot? ReadProtectedSnapshot(byte[]? payload)
     {
+        if (payload is null) return null;
+        var plaintext = _protector.Unprotect(payload);
+        try { return JsonSerializer.Deserialize<ChatSessionSnapshot>(plaintext); }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
+
+    private byte[] ProtectSnapshot(ChatSessionSnapshot snapshot)
+    {
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(snapshot);
+        try { return _protector.Protect(plaintext); }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
+
+    private void Save(ChatSessionSnapshot snapshot, bool coldStart = false)
+    {
+        if (_database is not null)
+        {
+            // Chat titles and error details stay DPAPI-protected in the local
+            // snapshot. They are shown in Settings and never sent to the log.
+            _database.SaveChatSnapshot(_layout.CodexHome, snapshot, ProtectSnapshot(snapshot), coldStart);
+            return;
+        }
         _files.CreateDirectory(_layout.ProfilesDirectory);
-        _files.WriteAllBytesAtomic(JournalPath, _protector.Protect(JsonSerializer.SerializeToUtf8Bytes(snapshot)));
+        _files.WriteAllBytesAtomic(JournalPath, ProtectSnapshot(snapshot));
+    }
+
+    private bool UpdateContinuation(ChatSessionSnapshot snapshot)
+    {
+        if (_database is not null)
+            return _database.UpdateChatSnapshotPayload(_layout.CodexHome, snapshot.OperationId, ProtectSnapshot(snapshot));
+        Save(snapshot);
+        return true;
     }
 
     public async Task<ChatSessionSnapshot> CaptureAsync(CancellationToken cancellationToken)
     {
+        var snapshot = await CollectAsync(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        Save(snapshot);
+        return snapshot;
+    }
+
+    internal void SaveMonitoredSnapshot(ChatSessionSnapshot snapshot) => Save(snapshot, coldStart: true);
+    internal void SaveTransitionSnapshot(ChatSessionSnapshot snapshot) => Save(snapshot);
+
+    internal async Task<ChatSessionSnapshot> CollectAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var capturedAt = DateTimeOffset.UtcNow;
         using var database = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = Path.Combine(_layout.CodexHome, "state_5.sqlite"),
-            Mode = SqliteOpenMode.ReadOnly, Pooling = false
+            Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2
         }.ToString());
         database.Open();
         using var command = database.CreateCommand();
@@ -54,18 +117,20 @@ public sealed class ChatSessionService : IChatSessionService
         var caller = command.ExecuteScalar() as string;
         if (caller is null)
         {
-            var empty = new ChatSessionSnapshot(Guid.NewGuid().ToString(), DateTimeOffset.UtcNow, []);
-            Save(empty);
-            return empty;
+            _inactiveTurns.Clear();
+            return new ChatSessionSnapshot(Guid.NewGuid().ToString(), capturedAt, []);
         }
         var chats = new List<ChatState>();
         var localUnread = new Lazy<HashSet<string>>(ReadLocalUnreadIds);
+        var indexedTurns = new Lazy<IReadOnlyDictionary<string, CapturedTurn>>(ReadIndexedLastTurns);
         var previous = ReadSnapshot()?.Chats.ToDictionary(chat => chat.Id) ?? new Dictionary<string, ChatState>();
+        var nextTurns = new Dictionary<string, CachedTurn>(StringComparer.Ordinal);
         var seen = new HashSet<string>();
         var cursors = new HashSet<string>();
         string? cursor = null;
         do
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var arguments = new JsonObject
             {
                 ["mode"] = "history", ["source"] = "codex", ["hostId"] = "local",
@@ -78,67 +143,57 @@ public sealed class ChatSessionService : IChatSessionService
             var localThreads = threads.OfType<JsonObject>().Where(thread =>
                 Text(thread["kind"]) == "codex" && Text(thread["hostId"]) == "local" &&
                 Text(thread["id"]) is { } id && seen.Add(id)).ToArray();
-            // A notLoaded chat can still have an unread result or an old error.
-            // Inspect every last turn, with bounded concurrent read-only calls.
             foreach (var batch in localThreads.Chunk(6))
             {
                 var captured = await Task.WhenAll(batch.Select(async thread =>
                 {
                     var id = Text(thread["id"])!;
                     var status = Text(thread["status"]) ?? "unknown";
-                    JsonNode? turn;
-                    string[] flags;
-                    try
-                    {
-                        var detail = await ReadThread(id, cancellationToken);
-                        status = Text(detail["thread"]?["status"]?["type"]) ?? status;
-                        turn = detail["turns"]?.AsArray().FirstOrDefault();
-                        flags = Flags(detail);
-                    }
-                    catch (CodexHistoryEncodingException) when (status is "idle" or "notLoaded")
-                    {
-                        // Item text is unnecessary for this snapshot. Never use
-                        // local history as proof that an active chat may be resumed.
-                        turn = ReadIndexedLastTurn(id);
-                        if (turn is null) throw;
-                        flags = [];
-                    }
+                    var updatedAt = Number(thread["updatedAt"]);
                     var unread = thread["isUnread"]?.GetValue<bool>() ?? localUnread.Value.Contains(id);
-                    var error = turn?["error"]?.ToJsonString();
+                    var cached = await ReadTurn(id, status, updatedAt, capturedAt, indexedTurns, cancellationToken);
+                    var turn = cached.Turn;
+                    var flags = turn.Flags;
+                    var error = turn.Error;
                     // Shutdown interrupts a pending approval/input turn. Keep that
                     // waiting marker until a new turn or a final result replaces it.
-                    if (flags.Length == 0 && status != "active" && Text(turn?["status"]) == "interrupted" &&
-                        previous.TryGetValue(id, out var waiting) && waiting.TurnId == Text(turn?["id"]))
+                    if (flags.Length == 0 && turn.Status != "active" && turn.TurnStatus == "interrupted" &&
+                        previous.TryGetValue(id, out var waiting) && waiting.TurnId == turn.Id)
                         flags = waiting.ActiveFlags;
-                    if (turn is null && previous.TryGetValue(id, out var old) &&
-                        (old.Error is not null || old.ActiveFlags.Length > 0))
-                        return old with { Status = status, Unread = unread, Continuation = "" };
-                    if (status != "active" && !unread && error is null && flags.Length == 0 &&
-                        Text(turn?["status"]) != "failed") return null;
-                    return new ChatState(id, Text(thread["title"]) ?? id, status, unread,
-                        Text(turn?["id"]), Text(turn?["status"]), flags, error);
+                    var chat = turn.Status == "active" || unread || error is not null || flags.Length != 0 ||
+                        turn.TurnStatus == "failed"
+                        ? new ChatState(id, Text(thread["title"]) ?? id, turn.Status, unread,
+                            turn.Id, turn.TurnStatus, flags, error) : null;
+                    return (Id: id, Cached: cached, Chat: chat);
                 }));
-                chats.AddRange(captured.OfType<ChatState>());
+                foreach (var item in captured)
+                {
+                    if (item.Cached.UpdatedAt > 0 && item.Cached.Turn.Status is "idle" or "notLoaded")
+                        nextTurns[item.Id] = item.Cached;
+                    if (item.Chat is not null) chats.Add(item.Chat);
+                }
             }
             cursor = Text(page["nextCursor"]);
             if (cursor is not null && !cursors.Add(cursor)) throw new IOException("Codex повторил страницу списка чатов.");
         } while (cursor is not null);
-        var snapshot = new ChatSessionSnapshot(Guid.NewGuid().ToString(), DateTimeOffset.UtcNow, chats.ToArray());
-        Save(snapshot);
-        return snapshot;
+        _inactiveTurns = nextTurns;
+        return new ChatSessionSnapshot(Guid.NewGuid().ToString(), capturedAt, chats.ToArray());
     }
 
-    public async Task<string> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken)
+    public async Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken)
     {
         var saved = ReadSnapshot();
-        var current = saved?.OperationId == snapshot.OperationId ? saved : snapshot;
-        Save(current);
+        if (saved is not null && saved.OperationId != snapshot.OperationId || _database is not null && saved is null)
+            return new("Снимок чатов уже обновлён.", snapshot.Chats.Any(chat => chat.Status == "active"));
+        var current = saved ?? snapshot;
+        if (_database is null) Save(current);
         var resumed = 0;
         var uncertain = 0;
         for (var index = 0; index < current.Chats.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var chat = current.Chats[index];
-            if (chat.Status != "active" || chat.ActiveFlags.Length != 0 || chat.TurnId is null ||
+            if (chat.Status != "active" || chat.TurnStatus != "inProgress" || chat.ActiveFlags.Length != 0 || chat.TurnId is null ||
                 chat.Continuation.Length != 0) continue;
             try
             {
@@ -149,20 +204,31 @@ public sealed class ChatSessionService : IChatSessionService
                     Text(turn?["status"]) is not ("interrupted" or "inProgress"))
                 {
                     current.Chats[index] = chat with { Continuation = "skipped" };
-                    Save(current);
+                    UpdateContinuation(current);
                     continue;
                 }
                 // Persist before sending. An ambiguous transport failure must
                 // never cause the same continuation to be sent a second time.
+                if (_database is not null &&
+                    !_database.TryRecordChatContinuation(_layout.CodexHome, current.OperationId, chat.Id, chat.TurnId))
+                {
+                    current.Chats[index] = chat with { Continuation = "skipped" };
+                    UpdateContinuation(current);
+                    continue;
+                }
                 current.Chats[index] = chat with { Continuation = "attempted" };
-                Save(current);
+                if (!UpdateContinuation(current))
+                {
+                    uncertain++;
+                    continue;
+                }
                 await _client.CallAsync(chat.Id, "send_message_to_thread", new JsonObject
                 {
                     ["threadId"] = chat.Id, ["hostId"] = "local",
                     ["prompt"] = "Продолжи предыдущую задачу с места остановки после переключения аккаунта Codex. Сначала проверь, что уже выполнено, и продолжай оставшуюся работу в рамках прежних указаний пользователя."
                 }, cancellationToken);
                 current.Chats[index] = chat with { Continuation = "sent" };
-                Save(current);
+                UpdateContinuation(current);
                 resumed++;
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException or InvalidOperationException)
@@ -171,11 +237,11 @@ public sealed class ChatSessionService : IChatSessionService
                 {
                     Continuation = current.Chats[index].Continuation == "attempted" ? "uncertain" : "unavailable"
                 };
-                Save(current);
+                UpdateContinuation(current);
                 uncertain++;
             }
         }
-        return $"Продолжено чатов: {resumed}. Требуют проверки: {uncertain}.";
+        return new($"Продолжено чатов: {resumed}. Требуют проверки: {uncertain}.", uncertain > 0);
     }
 
     private HashSet<string> ReadLocalUnreadIds()
@@ -208,29 +274,68 @@ public sealed class ChatSessionService : IChatSessionService
         }
     }
 
-    private JsonObject? ReadIndexedLastTurn(string id)
+    private async Task<CachedTurn> ReadTurn(string id, string status, long updatedAt, DateTimeOffset now,
+        Lazy<IReadOnlyDictionary<string, CapturedTurn>> indexed, CancellationToken cancellationToken)
     {
+        if (status is "idle" or "notLoaded" &&
+            _inactiveTurns.TryGetValue(id, out var prior) && prior.UpdatedAt == updatedAt &&
+            prior.ListedStatus == status && now - prior.ReadAt < MaximumTurnCacheAge) return prior;
+
+        // Only use terminal indexed turns for unloaded historical chats. The desktop
+        // itself must confirm any active turn or a newly finished turn.
+        if (status == "notLoaded" && updatedAt > 0 && updatedAt < now.AddMinutes(-1).ToUnixTimeMilliseconds() &&
+            indexed.Value.TryGetValue(id, out var historic))
+            return new CachedTurn(updatedAt, status, now, historic);
+
+        CapturedTurn turn;
+        try
+        {
+            var detail = await ReadThread(id, cancellationToken);
+            var last = detail["turns"]?.AsArray().FirstOrDefault();
+            turn = new CapturedTurn(Text(detail["thread"]?["status"]?["type"]) ?? status,
+                Text(last?["id"]), Text(last?["status"]), Flags(detail), last?["error"]?.ToJsonString());
+        }
+        catch (CodexHistoryEncodingException) when (status is "idle" or "notLoaded")
+        {
+            if (!indexed.Value.TryGetValue(id, out var indexedTurn)) throw;
+            turn = indexedTurn with { Status = status };
+        }
+        return new CachedTurn(updatedAt, status, now, turn);
+    }
+
+    private IReadOnlyDictionary<string, CapturedTurn> ReadIndexedLastTurns()
+    {
+        var turns = new Dictionary<string, CapturedTurn>(StringComparer.Ordinal);
         var path = Path.Combine(_layout.CodexHome, "thread_history_1.sqlite");
-        if (!_files.FileExists(path)) return null;
-        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        if (!_files.FileExists(path)) return turns;
+        try
         {
-            DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2
-        }.ToString());
-        db.Open();
-        using var command = db.CreateCommand();
-        command.CommandText = """
-            SELECT turn_id, status, error_json FROM thread_turns
-            WHERE thread_id=$id ORDER BY rollout_ordinal DESC LIMIT 1
-            """;
-        command.Parameters.AddWithValue("$id", id);
-        using var row = command.ExecuteReader();
-        if (!row.Read() || row.GetString(1) is not ("completed" or "failed" or "interrupted")) return null;
-        return new JsonObject
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2
+            }.ToString());
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = """
+                SELECT thread_id, turn_id, status, error_json
+                FROM (
+                    SELECT thread_id, turn_id, status, error_json,
+                        ROW_NUMBER() OVER (PARTITION BY thread_id ORDER BY rollout_ordinal DESC) AS position
+                    FROM thread_turns
+                )
+                WHERE position = 1 AND status IN ('completed', 'failed', 'interrupted')
+                """;
+            using var row = command.ExecuteReader();
+            while (row.Read())
+                turns.Add(row.GetString(0), new CapturedTurn("notLoaded", row.GetString(1), row.GetString(2), [],
+                    row.IsDBNull(3) ? null : row.GetString(3)));
+        }
+        catch (SqliteException)
         {
-            ["id"] = row.GetString(0),
-            ["status"] = row.GetString(1),
-            ["error"] = row.IsDBNull(2) ? null : JsonNode.Parse(row.GetString(2))
-        };
+            // The index is an optimization. Older desktops can still report turns.
+            turns.Clear();
+        }
+        return turns;
     }
 
     private Task<JsonObject> ReadThread(string id, CancellationToken cancellationToken) =>
@@ -257,4 +362,5 @@ public sealed class ChatSessionService : IChatSessionService
         detail["thread"]?["status"]?["activeFlags"]?.AsArray().Select(x => x?.ToString() ?? "").ToArray() ?? [];
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+    private static long Number(JsonNode? node) => node is JsonValue value && value.TryGetValue<long>(out var number) ? number : 0;
 }

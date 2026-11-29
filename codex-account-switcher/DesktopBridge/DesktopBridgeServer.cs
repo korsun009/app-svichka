@@ -2,10 +2,11 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using CodexAccountSwitcher.Core;
+using CodexAccountSwitcher.Remote;
 
 namespace CodexAccountSwitcher.DesktopBridge;
 
-public sealed class DesktopBridgeServer
+public sealed partial class DesktopBridgeServer
 {
     internal const int MaximumRequestLength = 1_048_576;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -38,10 +39,15 @@ public sealed class DesktopBridgeServer
         "listRemoteConnections",
         "createRemoteConnection",
         "testRemoteConnection",
-        "deleteRemoteConnection"
+        "deleteRemoteConnection",
+        "updateProfile", "createProfileFromCurrentLogin", "beginProfileLogin", "finishProfileLogin", "cancelProfileLogin",
+        "getRuntime", "deleteBackup", "listLogs", "exportLogs",
+        "setRealtimeChats", "setRetention", "getApiStatus", "listApiKeys", "createApiKey", "deleteApiKey",
+        "getWorkerConfiguration"
     };
 
     private readonly SqliteAppDatabase _database;
+    private readonly Action<string>? _backupCreated;
     private readonly IFileSystem _fileSystem;
     private readonly ICodexProcessService _processService;
     private readonly Func<HttpClient> _httpClientFactory;
@@ -52,9 +58,11 @@ public sealed class DesktopBridgeServer
         IFileSystem? fileSystem = null,
         ICodexProcessService? processService = null,
         Func<HttpClient>? httpClientFactory = null,
-        Func<string, EnvironmentVariableTarget, string?>? environmentVariableReader = null)
+        Func<string, EnvironmentVariableTarget, string?>? environmentVariableReader = null,
+        Action<string>? backupCreated = null)
     {
         _database = database;
+        _backupCreated = backupCreated;
         _fileSystem = fileSystem ?? new RealFileSystem();
         _processService = processService ?? new WindowsCodexProcessService();
         _httpClientFactory = httpClientFactory ?? (() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
@@ -107,6 +115,12 @@ public sealed class DesktopBridgeServer
             return DesktopBridgeResponse.Failure("", "Desktop request id is required.");
         }
 
+        return await HandleCommandAsync(request, cancellationToken);
+    }
+
+    internal async Task<DesktopBridgeResponse> HandleCommandAsync(DesktopBridgeRequest request,
+        CancellationToken cancellationToken, Func<bool>? authorize = null)
+    {
         if (!AllowedCommands.Contains(request.Command))
         {
             return DesktopBridgeResponse.Failure(request.Id, "Unsupported desktop command.");
@@ -114,8 +128,12 @@ public sealed class DesktopBridgeServer
 
         try
         {
-            var data = await DispatchAsync(request.Command, request.Payload, cancellationToken);
+            var data = await DispatchLoggedAsync(request.Command, request.Payload, cancellationToken, authorize);
             return DesktopBridgeResponse.Success(request.Id, data);
+        }
+        catch (ManagedApiAuthorizationException)
+        {
+            return DesktopBridgeResponse.Failure(request.Id, "managed_api_unauthorized");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -129,6 +147,32 @@ public sealed class DesktopBridgeServer
 
     private async Task<object?> DispatchAsync(string command, JsonElement? payload, CancellationToken cancellationToken)
     {
+        switch (command)
+        {
+            case "getRuntime": return CodexRuntimeWorker.ReadStatus(_database);
+            case "getApiStatus": return await ManagedRemoteApi.ReadStatusAsync(_database, cancellationToken);
+            case "listApiKeys": return _database.ListApiKeys();
+            case "createApiKey": return _database.CreateApiKey(RequiredString(payload, "label"), RequiredString(payload, "access"));
+            case "deleteApiKey": return new { deleted = _database.DeleteApiKey(RequiredString(payload, "id")) };
+            case "listLogs": return _database.ListLogs();
+            case "exportLogs": return ExportLogs(RequiredString(payload, "path"));
+            case "getWorkerConfiguration": return new
+            {
+                realtimeChats = _database.GetSetting("realtimeChats") != "false",
+                hasApiKeys = _database.HasApiKeys()
+            };
+            case "setRealtimeChats":
+                var enabled = RequiredBoolean(payload, "enabled");
+                _database.SetSetting("realtimeChats", enabled ? "true" : "false");
+                if (!enabled) _database.InvalidateColdStartChatSnapshot();
+                return new { realtimeChats = enabled };
+            case "setRetention":
+                _database.SetRetention(RequiredInteger(payload, "backupDays"),
+                    RequiredBoolean(payload, "pruneManualBackups"), RequiredInteger(payload, "logDays"));
+                _database.PruneLogs(_database.GetLogDays(), DateTimeOffset.UtcNow);
+                return null;
+        }
+
         if (command == "setCodexHome")
         {
             var selectedPath = RequiredString(payload, "path");
@@ -250,9 +294,23 @@ public sealed class DesktopBridgeServer
             "captureProfile" => await switcher.CaptureCurrentAuthAsProfileAsync(RequiredString(payload, "name"), cancellationToken),
             "prepareLogin" => await switcher.PrepareCleanLoginAsync(cancellationToken),
             "switchProfile" => await switcher.SwitchToAsync(RequiredString(payload, "name"), cancellationToken),
-            "getLimits" or "refreshLimits" => await CreateLimitsAsync(layout, switcher, cancellationToken),
+            "getLimits" => CreateCachedLimits(layout, switcher),
+            "refreshLimits" => await RefreshCachedLimitsAsync(layout, switcher, cancellationToken),
+            "updateProfile" => switcher.UpdateProfile(RequiredString(payload, "name"),
+                RequiredString(payload, "displayName"), OptionalString(payload, "icon")),
+            "createProfileFromCurrentLogin" => switcher.CreateProfileFromCurrentLogin(RequiredString(payload, "displayName"),
+                OptionalString(payload, "icon")),
+            "beginProfileLogin" => await switcher.BeginProfileLoginAsync(OptionalString(payload, "name"),
+                OptionalString(payload, "displayName"), OptionalString(payload, "icon"), cancellationToken),
+            "finishProfileLogin" => await switcher.FinishProfileLoginAsync(cancellationToken),
+            "cancelProfileLogin" => await switcher.CancelProfileLoginAsync(cancellationToken),
+            "deleteBackup" => new { deleted = switcher.DeleteAuthBackup(RequiredString(payload, "id")) },
             "createBackup" => new { path = await switcher.CreateAccountFileBackupAsync(cancellationToken) },
-            "getBackups" => CreateBackups(layout, switcher),
+            "getBackups" => switcher.ListAuthBackups().Select(backup => new
+            {
+                id = backup.Name, createdAt = backup.CreatedUtc, verified = backup.Valid,
+                kind = backup.Kind.ToString().ToLowerInvariant() == "legacy" ? "other" : backup.Kind.ToString().ToLowerInvariant()
+            }).ToArray(),
             "restoreBackup" => await RestoreBackupAsync(switcher, layout, payload, cancellationToken),
             "writeInventory" => new { path = await switcher.WriteInventoryReportAsync(cancellationToken) },
             "ensureFileAuth" => new { message = await switcher.EnsureFileAuthConfigAsync(cancellationToken) },
@@ -269,8 +327,9 @@ public sealed class DesktopBridgeServer
         return new
         {
             profiles = CreateProfiles(switcher),
-            limits = Array.Empty<object>(),
+            limits = CreateCachedLimits(layout, switcher),
             diagnostics = CreateDiagnostics(layout),
+            runtime = CodexRuntimeWorker.ReadStatus(_database),
             settings = CreateSettings()
         };
     }
@@ -282,6 +341,7 @@ public sealed class DesktopBridgeServer
             profiles = Array.Empty<object>(),
             limits = Array.Empty<object>(),
             diagnostics = CreateDiagnostics(null),
+            runtime = CodexRuntimeWorker.ReadStatus(_database),
             settings = CreateSettings()
         };
     }
@@ -294,78 +354,8 @@ public sealed class DesktopBridgeServer
             profile.DisplayName,
             string.Equals(profile.Name, active, StringComparison.OrdinalIgnoreCase),
             profile.HasAuthJson,
-            !profile.HasAuthJson ? "missing" : switcher.HasValidCredentials(profile.Name) ? "ready" : "invalid")).ToArray();
-    }
-
-    private async Task<IReadOnlyList<DesktopLimitDto>> CreateLimitsAsync(
-        CodexHomeLayout layout,
-        AccountSwitcherService switcher,
-        CancellationToken cancellationToken)
-    {
-        using var httpClient = _httpClientFactory();
-        var usageService = new CodexUsageService(httpClient);
-        var credentials = new ProfileCredentialStore(layout, _fileSystem);
-        var activeProfile = switcher.ReadActiveProfile();
-        using var throttle = new SemaphoreSlim(initialCount: 3, maxCount: 3);
-        var requests = switcher.ListProfiles().Select(async profile =>
-        {
-            await throttle.WaitAsync(cancellationToken);
-            try
-            {
-                var useLiveAuth = string.Equals(profile.Name, activeProfile, StringComparison.OrdinalIgnoreCase)
-                    && _fileSystem.FileExists(layout.AuthJsonPath);
-                if (!useLiveAuth && !profile.HasAuthJson)
-                {
-                    return new DesktopLimitDto(profile.Name, profile.DisplayName, false, null, null, null, "Вход не сохранен.");
-                }
-
-                try
-                {
-                    var authDocument = useLiveAuth
-                        ? _fileSystem.ReadAllBytes(layout.AuthJsonPath)
-                        : credentials.Read(profile.Name);
-                    AuthDocumentValidator.Validate(authDocument);
-                    var usage = await usageService.FetchAsync(authDocument, cancellationToken);
-                    return new DesktopLimitDto(
-                        profile.Name,
-                        profile.DisplayName,
-                        usage.Success,
-                        usage.FiveHour,
-                        usage.Weekly,
-                        usage.FetchedAt,
-                        usage.Success ? null : usage.Message);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    return new DesktopLimitDto(profile.Name, profile.DisplayName, false, null, null, null, SafeError(ex));
-                }
-            }
-            finally
-            {
-                throttle.Release();
-            }
-        }).ToArray();
-
-        return await Task.WhenAll(requests);
-    }
-
-    private object CreateBackups(CodexHomeLayout layout, AccountSwitcherService switcher)
-    {
-        if (!Directory.Exists(layout.BackupsDirectory))
-        {
-            return Array.Empty<object>();
-        }
-
-        return Directory.EnumerateDirectories(layout.BackupsDirectory)
-            .Select(path => new DirectoryInfo(path))
-            .OrderByDescending(directory => directory.Name)
-            .Select(directory => new
-            {
-                id = directory.Name,
-                createdAt = directory.CreationTimeUtc,
-                verified = switcher.VerifyAuthBackup(directory.FullName)
-            })
-            .ToArray();
+            profile.Readiness.ToString() switch { "Ready" => "ready", "Unconfigured" => "missing", _ => "invalid" },
+            profile.Icon)).ToArray();
     }
 
     private static async Task<SwitchResult> RestoreBackupAsync(
@@ -388,7 +378,7 @@ public sealed class DesktopBridgeServer
             !string.IsNullOrWhiteSpace(_environmentVariableReader("CODEX_REMOTE_API_TOKEN", EnvironmentVariableTarget.Process)) ||
             !string.IsNullOrWhiteSpace(_environmentVariableReader("CODEX_REMOTE_API_TOKEN", EnvironmentVariableTarget.User));
         return new DesktopDiagnosticsDto(
-            Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "2.3.2",
+            Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "3.0.0",
             layout?.CodexHome,
             processes.Count(process => process.HasOpenWindow),
             appServers,
@@ -404,7 +394,7 @@ public sealed class DesktopBridgeServer
         var layout = ResolveLayout();
         if (layout is not null)
         {
-            try { snapshot = new ChatSessionService(layout).ReadSnapshot(); }
+            try { snapshot = new ChatSessionService(layout, database: _database).ReadSnapshot(); }
             catch (Exception ex) when (ex is IOException or System.Security.Cryptography.CryptographicException or JsonException) { }
         }
         return new
@@ -412,6 +402,11 @@ public sealed class DesktopBridgeServer
             language = language is "en" or "zh" ? language : "ru",
             theme = theme is "dark" or "light" ? theme : "system",
             continueActiveChats = _database.GetSetting("continueActiveChats") == "true",
+            realtimeChats = _database.GetSetting("realtimeChats") != "false",
+            pendingProfileLogin = layout is not null && new AccountSwitcherService(layout, _fileSystem, _processService, _database).HasPendingProfileLogin(),
+            backupDays = _database.GetSetting("backupCleanupEnabled") == "false" ? 0 : _database.ReadRetentionDays("backupRetentionDays", 30),
+            pruneManualBackups = _database.GetSetting("backupCleanupManual") == "true",
+            logDays = _database.GetLogDays(),
             chatSnapshot = snapshot
         };
     }

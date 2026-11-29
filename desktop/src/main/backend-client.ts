@@ -7,6 +7,8 @@ import { createInterface } from 'node:readline'
 import type { BackendCommand, TransferCommand, BridgeRequest, BridgeResponse } from '../shared/contracts'
 import { backendCommandTimeout } from '../shared/timeouts'
 
+type InternalCommand = 'getWorkerConfiguration' | 'exportLogs'
+
 interface PendingRequest {
   resolve: (response: BridgeResponse) => void
   timeout: NodeJS.Timeout
@@ -17,16 +19,16 @@ export class BackendClient {
   private readonly pending = new Map<string, PendingRequest>()
   private disposed = false
 
-  async invoke<T>(command: BackendCommand | TransferCommand, payload?: unknown): Promise<BridgeResponse<T>> {
+  async invoke<T>(command: BackendCommand | TransferCommand | InternalCommand, payload?: unknown): Promise<BridgeResponse<T>> {
     this.ensureStarted()
     const id = randomUUID()
-    const request: BridgeRequest = { id, command, payload }
+    const request: Omit<BridgeRequest, 'command'> & { command: typeof command } = { id, command, payload }
 
     return await new Promise<BridgeResponse<T>>((resolve) => {
       const timeout = setTimeout(() => {
         this.pending.delete(id)
         resolve({ id, ok: false, data: null, error: 'Backend request timed out.' })
-      }, command === 'exportProfiles' || command === 'importProfiles' ? 120_000 : backendCommandTimeout(command))
+      }, command === 'exportProfiles' || command === 'importProfiles' ? 120_000 : command === 'getWorkerConfiguration' || command === 'exportLogs' ? 30_000 : backendCommandTimeout(command))
 
       this.pending.set(id, { resolve: resolve as (response: BridgeResponse) => void, timeout })
       this.child?.stdin.write(`${JSON.stringify(request)}\n`)
@@ -40,7 +42,7 @@ export class BackendClient {
       pending.resolve({ id, ok: false, data: null, error: 'Desktop backend stopped.' })
     }
     this.pending.clear()
-    this.child?.kill()
+    this.child?.stdin.end()
     this.child = null
   }
 
@@ -52,23 +54,25 @@ export class BackendClient {
       return
     }
 
-    const executable = this.resolveExecutable()
+    const executable = this.executable()
     if (!existsSync(executable)) {
       throw new Error(`Desktop backend is missing: ${executable}`)
     }
 
-    this.child = spawn(executable, ['--desktop-bridge'], {
+    const child = spawn(executable, ['--desktop-bridge'], {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
     })
 
-    this.child.stdin.setDefaultEncoding('utf8')
-    this.child.stdout.setEncoding('utf8')
-    const lines = createInterface({ input: this.child.stdout })
+    this.child = child
+    child.stdin.on('error', () => this.handleExit(child))
+    child.stdin.setDefaultEncoding('utf8')
+    child.stdout.setEncoding('utf8')
+    const lines = createInterface({ input: child.stdout })
     lines.on('line', (line) => this.handleLine(line))
-    this.child.stderr.resume()
-    this.child.once('exit', () => this.handleExit())
-    this.child.once('error', () => this.handleExit())
+    child.stderr.resume()
+    child.once('exit', () => this.handleExit(child))
+    child.once('error', () => this.handleExit(child))
   }
 
   private handleLine(line: string): void {
@@ -96,7 +100,8 @@ export class BackendClient {
     pending.resolve(response)
   }
 
-  private handleExit(): void {
+  private handleExit(child: ChildProcessWithoutNullStreams): void {
+    if (this.child !== child) return
     this.child = null
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timeout)
@@ -105,7 +110,7 @@ export class BackendClient {
     this.pending.clear()
   }
 
-  private resolveExecutable(): string {
+  executable(): string {
     const override = process.env.CODEX_SWITCHER_BACKEND
     if (!app.isPackaged && override) {
       return override

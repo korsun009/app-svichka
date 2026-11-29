@@ -35,11 +35,26 @@ public sealed record CodexHomeLayout(
     public string ProfileEncryptedAuthPath(string profileName) => Path.Combine(ProfileDirectory(profileName), "auth.dpapi");
 }
 
-public sealed record AccountProfile(string Name, string DisplayName, string DirectoryPath, bool HasAuthJson);
+public enum ProfileReadiness { Unconfigured, Problem, Ready }
+
+public sealed record AccountProfile(string Name, string DisplayName, string DirectoryPath, bool HasAuthJson)
+{
+    public string? Icon { get; init; }
+    public ProfileReadiness Readiness { get; init; }
+}
 
 public sealed record ProfileDefinition(
     [property: JsonPropertyName("name")] string Name,
-    [property: JsonPropertyName("displayName")] string DisplayName);
+    [property: JsonPropertyName("displayName")] string DisplayName)
+{
+    [JsonPropertyName("icon")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Icon { get; init; }
+}
+
+public enum AuthBackupKind { Legacy, Manual, Automatic }
+
+public sealed record AuthBackupInfo(string Name, string Path, DateTimeOffset CreatedUtc, AuthBackupKind Kind, bool Valid);
 
 public sealed record ProfileRegistry(
     [property: JsonPropertyName("profiles")] IReadOnlyList<ProfileDefinition> Profiles);
@@ -49,7 +64,7 @@ public sealed record CodexProcessInfo(string ProcessName, int ProcessId, string?
     public bool HasOpenWindow { get; init; }
 }
 
-public sealed record SwitchResult(bool Success, string? ActiveProfile, string Message, string? BackupDirectory);
+public sealed record SwitchResult(bool Success, string? ActiveProfile, string Message, string? BackupDirectory, string? Warning = null);
 
 public sealed record FileInventoryItem(
     string RelativePath,

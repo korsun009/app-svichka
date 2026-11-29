@@ -66,7 +66,7 @@ try {
         Pop-Location
     }
 
-    $database = Join-Path $backendData "switcher.db"
+    $database = Join-Path $backendData "switcher-v3.db"
     if (-not (Test-Path -LiteralPath $database)) {
         throw "Portable $Architecture backend did not create its isolated database."
     }

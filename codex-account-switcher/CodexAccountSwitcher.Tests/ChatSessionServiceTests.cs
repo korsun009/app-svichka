@@ -157,6 +157,97 @@ public sealed class ChatSessionServiceTests
     }
 
     [Fact]
+    public async Task OlderSnapshotCannotReplaceNewerEvidenceOfCompletedWork()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var client = new FakeClient("interrupted", "old", "idle");
+            var old = new ChatSessionSnapshot("previous", DateTimeOffset.UtcNow.AddMinutes(-1),
+                [new("chat", "Work", "active", false, "old", "inProgress", [], null)]);
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+            var newer = new ChatSessionSnapshot("newer", DateTimeOffset.UtcNow, []);
+            await service.ContinueAsync(newer, default);
+            await service.ContinueAsync(old, default);
+            Assert.Equal("newer", service.ReadSnapshot()!.OperationId);
+            Assert.Equal(0, client.Sends);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task TwoTransitionsCannotSendTwiceForTheSameInterruptedTurn()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var database = new SqliteAppDatabase(Path.Combine(root, "switcher.sqlite"));
+            var first = new FakeClient("interrupted", "old", "idle") { FailSend = true };
+            var snapshot = new ChatSessionSnapshot("first", DateTimeOffset.UtcNow,
+                [new("chat", "Work", "active", false, "old", "inProgress", [], null)]);
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), first, database: database);
+            service.SaveMonitoredSnapshot(snapshot);
+            service.InvalidateColdStart();
+            await service.ContinueAsync(snapshot, default);
+            Assert.Equal(1, first.Sends);
+
+            var retry = new FakeClient("interrupted", "old", "idle");
+            service = new ChatSessionService(CodexHomeLayout.FromHome(root), retry, database: database);
+            var secondSnapshot = snapshot with { OperationId = "second", CapturedAt = DateTimeOffset.UtcNow };
+            service.SaveMonitoredSnapshot(secondSnapshot);
+            await service.ContinueAsync(secondSnapshot, default);
+            Assert.Equal(0, retry.Sends);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void ColdSnapshotIsHomeScopedFreshAndConsumedBeforeLaunch()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var database = new SqliteAppDatabase(Path.Combine(root, "switcher.sqlite"));
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), database: database);
+            var otherHome = new ChatSessionService(CodexHomeLayout.FromHome(Path.Combine(root, "another")), database: database);
+            service.SaveMonitoredSnapshot(new ChatSessionSnapshot("expired", DateTimeOffset.UtcNow.AddMinutes(-3), []));
+            Assert.Null(service.ReadLatestForColdStart());
+            service.SaveMonitoredSnapshot(new ChatSessionSnapshot("fresh", DateTimeOffset.UtcNow, []));
+            Assert.Equal("fresh", service.ReadLatestForColdStart()!.OperationId);
+            Assert.Null(otherHome.ReadLatestForColdStart());
+            service.InvalidateColdStart();
+            Assert.Null(service.ReadLatestForColdStart());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task OwnedTransitionKeepsChatMetadataAndSurvivesASlowActivation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var database = new SqliteAppDatabase(Path.Combine(root, "switcher.sqlite"));
+            var client = new FakeClient("interrupted", "old", "idle");
+            var snapshot = new ChatSessionSnapshot("transition", DateTimeOffset.UtcNow.AddMinutes(-3),
+                [new("chat", "My chat title", "active", false, "old", "inProgress", [], null)]);
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client, database: database);
+            service.SaveTransitionSnapshot(snapshot);
+            Assert.Null(service.ReadLatestForColdStart());
+
+            await service.ContinueAsync(snapshot, default);
+            Assert.Equal(1, client.Sends);
+            var saved = Assert.Single(service.ReadSnapshot()!.Chats);
+            Assert.Equal("My chat title", saved.Title);
+            Assert.Equal("sent", saved.Continuation);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task AmbiguousSendFailureIsPersistedAndNeverRetried()
     {
         var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));

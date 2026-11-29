@@ -27,16 +27,16 @@ internal sealed class SqliteRendererState(string home)
     internal sealed record Change(string Scope, string Key, string? Original, string Updated);
     internal static string PathIn(string home) => Path.Combine(home, ".codex-global-state.sqlite");
 
-    internal Change[] Transfer(byte[]? fromAuth, byte[] toAuth, Action<Change[]> backup)
+    internal Change[] Transfer(byte[]? fromAuth, byte[] toAuth, Action<Change[]> backup, bool transferUnread = true)
     {
         using var db = Open(SqliteOpenMode.ReadWrite);
         using var tx = db.BeginTransaction();
         var rows = ReadSidebarRows(db, tx);
         var before = Assemble(rows);
         var prepared = LocalSidebarTransfer.PrepareForStorage(JsonSerializer.SerializeToUtf8Bytes(before),
-            fromAuth, toAuth, home, useJsonReadState: false);
+            fromAuth, toAuth, home, useJsonReadState: false, transferUnread);
         var after = prepared is null ? before.DeepClone().AsObject() : JsonNode.Parse(prepared)!.AsObject();
-        if (after[LocalSidebarTransfer.ReadStateKey] is JsonObject readState)
+        if (transferUnread && after[LocalSidebarTransfer.ReadStateKey] is JsonObject readState)
             LocalSidebarTransfer.TransferUnread(readState, fromAuth, toAuth, StandardLocalHost);
 
         var changes = new List<Change>();

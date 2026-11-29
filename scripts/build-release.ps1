@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$StageRoot = (Join-Path $env:SystemDrive ("codex-build\stage-" + (Get-Date -Format "yyyyMMdd-HHmmss"))),
+    [string]$OutputDirectory,
     [switch]$SkipTests,
     [switch]$AllowUnsigned
 )
@@ -124,11 +125,11 @@ try {
 
 $stageRelease = Join-Path $desktopStage "release"
 $requiredPackages = @(
-    "Codex-Account-Switcher-2.3.2-Setup.exe",
-    "Codex-Account-Switcher-2.3.2-x64-Setup.exe",
-    "Codex-Account-Switcher-2.3.2-ia32-Setup.exe",
-    "Codex-Account-Switcher-2.3.2-x64-Setup.msi",
-    "Codex-Account-Switcher-2.3.2-ia32-Setup.msi"
+    "Codex-Account-Switcher-3.0.0-Setup.exe",
+    "Codex-Account-Switcher-3.0.0-x64-Setup.exe",
+    "Codex-Account-Switcher-3.0.0-ia32-Setup.exe",
+    "Codex-Account-Switcher-3.0.0-x64-Setup.msi",
+    "Codex-Account-Switcher-3.0.0-ia32-Setup.msi"
 )
 foreach ($name in $requiredPackages) {
     if (-not (Test-Path -LiteralPath (Join-Path $stageRelease $name))) {
@@ -145,7 +146,7 @@ foreach ($entry in $unpackedByArchitecture.GetEnumerator()) {
     if (-not (Test-Path -LiteralPath $executable)) {
         throw "Packaged application executable was not produced for $($entry.Key)."
     }
-    $zipPath = Join-Path $stageRelease "Codex-Account-Switcher-2.3.2-$($entry.Key)-Portable.zip"
+    $zipPath = Join-Path $stageRelease "Codex-Account-Switcher-3.0.0-$($entry.Key)-Portable.zip"
     Compress-Archive -Path (Join-Path $entry.Value "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
 }
 
@@ -154,9 +155,9 @@ if (-not (Test-Path -LiteralPath $updateMetadata)) {
     throw "Updater metadata latest.yml was not produced."
 }
 $requiredBlockMaps = @(
-    "Codex-Account-Switcher-2.3.2-Setup.exe.blockmap",
-    "Codex-Account-Switcher-2.3.2-x64-Setup.exe.blockmap",
-    "Codex-Account-Switcher-2.3.2-ia32-Setup.exe.blockmap"
+    "Codex-Account-Switcher-3.0.0-Setup.exe.blockmap",
+    "Codex-Account-Switcher-3.0.0-x64-Setup.exe.blockmap",
+    "Codex-Account-Switcher-3.0.0-ia32-Setup.exe.blockmap"
 )
 foreach ($name in $requiredBlockMaps) {
     if (-not (Test-Path -LiteralPath (Join-Path $stageRelease $name))) {
@@ -185,7 +186,7 @@ if ($invalidSignatures.Count -gt 0 -and -not $AllowUnsigned) {
     throw "Production release requires valid Authenticode signatures: $summary"
 }
 
-$output = Join-Path $desktopSource "release"
+$output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $desktopSource "release" }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $knownReleasePatterns = @(
     "Codex-Account-Switcher-*-Setup.exe",
@@ -200,8 +201,8 @@ foreach ($pattern in $knownReleasePatterns) {
 }
 
 $releaseAssetNames = @($requiredPackages) + @($requiredBlockMaps) + @(
-    "Codex-Account-Switcher-2.3.2-x64-Portable.zip",
-    "Codex-Account-Switcher-2.3.2-ia32-Portable.zip",
+    "Codex-Account-Switcher-3.0.0-x64-Portable.zip",
+    "Codex-Account-Switcher-3.0.0-ia32-Portable.zip",
     "latest.yml"
 )
 $publishedAssets = @()

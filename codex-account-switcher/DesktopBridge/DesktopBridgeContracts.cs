@@ -24,7 +24,8 @@ public sealed record DesktopProfileDto(
     string DisplayName,
     bool Active,
     bool HasCredentials,
-    string CredentialStatus);
+    string CredentialStatus,
+    string? Icon = null);
 
 public sealed record DesktopLimitDto(
     string Name,

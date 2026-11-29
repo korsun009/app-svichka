@@ -5,7 +5,8 @@ export function backendCommandTimeout(command: BackendCommand): number {
   // profile after rollback. Keep the bridge alive through that recovery.
   if (command === 'switchProfile') return 330_000
   if (command === 'openCodex') return 120_000
-  if (command === 'restoreBackup' || command === 'prepareLogin' || command === 'captureProfile') return 240_000
+  if (command === 'restoreBackup' || command === 'prepareLogin' || command === 'captureProfile' ||
+      command === 'beginProfileLogin' || command === 'finishProfileLogin' || command === 'cancelProfileLogin') return 240_000
   if (command === 'getLimits' || command === 'refreshLimits') return 180_000
   return 30_000
 }

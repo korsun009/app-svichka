@@ -41,14 +41,15 @@ internal static class LocalSidebarTransfer
 
     internal const string ReadStateKey = "electron-thread-read-state-v1";
 
-    public static byte[]? Prepare(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home) =>
-        PrepareForStorage(original, previousAuth, targetAuth, home, useJsonReadState: true);
+    public static byte[]? Prepare(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home,
+        bool transferUnread = true) =>
+        PrepareForStorage(original, previousAuth, targetAuth, home, useJsonReadState: true, transferUnread);
 
     internal static byte[]? PrepareForStorage(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home,
-        bool useJsonReadState)
+        bool useJsonReadState, bool transferUnread = true)
     {
-        var sidebar = PrepareSidebar(original, previousAuth, targetAuth, home);
-        if (!useJsonReadState) return sidebar;
+        var sidebar = PrepareSidebar(original, previousAuth, targetAuth, home, transferUnread);
+        if (!useJsonReadState || !transferUnread) return sidebar;
         var state = JsonNode.Parse(sidebar ?? original) as JsonObject;
         if (state?[ReadStateKey] is not JsonObject readState ||
             !TransferUnread(readState, previousAuth, targetAuth)) return sidebar;
@@ -85,14 +86,15 @@ internal static class LocalSidebarTransfer
             .SelectMany(pair => Strings(pair.Value)).ToHashSet(StringComparer.Ordinal);
     }
 
-    private static byte[]? PrepareSidebar(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home)
+    private static byte[]? PrepareSidebar(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home,
+        bool transferUnread)
     {
         if (JsonNode.Parse(original) is not JsonObject state) return null;
         var from = ReadIdentity(previousAuth);
         var to = ReadIdentity(targetAuth);
         if (to is null) return null;
         if (Text(state["electron-renderer-content-owner"]) is { } contentOwner)
-            return PrepareOwnerAtoms(state, contentOwner, from, to, home);
+            return PrepareOwnerAtoms(state, contentOwner, from, to, home, transferUnread);
         if (state[Renderer] is not JsonObject renderer || renderer["inactive"] is not JsonObject inactive) return null;
         var currentOwner = Text(renderer["owner"]);
         var active = currentOwner == to.Owner;
@@ -104,7 +106,8 @@ internal static class LocalSidebarTransfer
         // snapshots only supply missing projects and their associated chats.
         var catalog = LocalProjectCatalog.Read(home);
         if (!active && from is not null && from.Owner == currentOwner)
-            Merge(state, Map(state, Atoms), from.Account, globals, atoms, to.Account, home, catalog: catalog);
+            Merge(state, Map(state, Atoms), from.Account, globals, atoms, to.Account, home,
+                catalog: catalog, transferUnread: transferUnread);
         foreach (var (owner, value) in inactive.OrderByDescending(pair => pair.Value is JsonObject view ? Map(Map(view, "globals"), "local-projects").Count : 0))
         {
             if (owner == to.Owner || value is not JsonObject snapshot) continue;
@@ -133,7 +136,8 @@ internal static class LocalSidebarTransfer
 
     // Recent desktops keep the project registry shared and store the actual
     // sidebar for each owner in a separate atom dictionary, including the active one.
-    private static byte[]? PrepareOwnerAtoms(JsonObject state, string owner, Identity? from, Identity to, string home)
+    private static byte[]? PrepareOwnerAtoms(JsonObject state, string owner, Identity? from, Identity to, string home,
+        bool transferUnread)
     {
         const string prefix = "electron-owner-atoms:";
         var key = prefix + to.Owner;
@@ -154,7 +158,7 @@ internal static class LocalSidebarTransfer
         {
             if (sourceKey == key || !sourceKey.StartsWith(prefix, StringComparison.Ordinal) || value is not JsonObject source) continue;
             bool outgoing = from?.Owner == owner && sourceKey == prefix + owner;
-            if (outgoing) CopyLegacyUnread(source, target);
+            if (outgoing && transferUnread) CopyLegacyUnread(source, target);
             var account = outgoing ? from!.Account : ResolveSectionAccount(source, sourceKey[prefix.Length..]);
             if (account is not null && Map(source, Sections)[account] is JsonObject sectionState)
             {
@@ -220,9 +224,9 @@ internal static class LocalSidebarTransfer
 
     private static void Merge(JsonObject state, JsonObject sourceAtoms, string? sourceAccount,
         JsonObject globals, JsonObject atoms, string targetAccount, string home, bool missingOnly = false,
-        LocalProjectCatalog? catalog = null)
+        LocalProjectCatalog? catalog = null, bool transferUnread = true)
     {
-        if (!missingOnly) CopyLegacyUnread(sourceAtoms, atoms);
+        if (!missingOnly && transferUnread) CopyLegacyUnread(sourceAtoms, atoms);
         var projects = new HashSet<string>(StringComparer.Ordinal);
         var eligible = new HashSet<string>(StringComparer.Ordinal);
         var hostKey = "local:" + home;

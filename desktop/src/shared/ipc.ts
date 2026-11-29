@@ -1,3 +1,5 @@
+export const IPC_SAVE_LOGS = 'switcher:save-logs'
+export const IPC_OPEN_COMPATIBILITY = 'switcher:open-compatibility'
 export const IPC_EXPORT_PROFILES = 'switcher:export-profiles'
 export const IPC_IMPORT_PROFILES = 'switcher:import-profiles'
 export const IPC_INVOKE = 'switcher:invoke'
@@ -8,6 +10,8 @@ export const IPC_UPDATE_DOWNLOAD = 'switcher:update:download'
 export const IPC_UPDATE_INSTALL = 'switcher:update:install'
 export const IPC_UPDATE_OPEN_RELEASE = 'switcher:update:open-release'
 export const allowedIpcChannels = [
+  IPC_SAVE_LOGS,
+  IPC_OPEN_COMPATIBILITY,
   IPC_EXPORT_PROFILES,
   IPC_IMPORT_PROFILES,
   IPC_INVOKE,
