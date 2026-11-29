@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace CodexAccountSwitcher.Core;
 
@@ -39,20 +40,56 @@ public sealed class WindowsCodexAppLauncher : ICodexAppLauncher
 
 internal sealed class RegisteredCodexExecutableLauncher : ICodexAppLauncher
 {
-    public Task LaunchAsync(CancellationToken cancellationToken)
+    public async Task LaunchAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var executable = WindowsCodexPackageProbe.GetDesktopExecutable()
             ?? throw new FileNotFoundException("The registered Codex desktop executable is unavailable.");
         cancellationToken.ThrowIfCancellationRequested();
 
-        using var process = Process.Start(new ProcessStartInfo
+        using var process = Process.Start(CreateStartInfo(executable))
+            ?? throw new InvalidOperationException("Could not start the Windows package launcher.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        try
         {
-            FileName = executable,
-            WorkingDirectory = Path.GetDirectoryName(executable)!,
-            UseShellExecute = true
-        });
-        return Task.CompletedTask;
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // The launcher is a helper. Never terminate the package process it may already have started.
+            try { if (!process.HasExited) process.Kill(); }
+            catch (InvalidOperationException) { }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("Windows did not complete the Codex package launch.");
+        }
+
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"Windows could not start Codex in its registered package context ({process.ExitCode}).");
+    }
+
+    internal static ProcessStartInfo CreateStartInfo(string executable)
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var systemFolder = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess ? "Sysnative" : "System32";
+        var escapedPath = executable.Replace("'", "''", StringComparison.Ordinal);
+        // A bare ShellExecute can start a desktop executable without its MSIX identity.
+        // Use the registered package and application ID so Windows groups it with the Store shortcut.
+        var command = "$ErrorActionPreference='Stop'; Invoke-CommandInDesktopPackage " +
+            $"-PackageFamilyName '{CodexAppIdentity.StorePackageFamilyName}' " +
+            $"-AppId '{CodexAppIdentity.DesktopApplicationId}' -Command '{escapedPath}' | Out-Null";
+        return new ProcessStartInfo
+        {
+            FileName = Path.Combine(windows, systemFolder, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList =
+            {
+                "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                Convert.ToBase64String(Encoding.Unicode.GetBytes(command))
+            }
+        };
     }
 }
 

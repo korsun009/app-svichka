@@ -121,6 +121,23 @@ public sealed class CodexProcessServiceTests
     }
 
     [Fact]
+    public void ExecutableLaunchUsesTheSameWindowsIdentityAsTheStoreShortcut()
+    {
+        const string executable = @"C:\Program Files\WindowsApps\Publisher's app\ChatGPT.exe";
+        var start = RegisteredCodexExecutableLauncher.CreateStartInfo(executable);
+
+        Assert.False(start.UseShellExecute);
+        Assert.True(start.CreateNoWindow);
+        Assert.EndsWith(@"\WindowsPowerShell\v1.0\powershell.exe", start.FileName);
+        Assert.Contains("-NoProfile", start.ArgumentList);
+        Assert.Contains("-NonInteractive", start.ArgumentList);
+        var command = System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(start.ArgumentList[^1]));
+        Assert.Contains("Invoke-CommandInDesktopPackage", command);
+        Assert.Contains($"-PackageFamilyName '{CodexAppIdentity.StorePackageFamilyName}' -AppId 'App'", command);
+        Assert.Contains(@"-Command 'C:\Program Files\WindowsApps\Publisher''s app\ChatGPT.exe'", command);
+    }
+
+    [Fact]
     public async Task LaunchTriesRegisteredExecutableBeforeStoreActivation()
     {
         var inventory = new MutableProcessInventory([]);
