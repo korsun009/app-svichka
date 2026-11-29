@@ -45,7 +45,7 @@ public sealed class CodexAppToolsClient : ICodexAppToolsClient
         await pipe.ReadExactlyAsync(response, timeout.Token);
         var envelope = JsonNode.Parse(response);
         if (envelope?["error"] is not null || envelope?["result"]?["success"]?.GetValue<bool>() != true)
-            throw new IOException("Codex App Tools отклонил запрос. Подробности доступны в журнале Codex.");
+            throw RejectedCall(tool, envelope);
         if (envelope?["result"]?["contentItems"] is not JsonArray content)
             throw new IOException("Codex App Tools вернул неподдерживаемый ответ.");
         foreach (var item in content)
@@ -53,4 +53,19 @@ public sealed class CodexAppToolsClient : ICodexAppToolsClient
                 return result;
         throw new IOException("Codex App Tools вернул неподдерживаемый ответ.");
     }
+
+    internal static IOException RejectedCall(string tool, JsonNode? envelope)
+    {
+        if (tool == "read_thread" && envelope?["result"]?["contentItems"] is JsonArray items &&
+            items.OfType<JsonObject>().Any(item =>
+                item["text"] is JsonValue json && json.TryGetValue<string>(out var message) &&
+                message.Contains("failed to access thread history:", StringComparison.Ordinal) &&
+                message.Contains("decoding column \"item_json\": invalid utf-8 sequence", StringComparison.Ordinal)))
+            return new CodexHistoryEncodingException();
+        return new IOException("Codex App Tools отклонил запрос. Подробности доступны в журнале Codex.");
+    }
 }
+
+
+internal sealed class CodexHistoryEncodingException()
+    : IOException("Codex не может прочитать одну из записей истории из-за повреждённой кодировки UTF-8.");

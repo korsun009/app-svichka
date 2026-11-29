@@ -8,9 +8,9 @@ namespace CodexAccountSwitcher.Core;
 // local sidebar before launch, leaving ownership and cloud state to Codex.
 internal static class LocalSidebarTransfer
 {
-    private const string Renderer = "electron-account-renderer-state-v1";
-    private const string Atoms = "electron-persisted-atom-state";
-    private const string Sections = "sidebar-custom-sections-v3";
+    internal const string Renderer = "electron-account-renderer-state-v1";
+    internal const string Atoms = "electron-persisted-atom-state";
+    internal const string Sections = "sidebar-custom-sections-v3";
 
     private sealed record Identity(string Account, string Owner, string ReadStateKey);
 
@@ -39,29 +39,50 @@ internal static class LocalSidebarTransfer
         return null;
     }
 
-    public static byte[]? Prepare(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home)
+    internal const string ReadStateKey = "electron-thread-read-state-v1";
+
+    public static byte[]? Prepare(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home) =>
+        PrepareForStorage(original, previousAuth, targetAuth, home, useJsonReadState: true);
+
+    internal static byte[]? PrepareForStorage(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home,
+        bool useJsonReadState)
     {
         var sidebar = PrepareSidebar(original, previousAuth, targetAuth, home);
+        if (!useJsonReadState) return sidebar;
         var state = JsonNode.Parse(sidebar ?? original) as JsonObject;
+        if (state?[ReadStateKey] is not JsonObject readState ||
+            !TransferUnread(readState, previousAuth, targetAuth)) return sidebar;
+        return JsonSerializer.SerializeToUtf8Bytes(state);
+    }
+
+    internal static bool TransferUnread(JsonObject readState, byte[]? previousAuth, byte[] targetAuth, string? localHostKey = null)
+    {
         var from = ReadIdentity(previousAuth);
         var to = ReadIdentity(targetAuth);
-        if (state is null || from is null || to is null || from.ReadStateKey == to.ReadStateKey) return sidebar;
-        if (state["electron-thread-read-state-v1"] is not JsonObject readState ||
-            readState["version"]?.ToString() != "1" ||
+        if (from is null || to is null || from.ReadStateKey == to.ReadStateKey) return false;
+        if (readState["version"]?.ToString() != "1" ||
             readState["unreadByIdentity"] is not JsonObject identities ||
-            identities[from.ReadStateKey] is not JsonObject source) return sidebar;
+            identities[from.ReadStateKey] is not JsonObject source) return false;
         var target = identities[to.ReadStateKey]?.DeepClone() as JsonObject ?? new JsonObject();
         foreach (var (host, unread) in source)
         {
-            // Codex hashes the local home into this host key. Keep other homes
-            // and remote hosts separate. Empty lists propagate read actions.
-            if (host.StartsWith("local:", StringComparison.Ordinal) &&
+            // Empty lists propagate read actions as well as unread items.
+            if ((localHostKey is null ? host.StartsWith("local:", StringComparison.Ordinal) : host == localHostKey) &&
                 unread is JsonArray ids && ids.All(id => id is JsonValue value && value.TryGetValue<string>(out _)))
                 target[host] = unread.DeepClone();
         }
-        if (JsonNode.DeepEquals(identities[to.ReadStateKey], target) || target.Count == 0) return sidebar;
+        if (JsonNode.DeepEquals(identities[to.ReadStateKey], target) || target.Count == 0) return false;
         identities[to.ReadStateKey] = target;
-        return JsonSerializer.SerializeToUtf8Bytes(state);
+        return true;
+    }
+
+    internal static HashSet<string> ReadUnreadIds(JsonNode? state, byte[] auth, string? localHostKey)
+    {
+        var identity = ReadIdentity(auth);
+        if (identity is null || state?["version"]?.ToString() != "1" ||
+            state["unreadByIdentity"]?[identity.ReadStateKey] is not JsonObject hosts) return [];
+        return hosts.Where(pair => localHostKey is null ? pair.Key.StartsWith("local:", StringComparison.Ordinal) : pair.Key == localHostKey)
+            .SelectMany(pair => Strings(pair.Value)).ToHashSet(StringComparer.Ordinal);
     }
 
     private static byte[]? PrepareSidebar(byte[] original, byte[]? previousAuth, byte[] targetAuth, string home)
@@ -105,7 +126,7 @@ internal static class LocalSidebarTransfer
         return JsonSerializer.SerializeToUtf8Bytes(state);
     }
 
-    private static readonly string[] GlobalKeys = ["local-projects", "project-appearances", "project-order",
+    internal static readonly string[] GlobalKeys = ["local-projects", "project-appearances", "project-order",
         "pinned-project-ids", "thread-project-assignments", "thread-project-membership-host-ids",
         "sidebar-project-thread-orders", "app-server-project-id-by-legacy-project-id-by-host",
         "app-server-projects-migration-by-host", "projectless-thread-ids"];

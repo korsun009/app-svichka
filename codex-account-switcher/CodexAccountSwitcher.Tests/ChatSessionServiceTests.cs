@@ -36,6 +36,58 @@ public sealed class ChatSessionServiceTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    [Theory]
+    [InlineData("notLoaded", true)]
+    [InlineData("active", false)]
+    public async Task CorruptItemCanUseIndexedTurnOnlyIfThreadIsInactive(string status, bool canCapture)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-capture-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            void Seed(string file, string statement)
+            {
+                using var db = new Microsoft.Data.Sqlite.SqliteConnection("Pooling=False;Data Source=" + Path.Combine(root, file));
+                db.Open();
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = statement;
+                cmd.ExecuteNonQuery();
+            }
+
+            Seed("state_5.sqlite", "CREATE TABLE threads(id,archived,updated_at); INSERT INTO threads VALUES('bad',0,1)");
+            Seed("thread_history_1.sqlite", """
+                CREATE TABLE thread_turns(thread_id,turn_id,rollout_ordinal,status,error_json);
+                INSERT INTO thread_turns VALUES('bad','last',1,'failed','{"message":"indexed error"}');
+                """);
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), new CorruptItemClient(status));
+            if (!canCapture)
+            {
+                await Assert.ThrowsAnyAsync<IOException>(() => service.CaptureAsync(default));
+                Assert.Null(service.ReadSnapshot());
+                return;
+            }
+            var chat = Assert.Single((await service.CaptureAsync(default)).Chats);
+            Assert.Equal("last", chat.TurnId);
+            Assert.Equal("failed", chat.TurnStatus);
+            Assert.Contains("indexed error", chat.Error);
+            Assert.True(chat.Unread);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    private sealed class CorruptItemClient(string status) : ICodexAppToolsClient
+    {
+        public Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken)
+        {
+            if (tool == "read_thread")
+                throw CodexAppToolsClient.RejectedCall(tool, JsonNode.Parse("""
+                    {"result":{"success":false,"contentItems":[{"type":"text","text":"failed to access thread history: error occurred while decoding column \"item_json\": invalid utf-8 sequence of 1 bytes from index 42"}]}}
+                    """));
+            return Task.FromResult(new JsonObject { ["threads"] = new JsonArray(new JsonObject
+                { ["id"] = "bad", ["status"] = status, ["kind"] = "codex", ["hostId"] = "local", ["isUnread"] = true }) });
+        }
+    }
+
     private sealed class CaptureClient : ICodexAppToolsClient
     {
         public int Pages { get; set; }

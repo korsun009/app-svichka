@@ -148,6 +148,9 @@ public sealed partial class AccountSwitcherService
         byte[]? previousAuth = null;
         byte[]? previousMarker = null;
         byte[]? previousSidebar = null;
+        SqliteRendererState.Change[]? rendererChanges = null;
+        var authWriteAttempted = false;
+        var markerWriteAttempted = false;
         string? backupDirectory = null;
         var stopped = false;
         try
@@ -184,9 +187,14 @@ public sealed partial class AccountSwitcherService
             }
 
             backupDirectory = await CreateAccountFileBackupAsync(cancellationToken);
+            if (previousAuth is not null && !VerifyAuthBackup(backupDirectory))
+                throw new IOException("Резервная копия входа не прошла проверку.");
             previousSidebar = NormalizeSidebar(previousAuth, targetBytes, backupDirectory);
+            rendererChanges = TransferSqliteRenderer(previousAuth, targetBytes, backupDirectory);
+            authWriteAttempted = true;
             _fileSystem.WriteAllBytesAtomic(_layout.AuthJsonPath, targetBytes);
             AuthDocumentValidator.Validate(_fileSystem.ReadAllBytes(_layout.AuthJsonPath));
+            markerWriteAttempted = true;
             WriteActiveProfile(profile.Name);
             await _processService.LaunchCodexAsync(cancellationToken);
 
@@ -206,21 +214,25 @@ public sealed partial class AccountSwitcherService
         }
         catch (Exception ex) when (stopped || ex is not OperationCanceledException)
         {
+            var rollbackErrors = new List<string>();
             if (stopped)
             {
-                if (previousSidebar is not null) _fileSystem.WriteAllBytesAtomic(SidebarPath, previousSidebar);
-                RestoreSwitchState(previousAuth, previousMarker);
-                try
+                if (authWriteAttempted) TryRollback("вход", () => RestoreAuth(previousAuth), rollbackErrors);
+                if (markerWriteAttempted) TryRollback("активный профиль", () => RestoreProfileMarker(previousMarker), rollbackErrors);
+                if (previousSidebar is not null)
+                    TryRollback("боковая панель", () => _fileSystem.WriteAllBytesAtomic(SidebarPath, previousSidebar), rollbackErrors);
+                if (rendererChanges is { Length: > 0 })
+                    TryRollback("боковая панель SQLite", () => new SqliteRendererState(_layout.CodexHome).Rollback(rendererChanges), rollbackErrors);
+                if (rollbackErrors.Count == 0)
                 {
-                    await _processService.LaunchCodexAsync(CancellationToken.None);
-                }
-                catch
-                {
-                    // The rollback result below remains actionable even if Codex needs a manual start.
+                    try { await _processService.LaunchCodexAsync(CancellationToken.None); }
+                    catch { rollbackErrors.Add("повторный запуск Codex"); }
                 }
             }
 
-            var status = stopped ? "предыдущий вход восстановлен" : "активный вход не менялся";
+            var status = rollbackErrors.Contains("вход") ? "не удалось восстановить предыдущий вход"
+                : authWriteAttempted ? "предыдущий вход восстановлен" : "активный вход не менялся";
+            if (rollbackErrors.Count > 0) status += $", проверьте: {string.Join(", ", rollbackErrors)}";
             return new SwitchResult(false, previousProfile, $"Переключение отменено, {status}: {ex.Message}", backupDirectory);
         }
     }
@@ -275,20 +287,40 @@ public sealed partial class AccountSwitcherService
 
         await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
 
-        if (!string.IsNullOrWhiteSpace(activeProfile) && _fileSystem.FileExists(_layout.AuthJsonPath))
-        {
-            _credentialStore.Write(activeProfile, _fileSystem.ReadAllBytes(_layout.AuthJsonPath));
-        }
+        var previous = _fileSystem.FileExists(_layout.AuthJsonPath) ? _fileSystem.ReadAllBytes(_layout.AuthJsonPath) : null;
+        var marker = _fileSystem.FileExists(_layout.ActiveProfilePath) ? _fileSystem.ReadAllBytes(_layout.ActiveProfilePath) : null;
+        if (!string.IsNullOrWhiteSpace(activeProfile) && previous is not null)
+            _credentialStore.Write(activeProfile, previous);
 
         var backupDirectory = await CreateAccountFileBackupAsync(cancellationToken);
-        if (_fileSystem.FileExists(_layout.AuthJsonPath))
+        var changeAttempted = false;
+        try
         {
-            _fileSystem.DeleteFile(_layout.AuthJsonPath);
+            if (previous is not null && !VerifyAuthBackup(backupDirectory))
+                throw new IOException("Резервная копия входа не прошла проверку.");
+            changeAttempted = true;
+            if (previous is not null) _fileSystem.DeleteFile(_layout.AuthJsonPath);
+            ClearActiveProfile();
+            await _processService.LaunchCodexAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            var failures = new List<string>();
+            if (changeAttempted)
+            {
+                TryRollback("вход", () => RestoreAuth(previous), failures);
+                TryRollback("активный профиль", () => RestoreProfileMarker(marker), failures);
+            }
+            if (failures.Count == 0)
+            {
+                try { await _processService.LaunchCodexAsync(CancellationToken.None); }
+                catch { failures.Add("повторный запуск Codex"); }
+            }
+            var details = failures.Count == 0 ? "" : $" Проверьте восстановление: {string.Join(", ", failures)}.";
+            return new SwitchResult(false, ReadActiveProfile(), $"Не удалось открыть чистый вход: {ex.Message}.{details}", backupDirectory);
         }
 
-        await _processService.LaunchCodexAsync(cancellationToken);
-
-        return new SwitchResult(true, activeProfile, $"Codex открыт для чистого входа. Не нажимайте обычный «Выйти»; войдите в нужный аккаунт и затем сохраните вход в профиль. Резервная копия: {backupDirectory}", backupDirectory);
+        return new SwitchResult(true, null, $"Codex открыт для чистого входа. Не нажимайте обычный «Выйти»; войдите в нужный аккаунт и затем сохраните вход в профиль. Резервная копия: {backupDirectory}", backupDirectory);
     }
 
     public Task<string> CreateAccountFileBackupAsync(CancellationToken cancellationToken)
@@ -407,20 +439,40 @@ public sealed partial class AccountSwitcherService
         await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
         var previous = _fileSystem.FileExists(_layout.AuthJsonPath) ? _fileSystem.ReadAllBytes(_layout.AuthJsonPath) : null;
         var rollback = await CreateAccountFileBackupAsync(cancellationToken);
+        var marker = _fileSystem.FileExists(_layout.ActiveProfilePath) ? _fileSystem.ReadAllBytes(_layout.ActiveProfilePath) : null;
         byte[]? original = null;
+        SqliteRendererState.Change[]? rendererChanges = null;
+        var authWriteAttempted = false;
         try
         {
+            if (previous is not null && !VerifyAuthBackup(rollback))
+                throw new IOException("Резервная копия входа не прошла проверку.");
             original = NormalizeSidebar(previous, authDocument, rollback);
+            rendererChanges = TransferSqliteRenderer(previous, authDocument, rollback);
+            authWriteAttempted = true;
             _fileSystem.WriteAllBytesAtomic(_layout.AuthJsonPath, authDocument);
+            if (previous is null || !previous.AsSpan().SequenceEqual(authDocument)) ClearActiveProfile();
             await _processService.LaunchCodexAsync(cancellationToken);
         }
-        catch
+        catch (Exception ex)
         {
-            if (original is not null) _fileSystem.WriteAllBytesAtomic(SidebarPath, original);
-            if (previous is null) _fileSystem.DeleteFile(_layout.AuthJsonPath);
-            else _fileSystem.WriteAllBytesAtomic(_layout.AuthJsonPath, previous);
-            await _processService.LaunchCodexAsync(CancellationToken.None);
-            throw;
+            var rollbackErrors = new List<string>();
+            if (authWriteAttempted)
+            {
+                TryRollback("вход", () => RestoreAuth(previous), rollbackErrors);
+                TryRollback("активный профиль", () => RestoreProfileMarker(marker), rollbackErrors);
+            }
+            if (original is not null)
+                TryRollback("боковая панель", () => _fileSystem.WriteAllBytesAtomic(SidebarPath, original), rollbackErrors);
+            if (rendererChanges is { Length: > 0 })
+                TryRollback("боковая панель SQLite", () => new SqliteRendererState(_layout.CodexHome).Rollback(rendererChanges), rollbackErrors);
+            if (rollbackErrors.Count == 0)
+            {
+                try { await _processService.LaunchCodexAsync(CancellationToken.None); }
+                catch { rollbackErrors.Add("повторный запуск Codex"); }
+            }
+            var details = rollbackErrors.Count == 0 ? "" : $" Проверьте восстановление: {string.Join(", ", rollbackErrors)}.";
+            return new SwitchResult(false, ReadActiveProfile(), $"Не удалось восстановить вход: {ex.Message}.{details}", rollback);
         }
         return new SwitchResult(true, ReadActiveProfile(), $"auth.json восстановлен из {backupDirectory}", backupDirectory);
     }
@@ -496,13 +548,28 @@ public sealed partial class AccountSwitcherService
 
     private byte[]? NormalizeSidebar(byte[]? previousAuth, byte[] targetAuth, string backup)
     {
-        if (!_fileSystem.FileExists(SidebarPath)) return null;
+        if (_fileSystem.FileExists(SqliteRendererState.PathIn(_layout.CodexHome)) || !_fileSystem.FileExists(SidebarPath)) return null;
         var original = _fileSystem.ReadAllBytes(SidebarPath);
         var updated = LocalSidebarTransfer.Prepare(original, previousAuth, targetAuth, _layout.CodexHome);
         if (updated is null) return null;
         _fileSystem.WriteAllBytesAtomic(Path.Combine(backup, "sidebar.dpapi"), _secretProtector.Protect(original));
         _fileSystem.WriteAllBytesAtomic(SidebarPath, updated);
         return original;
+    }
+
+    private SqliteRendererState.Change[]? TransferSqliteRenderer(byte[]? previousAuth, byte[] targetAuth, string backup)
+    {
+        if (!_fileSystem.FileExists(SqliteRendererState.PathIn(_layout.CodexHome))) return null;
+        return new SqliteRendererState(_layout.CodexHome).Transfer(previousAuth, targetAuth, changes =>
+            _fileSystem.WriteAllBytesAtomic(Path.Combine(backup, "renderer-state.dpapi"),
+                _secretProtector.Protect(JsonSerializer.SerializeToUtf8Bytes(
+                    changes.Select(change => new { change.Scope, change.Key, change.Original })))));
+    }
+
+    private static void TryRollback(string component, Action action, List<string> failures)
+    {
+        try { action(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { failures.Add(component); }
     }
 
     private void EnsureBaseRuntimeDirectories()
@@ -634,7 +701,7 @@ public sealed partial class AccountSwitcherService
         _fileSystem.WriteAllTextAtomic(_layout.ActiveProfilePath, JsonSerializer.Serialize(state, JsonOptions));
     }
 
-    private void RestoreSwitchState(byte[]? previousAuth, byte[]? previousMarker)
+    private void RestoreAuth(byte[]? previousAuth)
     {
         if (previousAuth is null)
         {
@@ -647,7 +714,10 @@ public sealed partial class AccountSwitcherService
         {
             _fileSystem.WriteAllBytesAtomic(_layout.AuthJsonPath, previousAuth);
         }
+    }
 
+    private void RestoreProfileMarker(byte[]? previousMarker)
+    {
         if (previousMarker is null)
         {
             ClearActiveProfile();

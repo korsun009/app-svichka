@@ -327,11 +327,47 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.True(result.Success);
         Assert.Contains("чистого входа", result.Message);
         Assert.False(File.Exists(_layout.AuthJsonPath));
+        Assert.Null(_service.ReadActiveProfile());
         Assert.Equal("{\"token\":\"refreshed-acc3\"}", ReadProfileAuthText("acc3"));
         Assert.True(_processService.StopCalled);
         Assert.True(_processService.LaunchCalled);
         Assert.NotNull(result.BackupDirectory);
         Assert.True(File.Exists(Path.Combine(result.BackupDirectory!, "auth.dpapi")));
+    }
+
+    [Fact]
+    public async Task FailedCleanLoginRestoresAuthAndProfileMarker()
+    {
+        AddProfiles("acc1");
+        Assert.True((await _service.CaptureCurrentAuthAsProfileAsync("acc1", default)).Success);
+        var before = File.ReadAllBytes(_layout.AuthJsonPath);
+        _processService.ThrowOnLaunch = true;
+
+        var result = await _service.PrepareCleanLoginAsync(default);
+
+        Assert.False(result.Success);
+        Assert.Equal(before, File.ReadAllBytes(_layout.AuthJsonPath));
+        Assert.Equal("acc1", _service.ReadActiveProfile());
+        Assert.True(_service.VerifyAuthBackup(result.BackupDirectory!));
+    }
+
+    [Fact]
+    public async Task RestoringDifferentAuthCannotOverwritePreviousProfileOnNextSwitch()
+    {
+        AddProfiles("a", "b");
+        const string a = """{"token":"fixture-a"}""";
+        const string b = """{"token":"fixture-b"}""";
+        File.WriteAllText(_layout.AuthJsonPath, a);
+        Assert.True((await _service.CaptureCurrentAuthAsProfileAsync("a", default)).Success);
+        var backup = await _service.CreateAccountFileBackupAsync(default);
+
+        File.WriteAllText(_layout.AuthJsonPath, b);
+        Assert.True((await _service.CaptureCurrentAuthAsProfileAsync("b", default)).Success);
+        Assert.True((await _service.RestoreAuthBackupAsync(backup, default)).Success);
+        Assert.Null(_service.ReadActiveProfile());
+
+        Assert.True((await _service.SwitchToAsync("a", default)).Success);
+        Assert.Equal(b, ReadProfileAuthText("b"));
     }
 
     [Fact]
@@ -598,6 +634,116 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.Equal(ids, target.GetProperty("local:home").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("remote-b", target.GetProperty("remote:server")[0].GetString());
         Assert.True(File.Exists(Path.Combine(result.BackupDirectory!, "sidebar.dpapi")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SwitchUsesSqliteUnreadStateAndRollsItBackOnLaunchFailure(bool failLaunch)
+    {
+        AddProfiles("a", "b");
+        var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+            """{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture"}}""")).TrimEnd('=');
+        string Auth(string account) => JsonSerializer.Serialize(new { tokens = new { account_id = account, id_token = $"h.{payload}.x" } });
+        static string Identity(string account) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new[] { "chatgpt", account, "fixture" }))).ToLowerInvariant();
+        File.WriteAllText(_layout.AuthJsonPath, Auth("a"));
+        File.WriteAllText(_layout.ProfileAuthPath("a"), Auth("a"));
+        File.WriteAllText(_layout.ProfileAuthPath("b"), Auth("b"));
+
+        var state = """{"version":1,"unreadByIdentity":{"A":{"LOCAL-HOST":["current"],"durable:a":["cloud-a"],"local:other-host":["owned-by-a"]},"B":{"LOCAL-HOST":["stale"],"durable:b":["cloud-b"],"local:other-host":["owned-by-b"]}}}"""
+            .Replace("LOCAL-HOST", SqliteRendererState.StandardLocalHost).Replace("\"A\"", $"\"{Identity("a")}\"").Replace("\"B\"", $"\"{Identity("b")}\"");
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection("Pooling=False;Data Source=" + Path.Combine(_root, ".codex-global-state.sqlite"));
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = "PRAGMA user_version=1; CREATE TABLE settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key)); INSERT INTO settings VALUES('global','electron-thread-read-state-v1',$state),('other','electron-thread-read-state-v1','untouched')";
+        command.Parameters.AddWithValue("$state", state);
+        command.ExecuteNonQuery();
+
+        _processService.ThrowOnLaunch = failLaunch;
+        var result = await _service.SwitchToAsync("b", default);
+        Assert.Equal(!failLaunch, result.Success);
+        command.CommandText = "SELECT value FROM settings WHERE scope='global'";
+        var stored = (string)command.ExecuteScalar()!;
+        if (failLaunch)
+        {
+            Assert.Equal(state, stored);
+            Assert.Equal(Auth("a"), File.ReadAllText(_layout.AuthJsonPath));
+            Assert.True(File.Exists(Path.Combine(result.BackupDirectory!, "renderer-state.dpapi")));
+            return;
+        }
+
+        using var doc = JsonDocument.Parse(stored);
+        var target = doc.RootElement.GetProperty("unreadByIdentity").GetProperty(Identity("b"));
+        Assert.Equal("current", target.GetProperty(SqliteRendererState.StandardLocalHost)[0].GetString());
+        Assert.Equal("cloud-b", target.GetProperty("durable:b")[0].GetString());
+        Assert.Equal("owned-by-b", target.GetProperty("local:other-host")[0].GetString());
+
+        // A read action in B must carry back to A, even when that leaves no unread IDs.
+        command.CommandText = "UPDATE settings SET value=$state WHERE scope='global'";
+        var mutated = System.Text.Json.Nodes.JsonNode.Parse(stored)!;
+        mutated["unreadByIdentity"]![Identity("b")]![SqliteRendererState.StandardLocalHost] = new System.Text.Json.Nodes.JsonArray();
+        command.Parameters["$state"].Value = mutated.ToJsonString();
+        command.ExecuteNonQuery();
+        Assert.True((await _service.SwitchToAsync("a", default)).Success);
+        command.CommandText = "SELECT value FROM settings WHERE scope='global'";
+        using var roundtrip = JsonDocument.Parse((string)command.ExecuteScalar()!);
+        var source = roundtrip.RootElement.GetProperty("unreadByIdentity").GetProperty(Identity("a"));
+        Assert.Equal(0, source.GetProperty(SqliteRendererState.StandardLocalHost).GetArrayLength());
+        Assert.Equal("cloud-a", source.GetProperty("durable:a")[0].GetString());
+        command.CommandText = "SELECT value FROM settings WHERE scope='other'";
+        Assert.Equal("untouched", command.ExecuteScalar());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SqliteSectionsTransferWithoutOverwritingOtherAccountAtoms(bool failLaunch)
+    {
+        AddProfiles("a", "b");
+        var payload = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+            """{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture"}}""")).TrimEnd('=');
+        string Auth(string account) => JsonSerializer.Serialize(new { tokens = new { account_id = account, id_token = $"h.{payload}.x" } });
+        static string Owner(string account) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new[] { "fixture", account }))).ToLowerInvariant();
+        File.WriteAllText(_layout.AuthJsonPath, Auth("a"));
+        File.WriteAllText(_layout.ProfileAuthPath("b"), Auth("b"));
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection("Pooling=False;Data Source=" + Path.Combine(_root, ".codex-global-state.sqlite"));
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            PRAGMA user_version=1;
+            CREATE TABLE settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key)) WITHOUT ROWID;
+            INSERT INTO settings VALUES
+                ('global','electron-renderer-content-owner',$owner),
+                ('global',$a,'{}'),
+                ($a,'sidebar-custom-sections-v3','{"a":{"sections":[{"id":"s","name":"Local","hostSectionIds":{"local":"s"},"itemKeys":["codex:thread:local:t","chatgpt:project:private-a"]}]}}'),
+                ($b,'unrelated-owner-atom','"keep"');
+            """;
+        command.Parameters.AddWithValue("$owner", JsonSerializer.Serialize(Owner("a")));
+        command.Parameters.AddWithValue("$a", "electron-owner-atoms:" + Owner("a"));
+        command.Parameters.AddWithValue("$b", "electron-owner-atoms:" + Owner("b"));
+        command.ExecuteNonQuery();
+        _processService.ThrowOnLaunch = failLaunch;
+        Assert.Equal(!failLaunch, (await _service.SwitchToAsync("b", default)).Success);
+        command.CommandText = "SELECT value FROM settings WHERE scope=$b AND key='sidebar-custom-sections-v3'";
+        var sections = command.ExecuteScalar();
+        command.CommandText = "SELECT value FROM settings WHERE scope='global' AND key=$b";
+        if (failLaunch)
+        {
+            Assert.Null(sections);
+            Assert.Null(command.ExecuteScalar());
+            Assert.Equal(Auth("a"), File.ReadAllText(_layout.AuthJsonPath));
+        }
+        else
+        {
+            Assert.Equal("{}", command.ExecuteScalar());
+            using var dest = JsonDocument.Parse((string)sections!);
+            var items = dest.RootElement.GetProperty("b").GetProperty("sections")[0].GetProperty("itemKeys");
+            Assert.Equal("codex:thread:local:t", Assert.Single(items.EnumerateArray()).GetString());
+        }
+        command.CommandText = "SELECT value FROM settings WHERE scope=$b AND key='unrelated-owner-atom'";
+        Assert.Equal("\"keep\"", command.ExecuteScalar());
     }
 
     [Fact]

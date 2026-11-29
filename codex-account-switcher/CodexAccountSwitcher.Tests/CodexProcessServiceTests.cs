@@ -47,18 +47,9 @@ public sealed class CodexProcessServiceTests
     [Fact]
     public async Task LauncherActivatesOnlyExactStoreAumid()
     {
-        var startApps = new FakeStartAppInventory(
-        [
-            new StartAppEntry("ChatGPT Classic", "OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!ChatGPT"),
-            new StartAppEntry("Codex Account Switcher", @"{guid}\CodexAccountSwitcher.exe"),
-            new StartAppEntry("ChatGPT", CodexAppIdentity.StoreAumid),
-            new StartAppEntry("Another Codex", "Example.Codex_123!App")
-        ]);
         var activator = new RecordingAppActivator();
-        var launcher = new WindowsCodexAppLauncher(startApps, activator);
-
-        await launcher.LaunchAsync(CancellationToken.None);
-
+        var launcher = new WindowsCodexAppLauncher(activator);
+        await launcher.LaunchAsync(default);
         Assert.Equal([CodexAppIdentity.StoreAumid], activator.ActivatedAumids);
     }
 
@@ -170,21 +161,6 @@ public sealed class CodexProcessServiceTests
         {
             Operations.Add($"kill:{process.ProcessId}");
             _inventory.RemoveTree(process.ProcessId);
-        }
-    }
-
-    private sealed class FakeStartAppInventory : IStartAppInventory
-    {
-        private readonly IReadOnlyList<StartAppEntry> _entries;
-
-        public FakeStartAppInventory(IReadOnlyList<StartAppEntry> entries)
-        {
-            _entries = entries;
-        }
-
-        public Task<IReadOnlyList<StartAppEntry>> GetStartAppsAsync(CancellationToken cancellationToken)
-        {
-            return Task.FromResult(_entries);
         }
     }
 

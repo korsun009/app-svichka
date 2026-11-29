@@ -33,7 +33,7 @@ const emptyData: BootstrapData = {
   profiles: [],
   limits: [],
   diagnostics: {
-    backendVersion: '2.3.1',
+    backendVersion: '2.3.2',
     codexHome: null,
     codexShells: 0,
     codexAppServers: 0,

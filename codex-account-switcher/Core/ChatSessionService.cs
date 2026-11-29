@@ -59,6 +59,7 @@ public sealed class ChatSessionService : IChatSessionService
             return empty;
         }
         var chats = new List<ChatState>();
+        var localUnread = new Lazy<HashSet<string>>(ReadLocalUnreadIds);
         var previous = ReadSnapshot()?.Chats.ToDictionary(chat => chat.Id) ?? new Dictionary<string, ChatState>();
         var seen = new HashSet<string>();
         var cursors = new HashSet<string>();
@@ -84,12 +85,26 @@ public sealed class ChatSessionService : IChatSessionService
                 var captured = await Task.WhenAll(batch.Select(async thread =>
                 {
                     var id = Text(thread["id"])!;
-                    var detail = await ReadThread(id, cancellationToken);
-                    var status = Text(detail["thread"]?["status"]?["type"]) ?? Text(thread["status"]) ?? "unknown";
-                    var unread = thread["isUnread"]?.GetValue<bool>() ?? false;
-                    var turn = detail["turns"]?.AsArray().FirstOrDefault();
+                    var status = Text(thread["status"]) ?? "unknown";
+                    JsonNode? turn;
+                    string[] flags;
+                    try
+                    {
+                        var detail = await ReadThread(id, cancellationToken);
+                        status = Text(detail["thread"]?["status"]?["type"]) ?? status;
+                        turn = detail["turns"]?.AsArray().FirstOrDefault();
+                        flags = Flags(detail);
+                    }
+                    catch (CodexHistoryEncodingException) when (status is "idle" or "notLoaded")
+                    {
+                        // Item text is unnecessary for this snapshot. Never use
+                        // local history as proof that an active chat may be resumed.
+                        turn = ReadIndexedLastTurn(id);
+                        if (turn is null) throw;
+                        flags = [];
+                    }
+                    var unread = thread["isUnread"]?.GetValue<bool>() ?? localUnread.Value.Contains(id);
                     var error = turn?["error"]?.ToJsonString();
-                    var flags = Flags(detail);
                     // Shutdown interrupts a pending approval/input turn. Keep that
                     // waiting marker until a new turn or a final result replaces it.
                     if (flags.Length == 0 && status != "active" && Text(turn?["status"]) == "interrupted" &&
@@ -163,6 +178,61 @@ public sealed class ChatSessionService : IChatSessionService
         return $"Продолжено чатов: {resumed}. Требуют проверки: {uncertain}.";
     }
 
+    private HashSet<string> ReadLocalUnreadIds()
+    {
+        // Older App Tools already returns isUnread. This fallback is optional
+        // metadata and must not prevent capturing active turns.
+        try
+        {
+            if (!_files.FileExists(_layout.AuthJsonPath)) return [];
+            var sqlite = SqliteRendererState.PathIn(_layout.CodexHome);
+            var legacy = Path.Combine(_layout.CodexHome, ".codex-global-state.json");
+            var usesSqlite = _files.FileExists(sqlite);
+            JsonNode? readState;
+            if (usesSqlite)
+            {
+                var stored = new SqliteRendererState(_layout.CodexHome).ReadUnread();
+                readState = stored is null ? null : JsonNode.Parse(stored);
+            }
+            else
+            {
+                readState = _files.FileExists(legacy) ?
+                    JsonNode.Parse(_files.ReadAllBytes(legacy))?[LocalSidebarTransfer.ReadStateKey] : null;
+            }
+            return LocalSidebarTransfer.ReadUnreadIds(readState, _files.ReadAllBytes(_layout.AuthJsonPath),
+                usesSqlite ? SqliteRendererState.StandardLocalHost : null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException or JsonException or InvalidOperationException)
+        {
+            return [];
+        }
+    }
+
+    private JsonObject? ReadIndexedLastTurn(string id)
+    {
+        var path = Path.Combine(_layout.CodexHome, "thread_history_1.sqlite");
+        if (!_files.FileExists(path)) return null;
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2
+        }.ToString());
+        db.Open();
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            SELECT turn_id, status, error_json FROM thread_turns
+            WHERE thread_id=$id ORDER BY rollout_ordinal DESC LIMIT 1
+            """;
+        command.Parameters.AddWithValue("$id", id);
+        using var row = command.ExecuteReader();
+        if (!row.Read() || row.GetString(1) is not ("completed" or "failed" or "interrupted")) return null;
+        return new JsonObject
+        {
+            ["id"] = row.GetString(0),
+            ["status"] = row.GetString(1),
+            ["error"] = row.IsDBNull(2) ? null : JsonNode.Parse(row.GetString(2))
+        };
+    }
+
     private Task<JsonObject> ReadThread(string id, CancellationToken cancellationToken) =>
         _client.CallAsync(id, "read_thread", new JsonObject
         {
@@ -176,7 +246,7 @@ public sealed class ChatSessionService : IChatSessionService
         while (true)
         {
             try { return await ReadThread(id, cancellationToken); }
-            catch (IOException) when (DateTimeOffset.UtcNow < deadline)
+            catch (IOException ex) when (ex is not CodexHistoryEncodingException && DateTimeOffset.UtcNow < deadline)
             {
                 await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
             }
