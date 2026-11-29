@@ -3,10 +3,6 @@
   "version": "3.0.0",
   "description": "Secure Windows account switcher for Codex",
   "main": "out/main/index.js",
-  "author": {
-    "name": "korsyn.<div>",
-    "url": "https://korsyn.net/"
-  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -54,6 +50,12 @@
   "build": {
     "appId": "app.codexaccountswitcher.desktop",
     "productName": "Codex Account Switcher",
+    "extraMetadata": {
+      "author": {
+        "name": "korsyn.<div>",
+        "url": "https://korsyn.net/"
+      }
+    },
     "asar": true,
     "directories": {
       "output": "release",

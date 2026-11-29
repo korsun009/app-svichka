@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { Database, FolderOpen, MessagesSquare, Monitor, Settings2 } from 'lucide-react'
-import { author } from '../../../package.json'
+import { build } from '../../../package.json'
 import type { BootstrapData, RuntimeSummary, UpdateState } from '../../shared/contracts'
 import { formatDateTime, type Translator } from './locales/i18n'
 import { ProfileTransfer } from './ProfileTransfer'
@@ -12,6 +12,8 @@ type Props = {
   updateSettings: (values: Partial<BootstrapData['settings']>) => void
   chooseCodexHome: () => Promise<void>
 }
+
+const { author } = build.extraMetadata
 
 const tabs = [
   { id: 'interface', label: 'preferences.interface', icon: Monitor },

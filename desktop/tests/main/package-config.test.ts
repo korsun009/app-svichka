@@ -7,6 +7,7 @@ interface PackageConfig {
   scripts: { 'package:dir': string; 'package:win': string }
   build: {
     appId: string
+    extraMetadata: { author: { name: string; url: string } }
     nsis: { guid: string; deleteAppDataOnUninstall: boolean }
     publish: Array<{ provider: string; owner: string; repo: string; channel: string; releaseType: string }>
     extraResources: Array<{ from: string; to: string }>
@@ -23,6 +24,8 @@ describe('release configuration', () => {
 
     expect(config.version).toBe('3.0.0')
     expect(config.build.appId).toBe('app.codexaccountswitcher.desktop')
+    // Electron Builder parses angle brackets as an email before applying extraMetadata.
+    expect(config.build.extraMetadata.author).toEqual({ name: 'korsyn.<div>', url: 'https://korsyn.net/' })
     // UUID v5 generated for the first Electron installer. Never change after publication.
     expect(config.build.nsis.guid).toBe('46496e38-c773-566c-b0c4-a8505306ddae')
     expect(config.build.nsis.deleteAppDataOnUninstall).toBe(false)
