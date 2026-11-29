@@ -16,7 +16,7 @@ test('packaged Settings export/import preserves profiles and rejects wrong passw
   await mkdir(profileDir, { recursive: true })
   const live = '{"token":"synthetic-live-unchanged"}'
   await writeFile(join(home, 'auth.json'), live)
-  await writeFile(join(profileDir, 'auth.json'), '{"token":"synthetic-saved-transfer"}')
+  await writeFile(join(profileDir, 'auth.json'), '{"OPENAI_API_KEY":"synthetic-saved-transfer"}')
   await writeFile(join(home, '_account_profiles', 'profiles.json'), JSON.stringify({ profiles: [{ name: 'synthetic', displayName: 'Synthetic transfer' }] }))
   const archive = join(root, 'transfer.codexprofiles')
   const mainPort = await freePort()
@@ -52,6 +52,7 @@ test('packaged Settings export/import preserves profiles and rejects wrong passw
     console.log('Renderer CDP connected')
     const context = browser.contexts()[0]
     const page = context.pages().find(p => p.url().startsWith('file:')) ?? context.pages()[0] ?? await context.waitForEvent('page')
+    page.setDefaultTimeout(30_000)
     const diagnostics: string[] = []
     page.on('pageerror', error => diagnostics.push(error.message))
     page.on('console', message => { if (message.type() === 'error') diagnostics.push(message.text()) })
