@@ -43,7 +43,7 @@ function setup(getData?: (command: BackendCommand, payload: unknown) => unknown,
 
 async function clickNav(name: string) {
   const nav = screen.getByRole('navigation')
-  const button = within(nav).getByRole('button', { name })
+  const button = await within(nav).findByRole('button', { name })
   await waitFor(() => expect(button).toBeEnabled())
   fireEvent.click(button)
 }
@@ -55,6 +55,18 @@ function selectTab(name: string) {
 const active: ProfileSummary = { name: 'existing', displayName: 'Fixture', active: true, hasCredentials: true, credentialStatus: 'ready' }
 
 describe('App', () => {
+  it.each([
+    { language: 'ru', settings: 'Настройки', about: 'О приложении' },
+    { language: 'en', settings: 'Settings', about: 'About' },
+    { language: 'zh', settings: '设置', about: '关于' }
+  ] as const)('shows the same publisher in $language settings', async ({ language, settings, about }) => {
+    setup(undefined, { ...bootstrap, settings: { ...bootstrap.settings, language } })
+    await clickNav(settings)
+    expect(screen.getByRole('heading', { name: about })).toBeVisible()
+    expect(screen.getByText('korsyn.<div>')).toBeVisible()
+    expect(screen.getByText('korsyn.net')).toBeVisible()
+  })
+
   it('defaults to live chat monitoring and keeps sending continuation opt-in', async () => {
     const { invoke } = setup()
     await clickNav('Настройки')

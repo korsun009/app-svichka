@@ -5,6 +5,7 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <RootNamespace>CodexAccountSwitcher</RootNamespace>
     <AssemblyName>CodexAccountSwitcher</AssemblyName>
+    <Company>korsyn.&lt;div&gt;</Company>
     <Version>3.0.0</Version>
     <AssemblyVersion>3.0.0.0</AssemblyVersion>
     <FileVersion>3.0.0.0</FileVersion>

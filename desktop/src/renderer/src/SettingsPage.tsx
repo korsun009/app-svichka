@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { Database, FolderOpen, MessagesSquare, Monitor, Settings2 } from 'lucide-react'
+import { author } from '../../../package.json'
 import type { BootstrapData, RuntimeSummary, UpdateState } from '../../shared/contracts'
 import { formatDateTime, type Translator } from './locales/i18n'
 import { ProfileTransfer } from './ProfileTransfer'
@@ -29,20 +30,27 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
       {tabs.map(({ id, label, icon: Icon }) => <button key={id} aria-pressed={tab === id}
         onClick={() => { actions.reset(); setTab(id) }}><Icon size={15} />{t(label)}</button>)}
     </div>
-    {tab === 'interface' && <SettingGroup title={t('preferences.appearance')}>
-      <SettingRow title={t('settings.language')}>
-        <select aria-label={t('settings.languageAria')} disabled={actions.busy} value={settings.language} onChange={async event => {
-          const language = event.target.value as BootstrapData['settings']['language']
-          if (await actions.run('setLanguage', { language })) updateSettings({ language })
-        }}><option value="ru">{t('languages.ru')}</option><option value="en">{t('languages.en')}</option><option value="zh">{t('languages.zh')}</option></select>
-      </SettingRow>
-      <SettingRow title={t('settings.theme')}>
-        <select aria-label={t('settings.themeAria')} disabled={actions.busy} value={settings.theme} onChange={async event => {
-          const theme = event.target.value as BootstrapData['settings']['theme']
-          if (await actions.run('setTheme', { theme })) updateSettings({ theme })
-        }}><option value="system">{t('themes.system')}</option><option value="dark">{t('themes.dark')}</option><option value="light">{t('themes.light')}</option></select>
-      </SettingRow>
-    </SettingGroup>}
+    {tab === 'interface' && <>
+      <SettingGroup title={t('preferences.appearance')}>
+        <SettingRow title={t('settings.language')}>
+          <select aria-label={t('settings.languageAria')} disabled={actions.busy} value={settings.language} onChange={async event => {
+            const language = event.target.value as BootstrapData['settings']['language']
+            if (await actions.run('setLanguage', { language })) updateSettings({ language })
+          }}><option value="ru">{t('languages.ru')}</option><option value="en">{t('languages.en')}</option><option value="zh">{t('languages.zh')}</option></select>
+        </SettingRow>
+        <SettingRow title={t('settings.theme')}>
+          <select aria-label={t('settings.themeAria')} disabled={actions.busy} value={settings.theme} onChange={async event => {
+            const theme = event.target.value as BootstrapData['settings']['theme']
+            if (await actions.run('setTheme', { theme })) updateSettings({ theme })
+          }}><option value="system">{t('themes.system')}</option><option value="dark">{t('themes.dark')}</option><option value="light">{t('themes.light')}</option></select>
+        </SettingRow>
+      </SettingGroup>
+      <SettingGroup title={t('settings.about')}>
+        <SettingRow title={t('settings.developer')} description={new URL(author.url).hostname}>
+          <strong>{author.name}</strong>
+        </SettingRow>
+      </SettingGroup>
+    </>}
     {tab === 'chats' && <>
       <ChatSnapshotRefresh updateSettings={updateSettings} />
       <SettingGroup title={t('preferences.chatRecovery')}>

@@ -74,6 +74,7 @@ $desktopStage = Join-Path $StageRoot "desktop"
 
 Copy-SourceTree -Source $backendSource -Destination $backendStage -ExcludedDirectoryNames @("bin", "obj", ".vs")
 Copy-SourceTree -Source $desktopSource -Destination $desktopStage -ExcludedDirectoryNames @("node_modules", "out", "release", "test-results", "playwright-report")
+Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination (Join-Path $StageRoot "LICENSE")
 
 if (-not $SkipTests) {
     Invoke-Checked -FailureMessage "Backend tests failed." -Command {

@@ -3,7 +3,10 @@
   "version": "3.0.0",
   "description": "Secure Windows account switcher for Codex",
   "main": "out/main/index.js",
-  "author": "Codex Account Switcher contributors",
+  "author": {
+    "name": "korsyn.<div>",
+    "url": "https://korsyn.net/"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -70,6 +73,10 @@
       }
     ],
     "extraResources": [
+      {
+        "from": "../LICENSE",
+        "to": "LICENSE"
+      },
       {
         "from": "../artifacts/backend/${arch}",
         "to": "backend",

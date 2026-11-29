@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package
     Name="Codex Account Switcher"
-    Manufacturer="Korsun"
+    Manufacturer="korsyn.&lt;div&gt;"
     Version="1.0.1.0"
     UpgradeCode="{43ACA8E6-AFE3-484D-952B-C548B82E097F}"
     Scope="perMachine"

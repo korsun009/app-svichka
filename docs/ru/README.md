@@ -4,6 +4,8 @@
 
 Codex Account Switcher — открытая Windows-программа для безопасного переключения нескольких аккаунтов OpenAI Codex, просмотра пятичасовых и недельных лимитов и удалённого управления через Telegram. При переключении профиля сохраняются локальные проекты, привязки чатов и разделы боковой панели.
 
+Разработчик — **`korsyn.<div>`**. Приложение распространяется по [лицензии MIT](../../LICENSE). [korsyn.net](https://korsyn.net/)
+
 ## Скачать 2.3.2
 
 Файлы находятся в [GitHub Releases](https://github.com/korsun009/codex-account-switcher/releases/latest). Проверяйте их по `SHA256SUMS.txt`.
