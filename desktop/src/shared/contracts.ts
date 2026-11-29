@@ -2,15 +2,23 @@ export const backendCommands = [
   'bootstrap',
   'listProfiles',
   'addProfile',
+  'updateProfile',
   'deleteProfile',
   'captureProfile',
+  'createProfileFromCurrentLogin',
   'prepareLogin',
+  'beginProfileLogin',
+  'finishProfileLogin',
+  'cancelProfileLogin',
   'switchProfile',
+  'getRuntime',
   'getLimits',
   'refreshLimits',
   'createBackup',
   'getBackups',
   'restoreBackup',
+  'deleteBackup',
+  'listLogs',
   'writeInventory',
   'ensureFileAuth',
   'getDiagnostics',
@@ -19,12 +27,18 @@ export const backendCommands = [
   'setLanguage',
   'setTheme',
   'setContinueActiveChats',
+  'setRealtimeChats',
+  'setRetention',
   'openCodex',
   'openConfig',
   'listRemoteConnections',
   'createRemoteConnection',
   'testRemoteConnection',
-  'deleteRemoteConnection'
+  'deleteRemoteConnection',
+  'getApiStatus',
+  'listApiKeys',
+  'createApiKey',
+  'deleteApiKey'
 ] as const
 
 export type BackendCommand = (typeof backendCommands)[number]
@@ -35,6 +49,7 @@ export interface ProfileSummary {
   active: boolean
   hasCredentials: boolean
   credentialStatus: 'ready' | 'missing' | 'invalid' | 'expired' | 'unknown'
+  icon?: string | null
 }
 
 export interface LimitWindow {
@@ -56,6 +71,43 @@ export interface BackupSummary {
   id: string
   createdAt: string
   verified: boolean
+  kind?: 'automatic' | 'manual' | 'other'
+}
+
+export interface RuntimeSummary {
+  state: 'running' | 'updating' | 'closed'
+  version: string | null
+  verified: boolean
+}
+
+export interface SwitchProfileResult {
+  success: boolean
+  message: string
+  warning?: 'captureUnavailable' | 'continuationIncomplete' | null
+}
+
+export interface ActivityLogEntry {
+  at: string
+  event: string
+  result: string
+}
+
+export interface LocalApiStatus {
+  endpoint: string
+  running: boolean
+}
+
+export type LocalApiAccess = 'read' | 'control'
+
+export interface LocalApiKey {
+  id: string
+  label: string
+  createdAt: string
+  access: LocalApiAccess
+}
+
+export interface NewLocalApiKey extends LocalApiKey {
+  secret: string
 }
 
 export interface DiagnosticsSummary {
@@ -71,10 +123,16 @@ export interface BootstrapData {
   profiles: ProfileSummary[]
   limits: ProfileLimits[]
   diagnostics: DiagnosticsSummary
+  runtime?: RuntimeSummary
   settings: {
     language: 'ru' | 'en' | 'zh'
     theme: 'system' | 'dark' | 'light'
     continueActiveChats?: boolean
+    realtimeChats?: boolean
+    pendingProfileLogin?: boolean
+    backupDays?: number
+    pruneManualBackups?: boolean
+    logDays?: number
     chatSnapshot?: {
       capturedAt: string
       chats: { id: string; title: string; status: string; unread: boolean; activeFlags: string[]; turnStatus: string | null; error: string | null; continuation: string }[]
@@ -134,6 +192,8 @@ export interface DesktopApi {
   importProfiles(password: string): Promise<TransferResult>
   invoke<T>(command: BackendCommand, payload?: unknown): Promise<BridgeResponse<T>>
   selectCodexHome(title?: string): Promise<string | null>
+  openCompatibilityIssues(): Promise<void>
+  saveLogs(): Promise<{ canceled: boolean; error?: string }>
   updates: UpdateApi
 }
 

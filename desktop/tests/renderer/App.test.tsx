@@ -1,13 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import App from '../../src/renderer/src/App'
-import type { BootstrapData, BridgeResponse, DesktopApi, ProfileLimits, UpdateState } from '../../src/shared/contracts'
+import type { BackendCommand, BootstrapData, DesktopApi, ProfileSummary, UpdateState } from '../../src/shared/contracts'
 
 const bootstrap: BootstrapData = {
   profiles: [],
   limits: [],
+  runtime: { state: 'running', version: '26.800.0.0', verified: true },
   diagnostics: {
-    backendVersion: '2.0.0',
+    backendVersion: '3.0.0',
     codexHome: 'C:\\Users\\test\\.codex',
     codexShells: 1,
     codexAppServers: 1,
@@ -17,112 +18,121 @@ const bootstrap: BootstrapData = {
   settings: { language: 'ru', theme: 'dark' }
 }
 
-const disabledUpdateState: UpdateState = { supported: false, phase: 'disabled', currentVersion: '2.0.0', availableVersion: null, releaseDate: null, downloadPercent: null }
-const updates: DesktopApi['updates'] = {
-  get: vi.fn(async () => disabledUpdateState),
-  check: vi.fn(async () => disabledUpdateState),
-  download: vi.fn(async () => disabledUpdateState),
-  install: vi.fn(async () => undefined),
-  openRelease: vi.fn(async () => undefined)
+const update: UpdateState = { supported: false, phase: 'disabled', currentVersion: '3.0.0', availableVersion: null, releaseDate: null, downloadPercent: null }
+function setup(getData?: (command: BackendCommand, payload: unknown) => unknown, initial: BootstrapData = bootstrap) {
+  const invoke = vi.fn(async (command: BackendCommand, payload?: unknown) => ({
+    id: 'test', ok: true, error: null,
+    data: getData?.(command, payload) ?? (command === 'bootstrap' ? initial : command.startsWith('list') || command === 'getBackups' || command === 'getLimits' ? [] : {})
+  }))
+  const api: DesktopApi = {
+    invoke: invoke as DesktopApi['invoke'],
+    exportProfiles: vi.fn(async () => ({ canceled: true })),
+    importProfiles: vi.fn(async () => ({ canceled: true })),
+    openCompatibilityIssues: vi.fn(async () => {}),
+    saveLogs: vi.fn(async () => ({ canceled: false })),
+    selectCodexHome: vi.fn(async () => null),
+    updates: {
+      get: vi.fn(async () => update), check: vi.fn(async () => update), download: vi.fn(async () => update),
+      install: vi.fn(async () => {}), openRelease: vi.fn(async () => {})
+    }
+  }
+  window.codexSwitcher = api
+  render(<App />)
+  return { invoke, api }
 }
 
-const transferApi = { exportProfiles: vi.fn(async () => ({ canceled: true })), importProfiles: vi.fn(async () => ({ canceled: true })) }
+async function clickNav(name: string) {
+  const nav = screen.getByRole('navigation')
+  const button = within(nav).getByRole('button', { name })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+}
+
+function selectTab(name: string) {
+  fireEvent.click(screen.getByRole('button', { name }))
+}
+
+const active: ProfileSummary = { name: 'existing', displayName: 'Fixture', active: true, hasCredentials: true, credentialStatus: 'ready' }
 
 describe('App', () => {
-  beforeEach(() => {
-    const invoke: DesktopApi['invoke'] = async <T,>(): Promise<BridgeResponse<T>> => ({
-      id: 'test',
-      ok: true,
-      data: bootstrap as T,
-      error: null
-    })
-    const api: DesktopApi = {
-      ...transferApi,
-      invoke,
-      selectCodexHome: vi.fn(async () => null),
-      updates
-    }
-    window.codexSwitcher = api
-  })
+  it('defaults to live chat monitoring and keeps sending continuation opt-in', async () => {
+    const { invoke } = setup()
+    await clickNav('Настройки')
+    selectTab('Чаты')
 
-  it('keeps continuation off by default and persists an explicit toggle', async () => {
-    const invoke = vi.fn(async (command: string): Promise<BridgeResponse<unknown>> => ({
-      id: 'test', ok: true, error: null,
-      data: command === 'setContinueActiveChats' ? { continueActiveChats: true } : bootstrap
-    })) as unknown as DesktopApi['invoke']
-    window.codexSwitcher = { ...transferApi, invoke, selectCodexHome: vi.fn(async () => null), updates }
-    render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: /настройки/i }))
-    const toggle = screen.getByRole('switch', { name: /продолжать/i })
-    expect(toggle).not.toBeChecked()
-    fireEvent.click(toggle)
-    await waitFor(() => expect(toggle).toBeChecked())
+    const realtime = screen.getByRole('switch', { name: 'Следить за чатами в фоне' })
+    const continuation = screen.getByRole('switch', { name: /продолжать/i })
+    expect(realtime).toBeChecked()
+    expect(continuation).not.toBeChecked()
+    fireEvent.click(realtime)
+    await waitFor(() => expect(realtime).not.toBeChecked())
+    expect(invoke).toHaveBeenCalledWith('setRealtimeChats', { enabled: false })
+    fireEvent.click(continuation)
+    await waitFor(() => expect(continuation).toBeChecked())
     expect(invoke).toHaveBeenCalledWith('setContinueActiveChats', { enabled: true })
   })
 
-  it('shows a clean empty state without seeded personal profiles', async () => {
-    render(<App />)
-
-    expect(await screen.findByText('Аккаунтов пока нет')).toBeInTheDocument()
-    expect(screen.getByText(/больше не добавляет демонстрационные или чужие профили/i)).toBeInTheDocument()
+  it('shows an empty state without seeded personal profiles', async () => {
+    setup()
+    expect(await screen.findByText('Профилей пока нет')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Создать профиль' })).toBeEnabled()
     expect(document.querySelectorAll('.profile-card')).toHaveLength(0)
   })
 
-  it('reports the active Codex process state from backend metadata', async () => {
-    render(<App />)
-
-    await waitFor(() => expect(screen.getByText('Окно Codex открыто')).toBeInTheDocument())
+  it('reports runtime independently from the selected profile and pins the compatibility popover', async () => {
+    const { api } = setup(undefined, { ...bootstrap, runtime: { state: 'updating', version: '26.900.0.0', verified: false } })
+    expect(await screen.findByText('Codex обновляется')).toBeInTheDocument()
     expect(screen.getByText('Профиль не выбран')).toBeInTheDocument()
+    expect(document.querySelector('.runtime-card--updating.runtime-card--unverified')).not.toBeNull()
+
+    const help = screen.getByRole('button', { name: 'Совместимость с Codex' })
+    fireEvent.mouseEnter(help)
+    expect(screen.getByText('Установленная версия Codex · 26.900.0.0')).toBeVisible()
+    fireEvent.click(help)
+    fireEvent.mouseLeave(help)
+    fireEvent.click(screen.getByRole('button', { name: 'Запросить поддержку версии на GitHub' }))
+    expect(api.openCompatibilityIssues).toHaveBeenCalledOnce()
   })
 
-  it('loads real backups and exposes maintenance settings', async () => {
-    const invoke = vi.fn(async (command: string): Promise<BridgeResponse<unknown>> => ({
-      id: 'test',
-      ok: true,
-      data: (command === 'getBackups'
-        ? [{ id: 'pre-switch-20260805-120000-000', createdAt: '2026-08-05T12:00:00Z', verified: true }]
-        : bootstrap),
-      error: null
-    })) as unknown as DesktopApi['invoke']
-    window.codexSwitcher = { ...transferApi, invoke, selectCodexHome: vi.fn(async () => null), updates }
-    render(<App />)
-
-    fireEvent.click(await screen.findByRole('button', { name: /резервные копии/i }))
+  it('loads backups, exports logs, and saves retention values', async () => {
+    const { invoke, api } = setup(command => {
+      if (command === 'getBackups') return [{ id: 'pre-switch-20260805-120000-000', kind: 'automatic', createdAt: '2026-08-05T12:00:00Z', verified: true }]
+      if (command === 'listLogs') return [{ at: '2026-08-05T12:00:00Z', event: 'backup.create', result: 'success' }]
+    })
+    await clickNav('Копии и логи')
     expect(await screen.findByText('pre-switch-20260805-120000-000')).toBeInTheDocument()
-    expect(invoke).toHaveBeenCalledWith('getBackups')
+    selectTab('Журнал')
+    expect(await screen.findByText('Создание копии')).toBeInTheDocument()
+    selectTab('Экспорт журнала')
+    await waitFor(() => expect(api.saveLogs).toHaveBeenCalledOnce())
 
-    fireEvent.click(screen.getByRole('button', { name: /настройки/i }))
-    expect(await screen.findByLabelText('Язык интерфейса')).toBeInTheDocument()
+    await clickNav('Настройки')
+    selectTab('Хранение')
+    expect(screen.getByRole('spinbutton', { name: /хранить резервные/i })).toHaveValue(30)
+    expect(screen.getByRole('switch', { name: /старые ручные/i })).not.toBeChecked()
+    fireEvent.change(screen.getByRole('spinbutton', { name: /хранить журнал/i }), { target: { value: '0' } })
+    selectTab('Сохранить')
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setRetention', { backupDays: 30, pruneManualBackups: false, logDays: 0 }))
+
+    selectTab('Обслуживание')
     expect(screen.getByRole('button', { name: /проверить файловое хранение/i })).toBeInTheDocument()
     expect(screen.getByText('Обновления')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Проверить' })).toBeDisabled()
   })
 
   it('shows an actionable first-run screen when Codex Home is not found', async () => {
-    const withoutHome = { ...bootstrap, diagnostics: { ...bootstrap.diagnostics, codexHome: null, warnings: ['Codex Home не найден.'] } }
-    const invoke: DesktopApi['invoke'] = async <T,>(): Promise<BridgeResponse<T>> => ({ id: 'test', ok: true, data: withoutHome as T, error: null })
-    window.codexSwitcher = { ...transferApi, invoke, selectCodexHome: vi.fn(async () => null), updates }
-
-    render(<App />)
+    setup(undefined, { ...bootstrap, diagnostics: { ...bootstrap.diagnostics, codexHome: null } })
 
     expect(await screen.findByText('Укажите Codex Home')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Выбрать папку' })).toBeInTheDocument()
-    expect(screen.queryByText('Аккаунтов пока нет')).not.toBeInTheDocument()
+    expect(screen.queryByText('Профилей пока нет')).not.toBeInTheDocument()
   })
 
   it('switches the complete interface language immediately', async () => {
-    const invoke = vi.fn(async (command: string): Promise<BridgeResponse<unknown>> => ({
-      id: 'test',
-      ok: true,
-      data: command === 'setLanguage' ? { language: 'en' } : bootstrap,
-      error: null
-    })) as unknown as DesktopApi['invoke']
-    window.codexSwitcher = { ...transferApi, invoke, selectCodexHome: vi.fn(async () => null), updates }
-    render(<App />)
+    const { invoke } = setup()
+    await clickNav('Настройки')
 
-    fireEvent.click(await screen.findByRole('button', { name: /настройки/i }))
     fireEvent.change(screen.getByLabelText('Язык интерфейса'), { target: { value: 'en' } })
-
     expect(await screen.findByRole('button', { name: 'Accounts' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     expect(screen.getByLabelText('Interface language')).toHaveValue('en')
@@ -131,70 +141,128 @@ describe('App', () => {
   })
 
   it('renders the five-hour and weekly limit windows independently', async () => {
-    const limits: ProfileLimits[] = [{
-      name: 'profile-1',
-      displayName: 'Test profile',
-      success: true,
+    setup(command => command === 'getLimits' ? [{
+      name: 'profile-1', displayName: 'Test profile', success: true,
       fiveHour: { percentLeft: 27.5, resetAt: '2026-08-07T12:30:00Z' },
       weekly: { percentLeft: 64, resetAt: '2026-08-12T08:15:00Z' },
-      fetchedAt: '2026-08-07T10:00:00Z',
-      error: null
-    }]
-    const invoke = vi.fn(async (command: string): Promise<BridgeResponse<unknown>> => ({
-      id: 'test',
-      ok: true,
-      data: command === 'getLimits' ? limits : { ...bootstrap, limits },
-      error: null
-    })) as unknown as DesktopApi['invoke']
-    window.codexSwitcher = { ...transferApi, invoke, selectCodexHome: vi.fn(async () => null), updates }
-    render(<App />)
-
-    fireEvent.click(await screen.findByRole('button', { name: /лимиты codex/i }))
+      fetchedAt: '2026-08-07T10:00:00Z', error: null
+    }] : undefined)
+    await clickNav('Лимиты Codex')
 
     const progressbars = await screen.findAllByRole('progressbar')
     expect(progressbars).toHaveLength(2)
     expect(screen.getByText('5 часов')).toBeInTheDocument()
     expect(screen.getByText('Неделя')).toBeInTheDocument()
-    expect(screen.getByText('27.5%')).toBeInTheDocument()
+    expect(screen.getByText('27,5%')).toBeInTheDocument()
     expect(screen.getByText('64%')).toBeInTheDocument()
     expect(progressbars[0]).toHaveAttribute('aria-valuenow', '27.5')
     expect(progressbars[1]).toHaveAttribute('aria-valuenow', '64')
   })
 
-  it('uses the supplied program logo instead of a text placeholder', async () => {
-    render(<App />)
+  it('requires staged sign-in before committing a new profile', async () => {
+    const { invoke } = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Создать профиль' }))
+    const dialog = screen.getByRole('dialog')
+    const title = within(dialog).getByLabelText('Название профиля')
+    fireEvent.change(title, { target: { value: 'New profile' } })
+    fireEvent.change(within(dialog).getByLabelText('Эмодзи Windows'), { target: { value: '🙂⭐' } })
+    expect(within(dialog).getByRole('button', { name: 'Далее' })).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('Эмодзи Windows'), { target: { value: '👩‍💻' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Далее' }))
 
-    const logo = await screen.findByRole('img', { name: 'Codex Account Switcher' })
-    expect(logo).toHaveAttribute('src', expect.stringMatching(/logo/i))
-    expect(document.querySelector('.brand__mark')).not.toHaveTextContent(/^C$/)
+    expect(invoke).not.toHaveBeenCalledWith('beginProfileLogin', expect.anything())
+    expect(within(screen.getByRole('dialog')).getByText(/Codex закроется/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть Codex для входа' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Я вошёл' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(invoke).toHaveBeenCalledWith('beginProfileLogin', { name: undefined, displayName: 'New profile', icon: 'emoji:👩‍💻' })
+    expect(invoke).toHaveBeenCalledWith('finishProfileLogin', undefined)
   })
 
-  it('creates a public Remote connection without exposing its token', async () => {
-    const created = {
-      id: 'connection-1234567890abcdef1234567890abcdef',
-      displayName: 'Office gateway',
-      type: 'telegram',
-      endpoint: 'https://gateway.example/health',
-      hasToken: true,
-      createdUtc: '2026-08-07T10:00:00Z'
-    }
-    const invoke = vi.fn(async (command: string): Promise<BridgeResponse<unknown>> => ({
-      id: 'test', ok: true,
-      data: command === 'listRemoteConnections' ? [] : command === 'createRemoteConnection' ? created : bootstrap,
-      error: null
-    })) as unknown as DesktopApi['invoke']
-    window.codexSwitcher = { ...transferApi, invoke, selectCodexHome: vi.fn(async () => null), updates }
-    render(<App />)
+  it('resumes a pending login without starting another and restores on cancel', async () => {
+    const { invoke } = setup(undefined, { ...bootstrap, settings: { ...bootstrap.settings, pendingProfileLogin: true } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Завершить вход' }))
+    selectTab('Отменить вход')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(invoke).toHaveBeenCalledWith('cancelProfileLogin', undefined)
+    expect(invoke.mock.calls.some(([command]) => command === 'beginProfileLogin')).toBe(false)
+  })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Удаленное управление' }))
-    fireEvent.change(await screen.findByLabelText('Название подключения'), { target: { value: 'Office gateway' } })
+  it('creates a profile from the current sign-in only after explicit confirmation', async () => {
+    const { invoke } = setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Создать профиль' }))
+    fireEvent.change(screen.getByLabelText('Название профиля'), { target: { value: 'Current account' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'Работа' }))
+    selectTab('Сохранить текущий вход')
+    expect(invoke.mock.calls.some(([command]) => command === 'createProfileFromCurrentLogin')).toBe(false)
+    expect(screen.getByText(/будет сохранён в новый профиль «Current account»/)).toBeVisible()
+    selectTab('Сохранить вход')
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('createProfileFromCurrentLogin', {
+      displayName: 'Current account', icon: 'lucide:briefcase-business'
+    }))
+  })
+
+  it('shows a localized caution when a profile restarts with incomplete chat continuation', async () => {
+    setup(command => command === 'switchProfile' ? { success: true, message: 'Internal detail', warning: 'continuationIncomplete' } : undefined,
+      { ...bootstrap, profiles: [active] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Перезапустить' }))
+    const message = await screen.findByRole('status')
+    expect(message).toHaveTextContent('Codex перезапущен под профилем «Fixture».')
+    expect(message).toHaveTextContent('Некоторые активные чаты не удалось продолжить автоматически.')
+    expect(message).not.toHaveTextContent('Internal detail')
+  })
+
+  it('offers active restart and confirms profile deletion before invoking the bridge', async () => {
+    const { invoke } = setup(undefined, { ...bootstrap, profiles: [active] })
+    expect(await screen.findByRole('button', { name: 'Перезапустить' })).toBeEnabled()
+    selectTab('Удалить профиль «Fixture»')
+    expect(invoke.mock.calls.some(([command]) => command === 'deleteProfile')).toBe(false)
+    expect(screen.getByRole('dialog')).toBeVisible()
+    selectTab('Удалить')
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('deleteProfile', { name: 'existing' }))
+  })
+
+  it('shows the supplied program logo', async () => {
+    setup()
+    await screen.findByText('Профилей пока нет')
+    const logo = screen.getByRole('img', { name: 'Codex Account Switcher' })
+    expect(logo).toHaveAttribute('src', expect.stringMatching(/logo/i))
+  })
+
+  it('reveals an API secret only in the one-time dialog', async () => {
+    const { invoke } = setup(command => {
+      if (command === 'listApiKeys') return []
+      if (command === 'getApiStatus') return { endpoint: 'http://127.0.0.1:8766/v1', running: false }
+      if (command === 'createApiKey') return { id: 'api-one', label: 'Dashboard', secret: 'synthetic-key', createdAt: '2026-08-05T12:00:00Z', access: 'read' }
+    })
+    await clickNav('API')
+    selectTab('Создать ключ')
+    fireEvent.change(screen.getByLabelText('Название ключа'), { target: { value: 'Dashboard' } })
+    selectTab('Создать')
+
+    expect(await screen.findByLabelText('Секретный ключ')).toHaveValue('synthetic-key')
+    expect(invoke).toHaveBeenCalledWith('createApiKey', { label: 'Dashboard', access: 'read' })
+    selectTab('Готово')
+    expect(screen.queryByDisplayValue('synthetic-key')).not.toBeInTheDocument()
+  })
+
+  it('preserves integrations without exposing their tokens', async () => {
+    setup(command => command === 'createRemoteConnection' ? {
+      id: 'connection-1234567890abcdef1234567890abcdef', displayName: 'Office gateway', type: 'telegram',
+      endpoint: 'https://gateway.example/health', hasToken: true, createdUtc: '2026-08-07T10:00:00Z'
+    } : undefined)
+    await clickNav('API')
+    selectTab('Подключения')
+    selectTab('Добавить подключение')
+    fireEvent.change(screen.getByLabelText('Название подключения'), { target: { value: 'Office gateway' } })
     fireEvent.change(screen.getByLabelText('Тип подключения'), { target: { value: 'telegram' } })
     fireEvent.change(screen.getByLabelText('URL проверки состояния'), { target: { value: 'https://gateway.example/health' } })
     fireEvent.change(screen.getByLabelText('Секретный токен'), { target: { value: 'private-test-token' } })
-    fireEvent.click(screen.getByRole('button', { name: /добавить подключение/i }))
+    selectTab('Создать')
 
     expect(await screen.findByText('Office gateway')).toBeInTheDocument()
     expect(screen.getByText('Токен защищен')).toBeInTheDocument()
-    expect(screen.queryByText('private-test-token')).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue('private-test-token')).not.toBeInTheDocument()
   })
 })

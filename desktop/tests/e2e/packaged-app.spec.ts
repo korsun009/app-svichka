@@ -55,8 +55,8 @@ test('keeps the renderer sandboxed and exposes only metadata', async () => {
 test('renders every primary page without overflow or renderer errors', async () => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  for (const name of ['Аккаунты', 'Лимиты Codex', 'Резервные копии', 'Удаленное управление', 'Настройки']) {
-    await page.getByRole('button', { name }).click()
+  for (const name of ['Аккаунты', 'Лимиты Codex', 'API', 'Копии и логи', 'Настройки']) {
+    await page.getByRole('navigation').getByRole('button', { name, exact: true }).click()
     await expect(page.locator('.page-stack')).toBeVisible()
   }
 
@@ -123,6 +123,7 @@ test('checks and downloads a newer package from the explicit E2E feed', async ()
 test('shows protected chat snapshots without layout overflow', async () => {
   test.skip(process.env.CODEX_SWITCHER_CHAT_FIXTURE !== '1', 'Requires the isolated DPAPI fixture')
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await page.getByRole('button', { name: 'Чаты', exact: true }).click()
   await page.locator('summary').filter({ hasText: 'Состояния чатов перед переключением' }).click()
   await expect(page.getByText('Fixture failed chat', { exact: true })).toBeVisible()
   await expect(page.getByText('Запуск завершился ошибкой', { exact: false })).toBeVisible()
@@ -134,12 +135,14 @@ test('shows protected chat snapshots without layout overflow', async () => {
 
 test('persists the opt-in continuation toggle across a renderer reload', async () => {
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await page.getByRole('button', { name: 'Чаты', exact: true }).click()
   const toggle = page.getByRole('switch', { name: /Продолжать активные чаты/ })
   await expect(toggle).not.toBeChecked()
   await toggle.click()
   await expect(toggle).toBeChecked()
   await page.reload()
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await page.getByRole('button', { name: 'Чаты', exact: true }).click()
   await expect(toggle).toBeChecked()
   await toggle.click()
   await expect(toggle).not.toBeChecked()
@@ -147,7 +150,7 @@ test('persists the opt-in continuation toggle across a renderer reload', async (
 
 test('switches languages immediately and renders the light theme at supported sizes', async () => {
   await page.getByRole('button', { name: 'Настройки' }).click()
-  const settingsSelects = page.locator('.settings-list select')
+  const settingsSelects = page.locator('.setting-group select')
   await expect(settingsSelects).toHaveCount(2)
 
   await settingsSelects.nth(0).selectOption('en')
@@ -158,15 +161,14 @@ test('switches languages immediately and renders the light theme at supported si
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
   for (const size of [
-    { width: 1360, height: 820, name: '1360x820' },
-    { width: 1100, height: 700, name: '1100x700' },
-    { width: 980, height: 660, name: '980x660' }
+    { width: 900, height: 560, name: '900x560' },
+    { width: 730, height: 480, name: '730x480' }
   ]) {
     await page.setViewportSize(size)
     const layout = await page.evaluate(() => ({
       overflowX: document.body.scrollWidth > document.body.clientWidth,
       surface: getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(),
-      background: getComputedStyle(document.documentElement).getPropertyValue('--app-bg').trim()
+      background: getComputedStyle(document.documentElement).getPropertyValue('--workspace').trim()
     }))
     expect(layout.overflowX).toBe(false)
     expect(layout.surface).not.toBe('')

@@ -76,6 +76,7 @@ test('packaged Settings export/import preserves profiles and rejects wrong passw
     }
     console.log('Synthetic profile ready; navigating Settings')
     await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+    await page.getByRole('button', { name: 'Хранение', exact: true }).click()
     await page.screenshot({ path: join(root, 'settings.png') })
     await page.getByRole('button', { name: 'Экспорт профилей', exact: true }).click()
     await page.getByRole('checkbox', { name: 'Synthetic transfer', exact: true }).check()
