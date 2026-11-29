@@ -13,12 +13,10 @@ public interface ICodexProcessService
 
 public sealed class WindowsCodexProcessService : ICodexProcessService
 {
-    private const int LaunchAttempts = 3;
     private static readonly TimeSpan StartupRecoveryTimeout = TimeSpan.FromSeconds(6);
     private readonly IProcessInventory _inventory;
     private readonly IProcessController _controller;
-    private readonly ICodexAppLauncher _launcher;
-    private readonly ICodexAppLauncher _shellLauncher;
+    private readonly IReadOnlyList<ICodexAppLauncher> _launchers;
     private readonly TimeSpan _gracefulCloseDelay;
     private readonly TimeSpan _pollDelay;
     private readonly TimeSpan _attemptTimeout;
@@ -33,7 +31,8 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
             new WindowsCodexAppLauncher(),
             TimeSpan.FromSeconds(2),
             TimeSpan.FromMilliseconds(250),
-            shellLauncher: new WindowsCodexAppLauncher(new ExplorerStoreAppActivator()))
+            shellLauncher: new WindowsCodexAppLauncher(new ExplorerStoreAppActivator()),
+            directLauncher: new RegisteredCodexExecutableLauncher())
     {
     }
 
@@ -47,12 +46,14 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
         TimeSpan? attemptTimeout = null,
         TimeSpan? windowStableFor = null,
         TimeSpan? suspendedFor = null,
-        TimeSpan? exitQuietPeriod = null)
+        TimeSpan? exitQuietPeriod = null,
+        ICodexAppLauncher? directLauncher = null)
     {
         _inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
-        _launcher = launcher ?? throw new ArgumentNullException(nameof(launcher));
-        _shellLauncher = shellLauncher ?? launcher;
+        ArgumentNullException.ThrowIfNull(launcher);
+        shellLauncher ??= launcher;
+        _launchers = directLauncher is null ? [launcher, shellLauncher, shellLauncher] : [directLauncher, launcher, shellLauncher];
         _gracefulCloseDelay = gracefulCloseDelay;
         _pollDelay = pollDelay;
         _attemptTimeout = attemptTimeout ?? TimeSpan.FromSeconds(25);
@@ -128,12 +129,18 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
             (IsAppServer(process) && !_controller.IsSuspended(process)));
         var sawSuspended = false;
         Exception? activationFailure = null;
-        for (var attempt = 0; attempt < LaunchAttempts; attempt++)
+        foreach (var launcher in _launchers)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                await (attempt == 0 ? _launcher : _shellLauncher).LaunchAsync(cancellationToken);
+                await launcher.LaunchAsync(cancellationToken);
+            }
+            catch (FileNotFoundException ex)
+            {
+                // Resolving the registered executable failed before a process was started.
+                activationFailure = ex;
+                continue;
             }
             catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or COMException)
             {
@@ -156,7 +163,7 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
         }
 
         var detail = sawSuspended ? " Windows оставляла процесс в приостановленном состоянии." : "";
-        throw new TimeoutException($"Codex не открыл отвечающее окно после {LaunchAttempts} попыток.{detail}", activationFailure);
+        throw new TimeoutException($"Codex не открыл отвечающее окно после всех попыток запуска.{detail}", activationFailure);
     }
 
     private enum WindowReadiness { Ready, Suspended, TimedOut }

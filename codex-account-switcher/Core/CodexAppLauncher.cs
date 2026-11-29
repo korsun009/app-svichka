@@ -16,7 +16,8 @@ public interface ICodexAppLauncher
 public static class CodexAppIdentity
 {
     public const string StorePackageFamilyName = "OpenAI.Codex_2p2nqsd0c76g0";
-    public const string StoreAumid = StorePackageFamilyName + "!App";
+    internal const string DesktopApplicationId = "App";
+    public const string StoreAumid = StorePackageFamilyName + "!" + DesktopApplicationId;
 }
 
 public sealed class WindowsCodexAppLauncher : ICodexAppLauncher
@@ -32,6 +33,25 @@ public sealed class WindowsCodexAppLauncher : ICodexAppLauncher
     {
         cancellationToken.ThrowIfCancellationRequested();
         _appActivator.Activate(CodexAppIdentity.StoreAumid);
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class RegisteredCodexExecutableLauncher : ICodexAppLauncher
+{
+    public Task LaunchAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var executable = WindowsCodexPackageProbe.GetDesktopExecutable()
+            ?? throw new FileNotFoundException("The registered Codex desktop executable is unavailable.");
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = executable,
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+            UseShellExecute = true
+        });
         return Task.CompletedTask;
     }
 }

@@ -121,6 +121,74 @@ public sealed class CodexProcessServiceTests
     }
 
     [Fact]
+    public async Task LaunchTriesRegisteredExecutableBeforeStoreActivation()
+    {
+        var inventory = new MutableProcessInventory([]);
+        var controller = new RecordingProcessController(inventory);
+        var direct = new RecordingCodexAppLauncher(() =>
+        {
+            inventory.Add(Process(110, 10, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe")));
+            controller.Windows[110] = 1234;
+        });
+        var activation = new RecordingCodexAppLauncher();
+        var shell = new RecordingCodexAppLauncher();
+        var service = new WindowsCodexProcessService(inventory, controller, activation,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), shellLauncher: shell,
+            attemptTimeout: TimeSpan.FromMilliseconds(300), windowStableFor: TimeSpan.Zero,
+            directLauncher: direct);
+
+        await service.LaunchCodexAsync(default);
+
+        Assert.Equal(1, direct.Activations);
+        Assert.Equal(0, activation.Activations);
+        Assert.Equal(0, shell.Activations);
+        Assert.True(Assert.Single(service.FindRunningCodexProcesses()).HasOpenWindow);
+    }
+
+    [Fact]
+    public async Task MissingRegisteredExecutableFallsThroughToStoreActivationImmediately()
+    {
+        var inventory = new MutableProcessInventory([]);
+        var controller = new RecordingProcessController(inventory);
+        var direct = new RecordingCodexAppLauncher(() => throw new FileNotFoundException());
+        var activation = new RecordingCodexAppLauncher(() =>
+        {
+            inventory.Add(Process(110, 10, "Codex", Path.Combine(StoreRoot, "Codex.exe")));
+            controller.Windows[110] = 1234;
+        });
+        var service = new WindowsCodexProcessService(inventory, controller, activation,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), attemptTimeout: TimeSpan.FromSeconds(15),
+            windowStableFor: TimeSpan.Zero, directLauncher: direct);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        await service.LaunchCodexAsync(cancellation.Token);
+
+        Assert.Equal(1, direct.Activations);
+        Assert.Equal(1, activation.Activations);
+        Assert.Empty(controller.Operations);
+    }
+
+    [Theory]
+    [InlineData("app/ChatGPT.exe", "app/ChatGPT.exe")]
+    [InlineData("app/chatgpt.EXE", "app/chatgpt.EXE")]
+    [InlineData(@"app\Codex.exe", "app/Codex.exe")]
+    [InlineData("../ChatGPT.exe", null)]
+    [InlineData("app/resources/extension-host.exe", null)]
+    public void OnlyTheRegisteredDesktopEntryCanBeStartedDirectly(string executable, string? expected)
+    {
+        var manifest = System.Xml.Linq.XDocument.Parse($"""
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+              <Applications>
+                <Application Id="CodexChromeNativeHost" Executable="app/resources/extension-host.exe" />
+                <Application Id="App" Executable="{executable}" />
+              </Applications>
+            </Package>
+            """);
+
+        Assert.Equal(expected, WindowsCodexPackageProbe.FindDesktopEntry(manifest));
+    }
+
+    [Fact]
     public async Task OpenDoesNotKillAnExistingAppServerWithoutAWindow()
     {
         var server = Process(102, 100, "codex", Path.Combine(StoreRoot, "resources", "codex.exe"));

@@ -4,7 +4,10 @@ using System.Diagnostics.Eventing.Reader;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json.Serialization;
+using System.Xml;
+using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 
 namespace CodexAccountSwitcher.Core;
@@ -139,7 +142,44 @@ internal static class WindowsCodexPackageProbe
     private const int DeploymentFailure = 401;
     private const string DeploymentLog = "Microsoft-Windows-AppXDeploymentServer/Operational";
 
-    internal static string? GetInstalledVersion()
+    internal static string? GetInstalledVersion() => FindInstalledPackage()?.Version.ToString();
+
+    internal static string? GetDesktopExecutable()
+    {
+        if (FindInstalledPackage() is not { } package) return null;
+        var length = 0u;
+        if (GetPackagePathByFullName(package.Name, ref length, null) != ErrorInsufficientBuffer || length == 0)
+            return null;
+        var path = new StringBuilder(checked((int)length));
+        if (GetPackagePathByFullName(package.Name, ref length, path) != 0) return null;
+
+        var directory = path.ToString();
+        try
+        {
+            var manifest = XDocument.Load(Path.Combine(directory, "AppxManifest.xml"));
+            if (FindDesktopEntry(manifest) is not { } entry) return null;
+            var executable = Path.Combine(directory, entry.Replace('/', Path.DirectorySeparatorChar));
+            return File.Exists(executable) ? executable : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
+        {
+            // The Store can replace the package between these reads. Activation can resolve it again.
+            return null;
+        }
+    }
+
+    internal static string? FindDesktopEntry(XDocument manifest)
+    {
+        if (manifest.Root is not { } root) return null;
+        var ns = root.Name.Namespace;
+        var entry = root.Element(ns + "Applications")?.Elements(ns + "Application")
+            .FirstOrDefault(app => (string?)app.Attribute("Id") == CodexAppIdentity.DesktopApplicationId);
+        var executable = ((string?)entry?.Attribute("Executable"))?.Replace('\\', '/');
+        return string.Equals(executable, "app/ChatGPT.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(executable, "app/Codex.exe", StringComparison.OrdinalIgnoreCase) ? executable : null;
+    }
+
+    private static (string Name, Version Version)? FindInstalledPackage()
     {
         var count = 0u;
         var length = 0u;
@@ -152,13 +192,14 @@ internal static class WindowsCodexPackageProbe
         try
         {
             if (GetPackagesByPackageFamily(family, ref count, names, ref length, buffer) != 0) return null;
-            Version? newest = null;
+            (string Name, Version Version)? newest = null;
             for (var index = 0; index < count; index++)
             {
                 var name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(names, index * IntPtr.Size));
-                if (ParsePackageVersion(name) is { } version && (newest is null || version > newest)) newest = version;
+                if (name is not null && ParsePackageVersion(name) is { } version &&
+                    (newest is null || version > newest.Value.Version)) newest = (name, version);
             }
-            return newest?.ToString();
+            return newest;
         }
         finally
         {
@@ -230,4 +271,7 @@ internal static class WindowsCodexPackageProbe
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int GetPackagesByPackageFamily(string packageFamilyName, ref uint count,
         nint packageFullNames, ref uint bufferLength, nint buffer);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetPackagePathByFullName(string packageFullName, ref uint pathLength, StringBuilder? path);
 }
