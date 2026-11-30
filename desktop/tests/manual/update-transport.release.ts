@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -77,8 +77,10 @@ async function run(mode: 'normal' | 'badRange' | 'badHash' | 'interruption' | 'w
       { headers, redirect: 'error', signal: AbortSignal.timeout(60_000) })
     const result = await downloadRelease(candidate, fixture, baseline, () => undefined, request)
     await verifyFile(result.destination, newAsset)
-    console.log(JSON.stringify({ scenario: mode, kind, arch, version: newVersion, ...result,
-      sha256: newAsset.sha256, artifactBytes: newAsset.size, requests, rangeRequests }))
+    const evidence = { scenario: mode, kind, arch, previousVersion: oldVersion, version: newVersion,
+      mode: result.mode, reused: result.reused, network: result.network, sha256: newAsset.sha256,
+      artifactBytes: newAsset.size, requests, rangeRequests }
+    await writeFile(join(work, [oldVersion, newVersion, kind, arch, mode].join('-') + '.json'), JSON.stringify(evidence, null, 2) + '\n')
     return { ...result, ranges: rangeRequests, contentBytes: newAsset.size }
   } finally {
     server.closeAllConnections()
