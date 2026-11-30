@@ -22,6 +22,7 @@ public interface IProcessController
     void KillProcessTree(ProcessInventoryEntry process);
     nint FindDesktopWindow(ProcessInventoryEntry process, bool requireResponsive, bool restoreMinimized);
     bool IsSuspended(ProcessInventoryEntry process);
+    void KillHeadlessProcess(ProcessInventoryEntry process);
 }
 
 public sealed class WindowsProcessInventory : IProcessInventory
@@ -191,6 +192,14 @@ public sealed class WindowsProcessController : IProcessController
         }
     }
 
+    public void KillHeadlessProcess(ProcessInventoryEntry expected)
+    {
+        using var process = GetValidatedStoreProcess(expected);
+        if (process is null || process.HasExited || FindDesktopWindow(expected, false, false) != 0) return;
+        // Recovery owns only this observed process. Other descendants can include user tools.
+        process.Kill();
+    }
+
     public nint FindDesktopWindow(ProcessInventoryEntry process, bool requireResponsive, bool restoreMinimized)
     {
         if (!CodexProcessLocator.IsDesktopProcess(process)) return 0;
@@ -208,6 +217,7 @@ public sealed class WindowsProcessController : IProcessController
         // A cloaked window on another desktop must still protect an existing
         // instance from cleanup, but it cannot confirm a successful launch.
         if (!requireResponsive) return window;
+        if (!WindowsTaskbarIdentity.MatchesDesktop(process.ProcessId, window)) return 0;
         if (DwmGetWindowAttribute(window, cloaked, out var cloakState, sizeof(int)) == 0 && cloakState != 0)
             return 0;
 

@@ -20,6 +20,20 @@ public sealed class V3OperationsTests : IDisposable
     }
 
     [Fact]
+    public void LaunchLogContainsOnlyRouteOutcomeAndDurationAndHonorsDisabledRetention()
+    {
+        var db = CreateDatabase();
+        db.RecordLaunchAttempt(CodexLaunchRoute.Alias, CodexLaunchStatus.Suspended, 3500);
+        var row = Assert.Single(db.ListLogs());
+        Assert.Equal("codex.launch.alias.suspended.3500ms", row.Event);
+        Assert.Equal("failed", row.Result);
+        db.SetRetention(30, false, 0);
+        db.RecordLaunchAttempt(CodexLaunchRoute.Activation, CodexLaunchStatus.Ready, 42);
+        db.SetRetention(30, false, 7);
+        Assert.Single(db.ListLogs());
+    }
+
+    [Fact]
     public void LogRetentionRemovesEntriesAtTheConfiguredCutoff()
     {
         var database = CreateDatabase();

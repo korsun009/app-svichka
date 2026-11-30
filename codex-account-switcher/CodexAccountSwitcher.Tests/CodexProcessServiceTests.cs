@@ -64,7 +64,7 @@ public sealed class CodexProcessServiceTests
             controller,
             launcher,
             gracefulCloseDelay: TimeSpan.Zero,
-            pollDelay: TimeSpan.Zero);
+            pollDelay: TimeSpan.FromMilliseconds(2), exitQuietPeriod: TimeSpan.FromMilliseconds(10));
 
         await service.StopCodexAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
 
@@ -99,7 +99,7 @@ public sealed class CodexProcessServiceTests
                 ? Process(100, 10, "codex", Path.Combine(StoreRoot, "resources", "codex.exe"))
                 : Process(100, 10, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe")));
             controller.Suspended.Add(100);
-        });
+        }, pid: 100);
         var shell = new RecordingCodexAppLauncher(() =>
         {
             Assert.DoesNotContain(inventory.Capture(), process => process.ProcessId == 100);
@@ -115,30 +115,97 @@ public sealed class CodexProcessServiceTests
 
         Assert.Equal(1, primary.Activations);
         Assert.Equal(1, shell.Activations);
-        Assert.Contains("kill:100", controller.Operations);
+        Assert.Contains("reclaim:100", controller.Operations);
         Assert.DoesNotContain("kill:110", controller.Operations);
         Assert.True(Assert.Single(service.FindRunningCodexProcesses()).HasOpenWindow);
     }
 
-    [Fact]
-    public void ExecutableLaunchUsesTheSameWindowsIdentityAsTheStoreShortcut()
+    [Theory]
+    [InlineData("chatgpt-desktop.exe", "chatgpt-desktop.exe")]
+    [InlineData("codex-desktop.exe", "codex-desktop.exe")]
+    [InlineData("../chatgpt.exe", null)]
+    [InlineData("sub\\\\codex.exe", null)]
+    public void LaunchReadsAliasOnlyFromTheMainRegisteredDesktop(string alias, string? expected)
     {
-        const string executable = @"C:\Program Files\WindowsApps\Publisher's app\ChatGPT.exe";
-        var start = RegisteredCodexExecutableLauncher.CreateStartInfo(executable);
-
-        Assert.False(start.UseShellExecute);
-        Assert.True(start.CreateNoWindow);
-        Assert.EndsWith(@"\WindowsPowerShell\v1.0\powershell.exe", start.FileName);
-        Assert.Contains("-NoProfile", start.ArgumentList);
-        Assert.Contains("-NonInteractive", start.ArgumentList);
-        var command = System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(start.ArgumentList[^1]));
-        Assert.Contains("Invoke-CommandInDesktopPackage", command);
-        Assert.Contains($"-PackageFamilyName '{CodexAppIdentity.StorePackageFamilyName}' -AppId 'App'", command);
-        Assert.Contains(@"-Command 'C:\Program Files\WindowsApps\Publisher''s app\ChatGPT.exe'", command);
+        var manifest = System.Xml.Linq.XDocument.Parse($"""
+            <Package><Applications>
+              <Application Id="CodexChromeNativeHost" Executable="app/resources/native-host.exe">
+                <Extensions><Extension Category="windows.appExecutionAlias"><ExecutionAlias Alias="wrong.exe"/></Extension></Extensions>
+              </Application>
+              <Application Id="App" Executable="app/ChatGPT.exe"><Extensions>
+                <Extension Category="windows.appExecutionAlias" Executable="app/resources/other.exe">
+                  <ExecutionAlias Alias="wrong.exe"/>
+                </Extension>
+                <Extension Category="windows.appExecutionAlias"><AppExecutionAlias>
+                  <ExecutionAlias Alias="{alias}"/>
+                </AppExecutionAlias></Extension>
+              </Extensions></Application>
+            </Applications></Package>
+            """);
+        Assert.Equal(expected, WindowsCodexPackageProbe.FindDesktopAlias(manifest));
     }
 
     [Fact]
-    public async Task LaunchTriesRegisteredExecutableBeforeStoreActivation()
+    public async Task ManualWindowFromAnotherPidCannotSatisfyActivationOrBeKilled()
+    {
+        var inventory = new MutableProcessInventory([]);
+        var controller = new RecordingProcessController(inventory);
+        var launcher = new RecordingCodexAppLauncher(() =>
+        {
+            inventory.Add(Process(120, 10, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe")));
+            controller.Windows[120] = 8888;
+        }, pid: 110);
+        var service = new WindowsCodexProcessService(inventory, controller, launcher,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(1), windowStableFor: TimeSpan.Zero);
+
+        await Assert.ThrowsAsync<CodexUnverifiedWindowException>(() => service.LaunchFreshCodexAsync(default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ConfirmFailedLaunchStoppedAsync(TimeSpan.FromMilliseconds(20), default));
+        Assert.Empty(controller.Operations);
+        Assert.Equal(1, launcher.Activations);
+    }
+
+    [Fact]
+    public async Task FreshLaunchRejectsExistingWindowBeforeCallingWindows()
+    {
+        var inventory = new MutableProcessInventory(CurrentTopology());
+        var controller = new RecordingProcessController(inventory);
+        controller.Windows[100] = 5555;
+        var launcher = new RecordingCodexAppLauncher();
+        var service = new WindowsCodexProcessService(inventory, controller, launcher,
+            TimeSpan.Zero, TimeSpan.Zero);
+        await Assert.ThrowsAsync<CodexUnverifiedWindowException>(() => service.LaunchFreshCodexAsync(default));
+        Assert.Equal(0, launcher.Activations);
+        Assert.Empty(controller.Operations);
+    }
+
+    [Fact]
+    public async Task HeadlessAttemptReclaimedWithAnIndependentHealthyChatServerPresent()
+    {
+        var server = Process(120, 1, "codex", Path.Combine(StoreRoot, "resources", "codex.exe"));
+        var inventory = new MutableProcessInventory([server]);
+        var controller = new RecordingProcessController(inventory);
+        var primary = new RecordingCodexAppLauncher(() =>
+        {
+            inventory.Add(Process(100, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe")));
+            inventory.Add(Process(135, 100, "editor", @"C:\Tools\editor.exe"));
+        }, pid: 100);
+        var next = new RecordingCodexAppLauncher(() =>
+        {
+            inventory.Add(Process(110, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe")));
+            controller.Windows[110] = 42;
+        });
+        var service = new WindowsCodexProcessService(inventory, controller, primary, TimeSpan.Zero,
+            TimeSpan.FromMilliseconds(1), shellLauncher: next, attemptTimeout: TimeSpan.FromMilliseconds(30),
+            windowStableFor: TimeSpan.Zero);
+        await service.LaunchFreshCodexAsync(default);
+        Assert.Equal(["reclaim:100"], controller.Operations);
+        Assert.Contains(inventory.Capture(), p => p == server);
+        Assert.Contains(inventory.Capture(), p => p.ProcessId == 135);
+    }
+
+    [Fact]
+    public async Task LaunchTriesRegisteredAliasBeforeStoreActivation()
     {
         var inventory = new MutableProcessInventory([]);
         var controller = new RecordingProcessController(inventory);
@@ -163,7 +230,7 @@ public sealed class CodexProcessServiceTests
     }
 
     [Fact]
-    public async Task MissingRegisteredExecutableFallsThroughToStoreActivationImmediately()
+    public async Task MissingRegisteredAliasFallsThroughToStoreActivationImmediately()
     {
         var inventory = new MutableProcessInventory([]);
         var controller = new RecordingProcessController(inventory);
@@ -217,7 +284,7 @@ public sealed class CodexProcessServiceTests
 
         await Assert.ThrowsAsync<TimeoutException>(() => service.LaunchCodexAsync(default));
 
-        Assert.Equal(3, launcher.Activations);
+        Assert.Equal(2, launcher.Activations);
         Assert.Empty(controller.Operations);
         Assert.False(Assert.Single(service.FindRunningCodexProcesses()).HasOpenWindow);
     }
@@ -262,8 +329,8 @@ public sealed class CodexProcessServiceTests
         var inventory = new MutableProcessInventory(CurrentTopology().Append(helper));
         var controller = new RecordingProcessController(inventory);
         var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
-            TimeSpan.Zero, TimeSpan.FromMilliseconds(5));
-        await service.StopCodexAsync(TimeSpan.FromSeconds(1), default);
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(5), exitQuietPeriod: TimeSpan.FromMilliseconds(10));
+        await service.StopCodexAsync(TimeSpan.FromSeconds(3), default);
         Assert.Contains("kill:104", controller.Operations);
         Assert.Contains(inventory.Capture(), p => p.ProcessId == 302);
     }
@@ -284,6 +351,7 @@ public sealed class CodexProcessServiceTests
 
         private int _captures;
         public Action<int>? OnCapture { get; set; }
+        public void Remove(int pid) => _processes.RemoveAll(p => p.ProcessId == pid);
         public void Add(ProcessInventoryEntry process) => _processes.Add(process);
 
         public IReadOnlyList<ProcessInventoryEntry> Capture()
@@ -335,6 +403,12 @@ public sealed class CodexProcessServiceTests
             return true;
         }
 
+        public void KillHeadlessProcess(ProcessInventoryEntry process)
+        {
+            Operations.Add($"reclaim:{process.ProcessId}");
+            _inventory.Remove(process.ProcessId);
+        }
+
         public void KillProcessTree(ProcessInventoryEntry process)
         {
             Operations.Add($"kill:{process.ProcessId}");
@@ -346,21 +420,22 @@ public sealed class CodexProcessServiceTests
     {
         public List<string> ActivatedAumids { get; } = [];
 
-        public void Activate(string aumid)
+        public int Activate(string aumid)
         {
             ActivatedAumids.Add(aumid);
+            return 110;
         }
     }
 
-    private sealed class RecordingCodexAppLauncher(Action? onLaunch = null) : ICodexAppLauncher
+    private sealed class RecordingCodexAppLauncher(Action? onLaunch = null, int pid = 110) : ICodexAppLauncher
     {
         public int Activations { get; private set; }
 
-        public Task LaunchAsync(CancellationToken cancellationToken)
+        public Task<int> LaunchAsync(CancellationToken cancellationToken)
         {
             Activations++;
             onLaunch?.Invoke();
-            return Task.CompletedTask;
+            return Task.FromResult(pid);
         }
     }
 }

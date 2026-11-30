@@ -1,17 +1,17 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace CodexAccountSwitcher.Core;
 
 public interface IAppActivator
 {
-    void Activate(string aumid);
+    int Activate(string aumid);
 }
 
 public interface ICodexAppLauncher
 {
-    Task LaunchAsync(CancellationToken cancellationToken);
+    Task<int> LaunchAsync(CancellationToken cancellationToken);
 }
 
 public static class CodexAppIdentity
@@ -30,72 +30,53 @@ public sealed class WindowsCodexAppLauncher : ICodexAppLauncher
         _appActivator = appActivator ?? new WindowsStoreAppActivator();
     }
 
-    public Task LaunchAsync(CancellationToken cancellationToken)
+    public Task<int> LaunchAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _appActivator.Activate(CodexAppIdentity.StoreAumid);
-        return Task.CompletedTask;
+        return Task.FromResult(_appActivator.Activate(CodexAppIdentity.StoreAumid));
     }
 }
 
-internal sealed class RegisteredCodexExecutableLauncher : ICodexAppLauncher
+internal sealed class RegisteredCodexAliasLauncher : ICodexAppLauncher
 {
-    public async Task LaunchAsync(CancellationToken cancellationToken)
+    public Task<int> LaunchAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var executable = WindowsCodexPackageProbe.GetDesktopExecutable()
-            ?? throw new FileNotFoundException("The registered Codex desktop executable is unavailable.");
-        cancellationToken.ThrowIfCancellationRequested();
-
-        using var process = Process.Start(CreateStartInfo(executable))
-            ?? throw new InvalidOperationException("Could not start the Windows package launcher.");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(12));
-        try
+        var alias = WindowsCodexPackageProbe.GetDesktopAlias()
+            ?? throw new FileNotFoundException("Codex has no registered desktop execution alias.");
+        using var process = Process.Start(new ProcessStartInfo
         {
-            await process.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            // The launcher is a helper. Never terminate the package process it may already have started.
-            try { if (!process.HasExited) process.Kill(); }
-            catch (InvalidOperationException) { }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            throw new InvalidOperationException("Windows did not complete the Codex package launch.");
-        }
-
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException($"Windows could not start Codex in its registered package context ({process.ExitCode}).");
+            FileName = alias,
+            UseShellExecute = false
+        }) ?? throw new InvalidOperationException("Windows did not start the registered Codex alias.");
+        return Task.FromResult(process.Id);
     }
 
-    internal static ProcessStartInfo CreateStartInfo(string executable)
+    internal static bool IsAppExecutionAlias(string path)
     {
-        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        var systemFolder = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess ? "Sysnative" : "System32";
-        var escapedPath = executable.Replace("'", "''", StringComparison.Ordinal);
-        // A bare ShellExecute can start a desktop executable without its MSIX identity.
-        // Use the registered package and application ID so Windows groups it with the Store shortcut.
-        var command = "$ErrorActionPreference='Stop'; Invoke-CommandInDesktopPackage " +
-            $"-PackageFamilyName '{CodexAppIdentity.StorePackageFamilyName}' " +
-            $"-AppId '{CodexAppIdentity.DesktopApplicationId}' -Command '{escapedPath}' | Out-Null";
-        return new ProcessStartInfo
-        {
-            FileName = Path.Combine(windows, systemFolder, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            ArgumentList =
-            {
-                "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
-                Convert.ToBase64String(Encoding.Unicode.GetBytes(command))
-            }
-        };
+        // AppExecLink is a Windows-managed reparse point. Never execute a plain file,
+        // a symbolic link, or the ambiguous global alias from PATH.
+        using var file = CreateFileW(path, 0, FileShare.ReadWrite | FileShare.Delete, 0,
+            FileMode.Open, 0x00200000 /* FILE_FLAG_OPEN_REPARSE_POINT */, 0);
+        return !file.IsInvalid && GetFileInformationByHandleEx(file, 9 /* FileAttributeTagInfo */,
+            out var info, 8) && info.ReparseTag == 0x8000001B /* IO_REPARSE_TAG_APPEXECLINK */;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileAttributeTagInfo { public uint Attributes; public uint ReparseTag; }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share,
+        nint security, FileMode mode, uint flags, nint template);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind,
+        out FileAttributeTagInfo result, uint size);
 }
 
 internal sealed class WindowsStoreAppActivator : IAppActivator
 {
-    public void Activate(string aumid)
+    public int Activate(string aumid)
     {
         // Activate the registered package directly. Start menu inventory can
         // be stale or unavailable in 32-bit Windows PowerShell.
@@ -104,9 +85,10 @@ internal sealed class WindowsStoreAppActivator : IAppActivator
         try
         {
             const uint noErrorUi = 2;
-            var result = manager.ActivateApplication(aumid, null, noErrorUi, out _);
+            var result = manager.ActivateApplication(aumid, null, noErrorUi, out var processId);
             if (result < 0)
                 throw new InvalidOperationException($"Windows could not activate Codex ({aumid}, HRESULT 0x{result:X8}).");
+            return checked((int)processId);
         }
         finally
         {
@@ -122,19 +104,5 @@ internal sealed class WindowsStoreAppActivator : IAppActivator
         [PreserveSig]
         int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
             [MarshalAs(UnmanagedType.LPWStr)] string? arguments, uint options, out uint processId);
-    }
-}
-
-internal sealed class ExplorerStoreAppActivator : IAppActivator
-{
-    public void Activate(string aumid)
-    {
-        if (aumid != CodexAppIdentity.StoreAumid) throw new ArgumentException("Unexpected Codex package.", nameof(aumid));
-        using var shell = Process.Start(new ProcessStartInfo
-        {
-            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
-            Arguments = $@"shell:AppsFolder\{aumid}",
-            UseShellExecute = true
-        });
     }
 }

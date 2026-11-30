@@ -144,7 +144,7 @@ internal static class WindowsCodexPackageProbe
 
     internal static string? GetInstalledVersion() => FindInstalledPackage()?.Version.ToString();
 
-    internal static string? GetDesktopExecutable()
+    internal static string? GetDesktopAlias()
     {
         if (FindInstalledPackage() is not { } package) return null;
         var length = 0u;
@@ -157,9 +157,10 @@ internal static class WindowsCodexPackageProbe
         try
         {
             var manifest = XDocument.Load(Path.Combine(directory, "AppxManifest.xml"));
-            if (FindDesktopEntry(manifest) is not { } entry) return null;
-            var executable = Path.Combine(directory, entry.Replace('/', Path.DirectorySeparatorChar));
-            return File.Exists(executable) ? executable : null;
+            if (FindDesktopAlias(manifest) is not { } alias) return null;
+            var aliasPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", CodexAppIdentity.StorePackageFamilyName, alias);
+            return RegisteredCodexAliasLauncher.IsAppExecutionAlias(aliasPath) ? aliasPath : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or XmlException)
         {
@@ -177,6 +178,29 @@ internal static class WindowsCodexPackageProbe
         var executable = ((string?)entry?.Attribute("Executable"))?.Replace('\\', '/');
         return string.Equals(executable, "app/ChatGPT.exe", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(executable, "app/Codex.exe", StringComparison.OrdinalIgnoreCase) ? executable : null;
+    }
+
+    internal static string? FindDesktopAlias(XDocument manifest)
+    {
+        if (FindDesktopEntry(manifest) is not { } desktop) return null;
+        var ns = manifest.Root!.Name.Namespace;
+        var application = manifest.Root.Element(ns + "Applications")!.Elements(ns + "Application")
+            .Single(app => (string?)app.Attribute("Id") == CodexAppIdentity.DesktopApplicationId);
+        foreach (var extension in application.Element(ns + "Extensions")?.Elements() ?? [])
+        {
+            if ((string?)extension.Attribute("Category") != "windows.appExecutionAlias") continue;
+            var target = (string?)extension.Attribute("Executable");
+            if (target is not null && !desktop.Equals(target.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                continue;
+            foreach (var entry in extension.Descendants().Where(element => element.Name.LocalName == "ExecutionAlias"))
+            {
+                var alias = (string?)entry.Attribute("Alias");
+                if (alias is not null && alias.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                    alias.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+                    return alias;
+            }
+        }
+        return null;
     }
 
     private static (string Name, Version Version)? FindInstalledPackage()

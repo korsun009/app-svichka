@@ -105,7 +105,8 @@ export function BackupsPage({ actions, t, language, logDays, refresh }: Props & 
     </div>)}
     {tab === 'logs' && logs.data && (logs.data.length === 0 ? <div className="empty-inline">{t(logDays === 0 ? 'activity.disabled' : 'activity.empty')}</div> : <div className="panel">
       {logs.data.map((entry, index) => <article className="record-row log-row" key={entry.at + '-' + entry.event + '-' + index}>
-        <div className="row-copy"><strong>{t(logEvents[entry.event] ?? 'activity.unknownEvent')}</strong><span>{formatDateTime(entry.at, language)}</span></div>
+        <div className="row-copy"><strong>{t(entry.event.startsWith('codex.launch.') ? 'activity.codexOpen' : logEvents[entry.event] ?? 'activity.unknownEvent')}</strong>
+          <span>{formatDateTime(entry.at, language)}{entry.event.startsWith('codex.launch.') && ' · ' + entry.event.slice('codex.launch.'.length).split('.').join(' · ')}</span></div>
         <span className={'status-pill status-pill--' + (entry.result === 'success' ? 'ready' : entry.result === 'failed' ? 'missing' : 'warning')}>{t(logResults[entry.result] ?? 'activity.unknownResult')}</span>
       </article>)}
     </div>)}

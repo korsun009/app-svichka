@@ -123,8 +123,6 @@ public sealed partial class SqliteAppDatabase
 
     internal void RecordOperation(OperationEvent kind, OperationResult result, DateTimeOffset? at = null)
     {
-        if (GetLogDays() == 0)
-            return;
         var name = kind switch
         {
             OperationEvent.SwitchProfile => "profile.switch",
@@ -147,6 +145,20 @@ public sealed partial class SqliteAppDatabase
             OperationEvent.ChatCapture => "chat.capture",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
+        WriteOperationLog(name, result, at ?? DateTimeOffset.UtcNow);
+    }
+
+    internal void RecordLaunchAttempt(CodexLaunchRoute route, CodexLaunchStatus status, long elapsedMs)
+    {
+        var result = status == CodexLaunchStatus.Ready ? OperationResult.Success :
+            status == CodexLaunchStatus.Unavailable ? OperationResult.Partial : OperationResult.Failed;
+        var name = FormattableString.Invariant($"codex.launch.{route}.{status}.{elapsedMs}ms").ToLowerInvariant();
+        WriteOperationLog(name, result, DateTimeOffset.UtcNow);
+    }
+
+    private void WriteOperationLog(string name, OperationResult result, DateTimeOffset at)
+    {
+        if (GetLogDays() == 0) return;
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
@@ -154,7 +166,7 @@ public sealed partial class SqliteAppDatabase
             delete from OperationLogs where Id <=
                 (select Id from OperationLogs order by Id desc limit 1 offset 19999);
             """;
-        command.Parameters.AddWithValue("$at", (at ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$at", at.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("$event", name);
         command.Parameters.AddWithValue("$result", result.ToString().ToLowerInvariant());
         command.ExecuteNonQuery();
