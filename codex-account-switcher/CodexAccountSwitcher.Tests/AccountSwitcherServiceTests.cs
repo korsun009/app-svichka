@@ -460,6 +460,21 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     }
 
     [Fact]
+    public void LateLegacyInitializationCannotReplaceAnExistingProfileSet()
+    {
+        var databasePath = Path.Combine(_root, "switcher.db");
+        var delayedReader = new SqliteAppDatabase(databasePath);
+        Assert.False(delayedReader.IsProfileSetInitialized(_layout));
+
+        var writer = new SqliteAppDatabase(databasePath);
+        var savedProfile = new ProfileDefinition("existing", "Existing") { Icon = "lucide:laptop" };
+        writer.SaveProfiles(_layout, [savedProfile]);
+        delayedReader.InitializeProfilesIfMissing(_layout, []);
+
+        Assert.Equal(savedProfile, Assert.Single(writer.LoadProfiles(_layout)));
+    }
+
+    [Fact]
     public async Task CodexUsageServiceReadsLimitsWithoutPersistingToken()
     {
         var authPath = Path.Combine(_root, "auth.json");

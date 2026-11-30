@@ -407,7 +407,7 @@ public sealed partial class DesktopBridgeServer
             !string.IsNullOrWhiteSpace(_environmentVariableReader("CODEX_REMOTE_API_TOKEN", EnvironmentVariableTarget.Process)) ||
             !string.IsNullOrWhiteSpace(_environmentVariableReader("CODEX_REMOTE_API_TOKEN", EnvironmentVariableTarget.User));
         return new DesktopDiagnosticsDto(
-            Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "3.1.0",
+            Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "unknown",
             layout?.CodexHome,
             processes.Count(process => process.HasOpenWindow),
             appServers,

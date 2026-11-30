@@ -81,7 +81,8 @@ const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; downloads: st
         userData: app.getPath('userData'),
         session: app.getPath('sessionData')
       }))).toEqual({ packaged: false, roaming: path('roaming'), userData: path('electron'), session: path('electron-session') })
-      await expect(page.getByRole('heading', { name: 'Аккаунты Codex', exact: true })).toBeVisible()
+      // Cold startup opens the window before the test backend finishes opening the new database.
+      await expect(page.getByRole('heading', { name: 'Аккаунты Codex', exact: true })).toBeVisible({ timeout: 20_000 })
       await expect(page).toHaveURL(pathToFileURL(join(desktop, 'out', 'renderer', 'index.html')).href)
       await expect(page.getByRole('heading', { name: 'Профилей пока нет', exact: true })).toBeVisible()
       await use({ app, page, root, home, authPath })

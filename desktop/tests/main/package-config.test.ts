@@ -32,7 +32,11 @@ describe('release configuration', () => {
   it('keeps the established installer identity for the stable release', () => {
     const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
 
-    expect(config.version).toBe('3.1.0')
+    const backend = readFileSync(join(process.cwd(), '../codex-account-switcher/codex-account-switcher.csproj'), 'utf8')
+    expect(config.version).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(backend).toContain(`<Version>${config.version}</Version>`)
+    expect(backend).toContain(`<AssemblyVersion>${config.version}.0</AssemblyVersion>`)
+    expect(backend).toContain(`<FileVersion>${config.version}.0</FileVersion>`)
     expect(config.build.appId).toBe('app.codexaccountswitcher.desktop')
     // Electron Builder parses angle brackets as an email before applying extraMetadata.
     expect(config.build.extraMetadata.author).toEqual({ name: 'korsyn.<div>', url: 'https://korsyn.net/' })

@@ -94,7 +94,7 @@ public sealed partial class SqliteAppDatabase
             ?? throw new InvalidDataException("Не удалось прочитать прежний список профилей.");
         if (registry.Profiles is null)
             throw new InvalidDataException("В прежнем списке профилей отсутствует массив профилей.");
-        database.SaveProfiles(layout, AccountSwitcherService.NormalizeProfiles(registry.Profiles));
+        database.InitializeProfilesIfMissing(layout, AccountSwitcherService.NormalizeProfiles(registry.Profiles));
     }
 
     private static void VerifyMigration(string path)

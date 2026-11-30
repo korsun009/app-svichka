@@ -11,18 +11,18 @@ Codex Account Switcher is an open-source Windows desktop app for safely switchin
 
 Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
 
-## Download v3.1.0
+## Download v3.1.1
 
 Download assets from [GitHub Releases](https://github.com/korsun009/codex-account-switcher/releases/latest) and verify them with `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Codex-Account-Switcher-3.1.0-Setup.exe` | `Codex-Account-Switcher-3.1.0-x64-Setup.exe` | `Codex-Account-Switcher-3.1.0-x64-Setup.msi` | `Codex-Account-Switcher-3.1.0-x64-Portable.zip` |
-| 10 x86 | `Codex-Account-Switcher-3.1.0-Setup.exe` | `Codex-Account-Switcher-3.1.0-ia32-Setup.exe` | `Codex-Account-Switcher-3.1.0-ia32-Setup.msi` | `Codex-Account-Switcher-3.1.0-ia32-Portable.zip` |
+| 10/11 x64 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.msi` | `Codex-Account-Switcher-3.1.1-x64-Portable.zip` |
+| 10 x86 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.msi` | `Codex-Account-Switcher-3.1.1-ia32-Portable.zip` |
 
 `ia32` is the Electron name for 32-bit x86 Windows. The self-contained builds do not require a separate .NET installation. macOS, Linux, Windows 8, and Windows 8.1 are not supported.
 
-> Version 3.1.0 uses the developer's self-signed Authenticode certificate. Windows can show a trust or SmartScreen warning. Download the package matching your current installation type to upgrade manually.
+> Version 3.1.1 uses the developer's self-signed Authenticode certificate. Windows can show a trust or SmartScreen warning. Download the package matching your current installation type to upgrade manually.
 
 ## Features
 
@@ -68,7 +68,7 @@ Use [the GUI and Telegram setup guide](docs/TELEGRAM_GUI_SETUP.md) and [Remote A
 
 ## Updates
 
-To upgrade from 2.3.1 or 2.3.2 to 3.1.0, use the download that matches your current installation type. See the [upgrade instructions](docs/UPDATES_3.1.md) for the package choice, data migration, and updates in 3.1.
+To upgrade from 2.3.1 or 2.3.2 to 3.1.1, use the download that matches your current installation type. See the [upgrade instructions](docs/UPDATES_3.1.md) for the package choice, data migration, and updates in 3.1.
 
 ## Community Translations
 
@@ -90,7 +90,7 @@ pwsh -File .\scripts\build-release.ps1
 
 The production build rejects unsigned executables by default. `-AllowUnsigned` is reserved for explicit local candidates and does not make them signed.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [v3.1.0 release notes](docs/RELEASE_NOTES_3.1.0.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [v3.1.1 release notes](docs/RELEASE_NOTES_3.1.1.md).
 
 ## License
 

@@ -6,18 +6,18 @@ Codex Account Switcher — открытая Windows-программа для б
 
 Разработчик — **`korsyn.<div>`**. Приложение распространяется по [лицензии MIT](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-## Скачать 3.1.0
+## Скачать 3.1.1
 
 Файлы находятся в [GitHub Releases](https://github.com/korsun009/codex-account-switcher/releases/latest). Проверяйте их по `SHA256SUMS.txt`.
 
 | Windows | Универсальный EXE | Установщик архитектуры | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Codex-Account-Switcher-3.1.0-Setup.exe` | `Codex-Account-Switcher-3.1.0-x64-Setup.exe` | `Codex-Account-Switcher-3.1.0-x64-Setup.msi` | `Codex-Account-Switcher-3.1.0-x64-Portable.zip` |
-| 10 x86 | `Codex-Account-Switcher-3.1.0-Setup.exe` | `Codex-Account-Switcher-3.1.0-ia32-Setup.exe` | `Codex-Account-Switcher-3.1.0-ia32-Setup.msi` | `Codex-Account-Switcher-3.1.0-ia32-Portable.zip` |
+| 10/11 x64 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.msi` | `Codex-Account-Switcher-3.1.1-x64-Portable.zip` |
+| 10 x86 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.msi` | `Codex-Account-Switcher-3.1.1-ia32-Portable.zip` |
 
 `ia32` означает 32-битную x86-сборку. .NET отдельно устанавливать не нужно. macOS, Linux, Windows 8 и 8.1 не поддерживаются.
 
-> Версия 3.1.0 подписана самоподписанным сертификатом разработчика. Windows может показать предупреждение. Переход с 2.3.1 и 2.3.2 выполняется вручную с сохранением типа установки. [Как обновиться](../UPDATES_3.1.md) · [Что нового](../RELEASE_NOTES_3.1.0.md)
+> Версия 3.1.1 подписана самоподписанным сертификатом разработчика. Windows может показать предупреждение. Переход с 2.3.1 и 2.3.2 выполняется вручную с сохранением типа установки. [Как обновиться](../UPDATES_3.1.md) · [Что нового](../RELEASE_NOTES_3.1.1.md)
 
 ## Возможности
 
@@ -67,7 +67,7 @@ Pop-Location
 pwsh -File .\scripts\build-release.ps1
 ```
 
-См. [изменения 3.1.0](../RELEASE_NOTES_3.1.0.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
+См. [изменения 3.1.1](../RELEASE_NOTES_3.1.1.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
 
 ## Экспорт и импорт профилей
 

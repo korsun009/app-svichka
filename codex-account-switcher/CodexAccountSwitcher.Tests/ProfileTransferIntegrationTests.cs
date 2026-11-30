@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using CodexAccountSwitcher.Core;
+using Microsoft.Data.Sqlite;
 namespace CodexAccountSwitcher.Tests;
 
 public sealed class ProfileTransferIntegrationTests : IDisposable
@@ -108,6 +109,27 @@ public sealed class ProfileTransferIntegrationTests : IDisposable
         store.FailRead = false;
         Assert.Equal("Existing", Assert.Single(b.Service.ListProfiles()).DisplayName);
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ProfileStoreFailureDoesNotLookLikeAnEmptyRegistry(bool failInitializationCheck)
+    {
+        var store = new TestStore();
+        var target = Create("target", store);
+        var name = Save(target.Service, target.Layout, target.Protector, "Existing");
+        var saves = store.Saves;
+        store.FailInitializationCheck = failInitializationCheck;
+        store.FailRead = !failInitializationCheck;
+
+        var failure = Record.Exception(() => target.Service.ListProfiles());
+        Assert.Equal(saves, store.Saves);
+        Assert.IsType(failInitializationCheck ? typeof(SqliteException) : typeof(IOException), failure);
+
+        store.FailInitializationCheck = false;
+        store.FailRead = false;
+        Assert.Equal(name, Assert.Single(target.Service.ListProfiles()).Name);
+        Assert.True(File.Exists(target.Layout.ProfileEncryptedAuthPath(name)));
+    }
     [Fact] public void DuplicateLongUnicodeNameIsTruncatedWithoutSplittingSurrogates()
     {
         var a = Create("source"); var name = new string('a', 139) + "😀tail";
@@ -132,8 +154,12 @@ public sealed class ProfileTransferIntegrationTests : IDisposable
     private sealed class TestStore : IProfileStore
     {
         private IReadOnlyList<ProfileDefinition> profiles = []; public bool Fail; public bool FailRead; public int Saves;
-        public bool IsProfileSetInitialized(CodexHomeLayout l) => true;
+        public bool FailInitializationCheck;
+        public bool IsProfileSetInitialized(CodexHomeLayout l) => FailInitializationCheck
+            ? throw new SqliteException("Synthetic transient database lock.", 5) : true;
         public IReadOnlyList<ProfileDefinition> LoadProfiles(CodexHomeLayout l) => FailRead ? throw new IOException("Synthetic read failure.") : profiles;
+        public void InitializeProfilesIfMissing(CodexHomeLayout l, IReadOnlyList<ProfileDefinition> p) =>
+            throw new InvalidOperationException("This fixture always has an initialized profile set.");
         public void SaveProfiles(CodexHomeLayout l, IReadOnlyList<ProfileDefinition> p)
         { Saves++; if (Fail) throw new IOException("Synthetic registry failure."); profiles = p.ToArray(); }
     }

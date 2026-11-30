@@ -6,6 +6,7 @@ public interface IProfileStore
 {
     bool IsProfileSetInitialized(CodexHomeLayout layout);
     IReadOnlyList<ProfileDefinition> LoadProfiles(CodexHomeLayout layout);
+    void InitializeProfilesIfMissing(CodexHomeLayout layout, IReadOnlyList<ProfileDefinition> profiles);
     void SaveProfiles(CodexHomeLayout layout, IReadOnlyList<ProfileDefinition> profiles);
 }
 
@@ -132,13 +133,33 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         return profiles;
     }
 
-    public void SaveProfiles(CodexHomeLayout layout, IReadOnlyList<ProfileDefinition> profiles)
+    public void InitializeProfilesIfMissing(CodexHomeLayout layout, IReadOnlyList<ProfileDefinition> profiles) =>
+        WriteProfiles(layout, profiles, initializeOnly: true);
+
+    public void SaveProfiles(CodexHomeLayout layout, IReadOnlyList<ProfileDefinition> profiles) =>
+        WriteProfiles(layout, profiles, initializeOnly: false);
+
+    private void WriteProfiles(CodexHomeLayout layout, IReadOnlyList<ProfileDefinition> profiles, bool initializeOnly)
     {
         var codexHome = NormalizeHome(layout.CodexHome);
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction();
-        using (var delete = connection.CreateCommand())
+        using (var initialize = connection.CreateCommand())
         {
+            initialize.Transaction = transaction;
+            initialize.CommandText = """
+                insert into ProfileSets(CodexHome, InitializedUtc)
+                values ($codexHome, $initializedUtc)
+                on conflict(CodexHome) do nothing;
+                """;
+            initialize.Parameters.AddWithValue("$codexHome", codexHome);
+            initialize.Parameters.AddWithValue("$initializedUtc", DateTimeOffset.UtcNow.ToString("O"));
+            if (initialize.ExecuteNonQuery() == 0 && initializeOnly) return;
+        }
+
+        if (!initializeOnly)
+        {
+            using var delete = connection.CreateCommand();
             delete.Transaction = transaction;
             delete.CommandText = "delete from Profiles where CodexHome = $codexHome;";
             delete.Parameters.AddWithValue("$codexHome", codexHome);
@@ -160,19 +181,6 @@ public sealed partial class SqliteAppDatabase : IProfileStore
             insert.Parameters.AddWithValue("$sortOrder", index);
             insert.Parameters.AddWithValue("$createdUtc", DateTimeOffset.UtcNow.ToString("O"));
             insert.ExecuteNonQuery();
-        }
-
-        using (var initialize = connection.CreateCommand())
-        {
-            initialize.Transaction = transaction;
-            initialize.CommandText = """
-                insert into ProfileSets(CodexHome, InitializedUtc)
-                values ($codexHome, $initializedUtc)
-                on conflict(CodexHome) do nothing;
-                """;
-            initialize.Parameters.AddWithValue("$codexHome", codexHome);
-            initialize.Parameters.AddWithValue("$initializedUtc", DateTimeOffset.UtcNow.ToString("O"));
-            initialize.ExecuteNonQuery();
         }
 
         transaction.Commit();

@@ -667,38 +667,10 @@ public sealed partial class AccountSwitcherService
             return LoadLegacyProfileDefinitions();
         }
 
-        if (IsStoredProfileSetInitialized())
-        {
-            return LoadStoredProfileDefinitions();
-        }
+        if (!_profileStore.IsProfileSetInitialized(_layout))
+            _profileStore.InitializeProfilesIfMissing(_layout, LoadLegacyProfileDefinitions());
 
-        var legacyProfiles = LoadLegacyProfileDefinitions();
-        SaveProfileDefinitions(legacyProfiles);
-        return legacyProfiles;
-    }
-
-    private bool IsStoredProfileSetInitialized()
-    {
-        try
-        {
-            return _profileStore!.IsProfileSetInitialized(_layout);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private IReadOnlyList<ProfileDefinition> LoadStoredProfileDefinitions()
-    {
-        try
-        {
-            return NormalizeProfiles(_profileStore!.LoadProfiles(_layout));
-        }
-        catch
-        {
-            return [];
-        }
+        return NormalizeProfiles(_profileStore.LoadProfiles(_layout));
     }
 
     private IReadOnlyList<ProfileDefinition> LoadLegacyProfileDefinitions()
