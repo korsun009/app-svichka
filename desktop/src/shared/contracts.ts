@@ -225,6 +225,7 @@ export interface DesktopApi {
   invoke<T>(command: BackendCommand, payload?: unknown): Promise<BridgeResponse<T>>
   selectCodexHome(title?: string): Promise<string | null>
   openCompatibilityIssues(): Promise<void>
+  confirmStartup?(): Promise<void>
   saveLogs(): Promise<{ canceled: boolean; error?: string }>
   updates: UpdateApi
 }

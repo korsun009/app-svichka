@@ -15,14 +15,18 @@ function samePath(left: string, right: string): boolean {
   return win32.normalize(left).toLowerCase() === win32.normalize(right).toLowerCase()
 }
 
-function ownedEntry(settings: LoginSettings): LaunchItems | undefined {
+function findEntry(settings: LoginSettings): LaunchItems | undefined {
   return settings.getLoginItemSettings().launchItems.find(item => item.scope === 'user' &&
-    item.name.toLowerCase() === autostartName.toLowerCase() &&
-    item.args.length === 1 && item.args[0] === autostartArgument)
+    item.name.toLowerCase() === autostartName.toLowerCase())
+}
+
+function ownsEntry(item: LaunchItems | undefined): item is LaunchItems {
+  return item?.args.length === 1 && item.args[0] === autostartArgument
 }
 
 export function syncAutostart(settings: LoginSettings, executable: string, openAtLogin: boolean, requested = false): void {
-  const entry = ownedEntry(settings)
+  const entry = findEntry(settings)
+  if (entry && !ownsEntry(entry)) return
   if (!requested && entry && !samePath(entry.path, executable) && existsSync(entry.path)) return
   if (entry?.path && samePath(entry.path, executable) && openAtLogin && !requested) return
   if (!openAtLogin && !entry) return
@@ -36,11 +40,11 @@ export function syncAutostart(settings: LoginSettings, executable: string, openA
 }
 
 export function clearAutostart(settings: LoginSettings, executable: string): void {
-  const entry = ownedEntry(settings)
-  if (entry && samePath(entry.path, executable)) syncAutostart(settings, executable, false)
+  const entry = findEntry(settings)
+  if (ownsEntry(entry) && samePath(entry.path, executable)) syncAutostart(settings, executable, false)
 }
 
 export function autostartMatches(settings: LoginSettings, executable: string, enabled: boolean): boolean {
-  const entry = ownedEntry(settings)
-  return enabled ? Boolean(entry?.enabled && samePath(entry.path, executable)) : !entry
+  const entry = findEntry(settings)
+  return enabled ? ownsEntry(entry) && entry.enabled && samePath(entry.path, executable) : !ownsEntry(entry)
 }

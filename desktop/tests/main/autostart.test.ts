@@ -48,5 +48,6 @@ it('does not remove a machine startup item, another value name, or arguments unr
   const app = setup([{ path: moved, scope: 'machine' }, { path: moved, name: 'Other' }, { path: moved, args: [] }])
   clearAutostart(app, moved)
   syncAutostart(app, moved, false)
+  syncAutostart(app, moved, true, true)
   expect(app.setLoginItemSettings).not.toHaveBeenCalled()
 })

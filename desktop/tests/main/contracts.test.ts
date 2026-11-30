@@ -16,7 +16,8 @@ describe('desktop contracts', () => {
       'switcher:update:check',
       'switcher:update:download',
       'switcher:update:install',
-      'switcher:update:open-release'
+      'switcher:update:open-release',
+      'switcher:renderer-ready',
     ])
   })
 

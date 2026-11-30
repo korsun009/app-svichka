@@ -11,7 +11,9 @@ import {
   IPC_UPDATE_DOWNLOAD,
   IPC_UPDATE_GET,
   IPC_UPDATE_INSTALL,
-  IPC_UPDATE_OPEN_RELEASE
+  IPC_UPDATE_OPEN_RELEASE,
+  IPC_RENDERER_READY,
+  rendererReadinessArgument,
 } from '../shared/ipc'
 
 const api: DesktopApi = Object.freeze({
@@ -22,6 +24,9 @@ const api: DesktopApi = Object.freeze({
   selectCodexHome: (title?: string) => ipcRenderer.invoke(IPC_SELECT_CODEX_HOME, title),
   saveLogs: () => ipcRenderer.invoke(IPC_SAVE_LOGS),
   openCompatibilityIssues: () => ipcRenderer.invoke(IPC_OPEN_COMPATIBILITY),
+  ...(process.argv.includes(rendererReadinessArgument)
+    ? { confirmStartup: () => ipcRenderer.invoke(IPC_RENDERER_READY) }
+    : {}),
   updates: Object.freeze({
     get: () => ipcRenderer.invoke(IPC_UPDATE_GET),
     check: () => ipcRenderer.invoke(IPC_UPDATE_CHECK),

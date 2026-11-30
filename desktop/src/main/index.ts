@@ -3,10 +3,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
 import trayIcon from '../../build/icon.ico?asset'
 import { defaultWindowBehavior, isWindowBehavior, type BridgeResponse, type WindowBehavior } from '../shared/contracts'
+import { rendererReadinessArgument } from '../shared/ipc'
 import { autostartArgument, clearAutostartArgument, autostartMatches, clearAutostart, syncAutostart } from './autostart'
 import { BackendClient } from './backend-client'
 import { registerIpc, unregisterIpc } from './ipc'
-import { acknowledgeUpdatedLaunch, createReleaseManager, launchUpdateHelperIfRequested } from './release-service'
+import {
+  acknowledgeUpdatedLaunch, canStartDesktopDuringUpdate, createReleaseManager,
+  isUpdatedTrialLaunch, launchUpdateHelperIfRequested, retryUpdateCleanup
+} from './release-service'
+import { waitForRendererStartup } from './startup-readiness'
 import { DesktopTray, type DesktopState } from './tray'
 import { createWindowOptions } from './window-security'
 import { Workers } from './workers'
@@ -24,6 +29,7 @@ if (!launchUpdateHelperIfRequested()) {
 
 function runDesktop(): void {
   const currentDirectory = dirname(fileURLToPath(import.meta.url))
+  const trial = isUpdatedTrialLaunch()
   const isE2E = process.env.CODEX_SWITCHER_E2E === '1'
   const ownsAutostart = process.platform === 'win32' && app.isPackaged && !isE2E
   const hasLock = isE2E || app.requestSingleInstanceLock()
@@ -51,18 +57,20 @@ function runDesktop(): void {
   const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
   const entry = developmentUrl ?? pathToFileURL(join(currentDirectory, '../renderer/index.html')).toString()
 
-  async function createMainWindow(): Promise<void> {
+  async function createMainWindow(confirmStartup = false): Promise<void> {
     if (mainWindow || stopPromise || allowQuit) return
     nativeTheme.themeSource = desktopState.theme
     const preload = join(currentDirectory, '../preload/index.cjs')
-    const window = new BrowserWindow(createWindowOptions(preload, nativeTheme.shouldUseDarkColors ? '#0d0f0e' : '#f3f5f2'))
+    const options = createWindowOptions(preload, nativeTheme.shouldUseDarkColors ? '#0d0f0e' : '#f3f5f2')
+    if (confirmStartup && options.webPreferences) options.webPreferences.additionalArguments = [rendererReadinessArgument]
+    const window = new BrowserWindow(options)
     mainWindow = window
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', (event, url) => {
       if (url !== entry) event.preventDefault()
     })
     window.once('ready-to-show', () => {
-      if (window === mainWindow && !stopPromise) window.show()
+      if (!confirmStartup && window === mainWindow && !stopPromise) window.show()
     })
     window.on('closed', () => {
       if (window === mainWindow) mainWindow = null
@@ -176,6 +184,10 @@ function runDesktop(): void {
 
   void app.whenReady().then(async () => {
     try {
+      if (!await canStartDesktopDuringUpdate()) {
+        app.exit(0)
+        return
+      }
       if (process.platform === 'win32') app.setAppUserModelId('app.codexaccountswitcher.desktop')
       await workers.migrate()
       if (stopPromise || allowQuit) return
@@ -183,9 +195,6 @@ function runDesktop(): void {
       if (!response.ok || !response.data) throw new Error()
       if (stopPromise || allowQuit) return
       desktopState = { ...response.data, windowBehavior: response.data.windowBehavior ?? defaultWindowBehavior }
-      if (ownsAutostart) {
-        try { syncAutostart(app, process.execPath, desktopState.windowBehavior.startAtLogin) } catch { /* Registry access can be restricted. */ }
-      }
       let icon = nativeImage.createFromPath(trayIcon)
       if (icon.isEmpty()) icon = await app.getFileIcon(process.execPath, { size: 'small' })
       if (stopPromise || allowQuit) return
@@ -198,20 +207,38 @@ function runDesktop(): void {
         refresh: (state) => { if (!savingSettings) desktopState = state }
       })
       stopUpdatesListener = updates.subscribe(() => tray?.update())
-      tray.start()
       registerIpc(backend, updates, entry, () => {
         void workers.reconcile()
         void tray?.refresh()
       }, saveWindowBehavior)
-      workers.start()
-      initialized = true
-      if (showOnReady || !desktopState.windowBehavior.startAtLogin || desktopState.windowBehavior.loginMode !== 'tray') {
-        await createMainWindow()
+      const currentRenderer = () => mainWindow?.webContents
+      const readiness = trial ? waitForRendererStartup(entry, currentRenderer) : undefined
+      try {
+        if (trial || showOnReady || !desktopState.windowBehavior.startAtLogin || desktopState.windowBehavior.loginMode !== 'tray') {
+          await createMainWindow(trial)
+        }
+        if (readiness) {
+          if (!await readiness.result) throw new Error('The updated renderer did not finish startup.')
+          const contents = currentRenderer()
+          if (!contents || contents.isDestroyed() || contents.isCrashed()) throw new Error('The updated renderer exited.')
+          await acknowledgeUpdatedLaunch()
+          if (!stopPromise) BrowserWindow.fromWebContents(contents)?.show()
+        } else {
+          void retryUpdateCleanup().catch(() => {})
+        }
+      } finally {
+        readiness?.cancel()
       }
-      await acknowledgeUpdatedLaunch()
+      if (ownsAutostart) {
+        try { syncAutostart(app, process.execPath, desktopState.windowBehavior.startAtLogin) } catch { /* Registry access can be restricted. */ }
+      }
+      if (stopPromise || allowQuit) return
+      workers.start()
+      tray.start()
+      initialized = true
       if (!isE2E || process.env.CODEX_SWITCHER_E2E_UPDATE_URL) updates.beginPolling()
     } catch {
-      showStartupError()
+      if (!trial) showStartupError()
       app.quit()
     }
   })

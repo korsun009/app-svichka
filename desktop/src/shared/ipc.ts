@@ -9,6 +9,8 @@ export const IPC_UPDATE_CHECK = 'switcher:update:check'
 export const IPC_UPDATE_DOWNLOAD = 'switcher:update:download'
 export const IPC_UPDATE_INSTALL = 'switcher:update:install'
 export const IPC_UPDATE_OPEN_RELEASE = 'switcher:update:open-release'
+export const IPC_RENDERER_READY = 'switcher:renderer-ready'
+export const rendererReadinessArgument = '--switcher-confirm-startup'
 export const allowedIpcChannels = [
   IPC_SAVE_LOGS,
   IPC_OPEN_COMPATIBILITY,
@@ -20,5 +22,6 @@ export const allowedIpcChannels = [
   IPC_UPDATE_CHECK,
   IPC_UPDATE_DOWNLOAD,
   IPC_UPDATE_INSTALL,
-  IPC_UPDATE_OPEN_RELEASE
+  IPC_UPDATE_OPEN_RELEASE,
+  IPC_RENDERER_READY,
 ] as const

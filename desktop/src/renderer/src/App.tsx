@@ -30,6 +30,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [startupError, setStartupError] = useState<string | null>(null)
   const refreshId = useRef(0)
+  const startupConfirmed = useRef(false)
   const workspace = useRef<HTMLElement>(null)
   const language = data?.settings.language ?? 'ru'
   const theme = data?.settings.theme ?? 'system'
@@ -58,6 +59,13 @@ export default function App() {
     void refresh()
     return () => { ++refreshId.current }
   }, [refresh])
+
+  useEffect(() => {
+    const confirm = window.codexSwitcher.confirmStartup
+    if (!confirm || startupConfirmed.current || loading || startupError !== null || !data) return
+    startupConfirmed.current = true
+    void confirm().catch(() => {})
+  }, [loading, startupError, data])
 
   const profileSwitch = useProfileSwitch(t, notifications.put, refresh)
   const actions = { ...bridgeActions, busy: bridgeActions.busy || profileSwitch.active }
