@@ -141,6 +141,147 @@ public sealed class ChatSessionServiceTests
     }
 
     [Fact]
+    public async Task SlowContinuationDoesNotDelayAnotherChat()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        var firstSending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondSending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var client = new ContinuationClient(async (id, tool, token) =>
+        {
+            if (tool == "read_thread") return ThreadState("old", "interrupted");
+            if (id == "first")
+            {
+                firstSending.SetResult();
+                await finishFirst.Task.WaitAsync(token);
+            }
+            else secondSending.SetResult();
+            return new JsonObject();
+        });
+        var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+        var running = service.ContinueAsync(ActiveSnapshot("first", "second"), timeout.Token);
+        try
+        {
+            await firstSending.Task.WaitAsync(timeout.Token);
+            await secondSending.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        }
+        finally
+        {
+            finishFirst.TrySetResult();
+            await running;
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NativeRecoveryBeforeFallbackDoesNotSendAMessage(bool initialHistoryIsMissing)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        var reads = 0;
+        var sends = 0;
+        var client = new ContinuationClient((_, tool, _) =>
+        {
+            if (tool == "read_thread")
+                return Task.FromResult(++reads == 1
+                    ? initialHistoryIsMissing ? new JsonObject() : ThreadState("old", "interrupted")
+                    : ThreadState("new", "completed"));
+            sends++;
+            return Task.FromResult(new JsonObject());
+        });
+        try
+        {
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+            await service.ContinueAsync(ActiveSnapshot("chat"), default);
+            Assert.Equal(0, sends);
+            Assert.Equal("alreadyStarted", Assert.Single(service.ReadSnapshot()!.Chats).Continuation);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IndexedRecoverySuppressesFallbackWhenAppToolsIsUnavailable(bool appearsDuringRead)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var database = new Microsoft.Data.Sqlite.SqliteConnection("Pooling=False;Data Source=" +
+                Path.Combine(root, "thread_history_1.sqlite"));
+            database.Open();
+            using var command = database.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE thread_turns(thread_id, turn_id, rollout_ordinal, status);
+                INSERT INTO thread_turns VALUES ('chat', 'old', 3, 'interrupted');
+                """;
+            command.ExecuteNonQuery();
+            void RecordRecovery()
+            {
+                command.CommandText = "INSERT INTO thread_turns VALUES ('chat', 'new', 4, 'completed');";
+                command.ExecuteNonQuery();
+            }
+            if (!appearsDuringRead) RecordRecovery();
+            var reads = 0;
+            var client = new ContinuationClient((_, tool, _) =>
+            {
+                Assert.Equal("read_thread", tool);
+                Assert.Equal(1, ++reads);
+                RecordRecovery();
+                throw new IOException("App Tools not ready");
+            });
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+
+            var result = await service.ContinueAsync(ActiveSnapshot("chat"), TimeSpan.FromSeconds(24), default);
+
+            Assert.False(result.RequiresReview);
+            Assert.Equal("alreadyStarted", Assert.Single(service.ReadSnapshot()!.Chats).Continuation);
+            Assert.Equal(appearsDuringRead ? 1 : 0, reads);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("26.1111.2228.0", 2)]
+    [InlineData("26.1120.6357.0", 24)]
+    [InlineData("26.1120.6357.1", 24)]
+    [InlineData(null, 24)]
+    public void GraceReflectsVerifiedNativeRecoveryTiming(string? codexVersion, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), ChatSessionService.RecoveryGrace(codexVersion));
+
+    [Fact]
+    public void BackgroundSnapshotMustMatchTheCurrentDesktopAndFiles()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var stamp = new ChatMonitorStamp(12, now.AddMinutes(-1).Ticks, "stamp");
+        var snapshot = new ChatSessionSnapshot("monitor", now.AddSeconds(-3), [], stamp);
+        Assert.True(ChatMonitorWorker.CanReuseForTransition(snapshot, stamp, now));
+        Assert.False(ChatMonitorWorker.CanReuseForTransition(snapshot, stamp with { ProcessId = 13 }, now));
+        Assert.False(ChatMonitorWorker.CanReuseForTransition(snapshot, stamp with { ProcessStartedTicks = now.Ticks }, now));
+        Assert.False(ChatMonitorWorker.CanReuseForTransition(snapshot, stamp with { FileState = "changed" }, now));
+        Assert.False(ChatMonitorWorker.CanReuseForTransition(snapshot, stamp, now.AddSeconds(10)));
+        Assert.False(ChatMonitorWorker.CanReuseForTransition(snapshot with { MonitorStamp = null }, stamp, now));
+    }
+
+    private static ChatSessionSnapshot ActiveSnapshot(params string[] ids) => new("transition", DateTimeOffset.UtcNow,
+        ids.Select(id => new ChatState(id, id, "active", false, "old", "inProgress", [], null)).ToArray());
+
+    private static JsonObject ThreadState(string id, string status) => new()
+    {
+        ["thread"] = new JsonObject { ["status"] = new JsonObject { ["type"] = "idle" } },
+        ["turns"] = new JsonArray(new JsonObject { ["id"] = id, ["status"] = status })
+    };
+
+    private sealed class ContinuationClient(Func<string, string, CancellationToken, Task<JsonObject>> call) : ICodexAppToolsClient
+    {
+        public Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments,
+            CancellationToken cancellationToken) => call(callerThread, tool, cancellationToken);
+    }
+
+    [Fact]
     public async Task WaitingForApprovalIsNeverResumed()
     {
         var client = new FakeClient("interrupted", "old", "idle");

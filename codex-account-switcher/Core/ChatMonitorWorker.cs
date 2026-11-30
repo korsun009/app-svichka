@@ -13,6 +13,7 @@ public static class ChatMonitorWorker
     private static readonly TimeSpan ChangedHistoryInterval = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan QuietHistoryInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ContinuouslyFailingInterval = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan MaximumTransitionSnapshotAge = TimeSpan.FromSeconds(5);
     private static readonly string[] ObservedFiles =
     [
         "state_5.sqlite", "state_5.sqlite-wal", "thread_history_1.sqlite", "thread_history_1.sqlite-wal",
@@ -21,13 +22,34 @@ public static class ChatMonitorWorker
 
     internal static bool IsEnabled(SqliteAppDatabase database) => database.GetSetting("realtimeChats") != "false";
 
-    internal static async Task<ChatSessionSnapshot> CaptureOnceAsync(IChatSessionService sessions, CodexHomeLayout layout,
-        SqliteAppDatabase? workerDatabase, CancellationToken token)
+    internal static async Task<ChatSessionSnapshot> CaptureForTransitionAsync(IChatSessionService sessions, CodexHomeLayout layout,
+        SqliteAppDatabase? workerDatabase, CodexDesktopInstance? monitoredProcess, bool continueChats, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(90));
         if (workerDatabase is null || sessions is not ChatSessionService storedSessions)
             return await sessions.CaptureAsync(timeout.Token);
+
+        if (monitoredProcess is not null && storedSessions.ReadLatestForColdStart() is { } monitored &&
+            CanReuseForTransition(monitored, ReadCaptureStamp(layout.CodexHome, monitoredProcess), DateTimeOffset.UtcNow))
+        {
+            // Disk fingerprints cannot prove live activity or pending approvals.
+            // Capture uses the monitor's previous snapshot for waiting markers
+            // and asks the current desktop for authoritative eligibility.
+            if (continueChats)
+            {
+                var refreshed = await storedSessions.CollectAsync(timeout.Token);
+                timeout.Token.ThrowIfCancellationRequested();
+                if (WindowsCodexDesktopProbe.FindOpenProcess(requireResponsive: false) != monitoredProcess)
+                    throw new IOException("Codex перезапустился во время проверки активных чатов.");
+                storedSessions.SaveTransitionSnapshot(refreshed);
+                return refreshed;
+            }
+            timeout.Token.ThrowIfCancellationRequested();
+            var transition = monitored with { OperationId = Guid.NewGuid().ToString("N"), MonitorStamp = null };
+            storedSessions.SaveTransitionSnapshot(transition);
+            return transition;
+        }
 
         var operationId = Guid.NewGuid().ToString("N");
         var executable = Environment.ProcessPath ?? throw new IOException("Не найден исполняемый файл свитчера.");
@@ -139,6 +161,7 @@ public static class ChatMonitorWorker
                 // account transition lock during App Tools calls.
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(35));
+                var stamp = Stamp(process, files);
                 var snapshot = await sessions.CollectAsync(timeout.Token);
                 token.ThrowIfCancellationRequested();
                 using var transition = TryLockCapturePublication(layout);
@@ -148,7 +171,10 @@ public static class ChatMonitorWorker
                         .Equals(layout.CodexHome, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                sessions.SaveMonitoredSnapshot(snapshot);
+                // A chat may have changed during the scan. Keep the cold-start
+                // snapshot, but only reuse it for a live transition when the
+                // desktop and observed files still match the scan's inputs.
+                sessions.SaveMonitoredSnapshot(snapshot with { MonitorStamp = stamp });
                 lastCapture = snapshot.CapturedAt;
                 previousFiles = files;
             }
@@ -180,6 +206,17 @@ public static class ChatMonitorWorker
         var file = new FileInfo(Path.Combine(home, name));
         return file.Exists ? new FileStamp(file.LastWriteTimeUtc, file.Length) : default;
     }).ToArray();
+
+    internal static bool CanReuseForTransition(ChatSessionSnapshot snapshot, ChatMonitorStamp stamp, DateTimeOffset now) =>
+        snapshot.MonitorStamp == stamp && now - snapshot.CapturedAt is { Ticks: >= 0 } age &&
+        age <= MaximumTransitionSnapshotAge;
+
+    private static ChatMonitorStamp ReadCaptureStamp(string home, CodexDesktopInstance process) =>
+        Stamp(process, ReadFileStamps(home));
+
+    private static ChatMonitorStamp Stamp(CodexDesktopInstance process, FileStamp[] files) =>
+        new(process.ProcessId, process.StartedUtc.Ticks,
+            string.Join(";", files.Select(file => FormattableString.Invariant($"{file.LastWriteTime.Ticks}:{file.Length}"))));
 
     private readonly record struct FileStamp(DateTime LastWriteTime, long Length);
 }

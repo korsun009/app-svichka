@@ -75,7 +75,10 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
           {settings.chatSnapshot.chats.map(chat => <div className="chat-state-row" key={chat.id}><div className="row-copy">
             <strong>{chat.title}</strong>
             <span>{chat.error || chat.turnStatus === 'failed' ? t('settings.chatFailed') : chat.activeFlags?.length ? t('settings.chatWaiting') : chat.status === 'active' ? t('settings.chatActive') : t('settings.chatSaved')}{chat.unread && ' · ' + t('settings.chatUnread')}</span>
-            {chat.continuation && <span>{t(chat.continuation === 'sent' ? 'settings.chatResumed' : chat.continuation === 'skipped' ? 'settings.chatSkipped' : chat.continuation === 'unavailable' ? 'settings.chatUnavailable' : 'settings.chatUncertain')}</span>}
+            {chat.continuation && <span>{t(chat.continuation === 'sent' ? 'settings.chatResumed'
+              : chat.continuation === 'alreadyStarted' ? 'settings.chatAlreadyStarted'
+              : chat.continuation === 'skipped' ? 'settings.chatSkipped'
+              : chat.continuation === 'unavailable' ? 'settings.chatUnavailable' : 'settings.chatUncertain')}</span>}
             {chat.error && <details><summary>{t('settings.chatError')}</summary><pre className="chat-error-detail">{chat.error}</pre></details>}
           </div></div>)}
         </div>

@@ -20,6 +20,10 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         _databasePath = Path.GetFullPath(databasePath);
         Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
         Initialize();
+        // Compatibility data is updated independently of the schema. Seed
+        // existing 3.0 databases too, without changing their downgrade path.
+        if (!IsVerifiedCodexVersion(VerifiedDesktopBuild))
+            RecordVerifiedCodexVersion(VerifiedDesktopBuild);
     }
 
     public string? GetSetting(string key)

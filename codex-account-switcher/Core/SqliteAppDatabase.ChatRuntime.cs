@@ -6,6 +6,7 @@ namespace CodexAccountSwitcher.Core;
 
 public sealed partial class SqliteAppDatabase
 {
+    internal const string VerifiedDesktopBuild = "26.1120.6357.0";
     internal string DatabasePath => _databasePath;
 
     internal static void InitializeChatRuntime(SqliteConnection connection, SqliteTransaction transaction)

@@ -163,13 +163,19 @@ public sealed partial class AccountSwitcherService
             var realtimeChats = _realtimeChats();
             var chatNotice = "";
             string? chatWarning = null;
+            var desktopProcess = _processService is WindowsCodexProcessService
+                ? WindowsCodexDesktopProbe.FindOpenProcess(requireResponsive: false) : null;
             var wasOpen = _processService is WindowsCodexProcessService
-                ? WindowsCodexDesktopProbe.FindOpenProcess(requireResponsive: false) is not null
+                ? desktopProcess is not null
                 : _processService.FindRunningCodexProcesses().Count > 0;
             if (_chatSessions is not null && wasOpen)
             {
-                var workerDatabase = realtimeChats || !_useChatCaptureWorker ? null : _profileStore as SqliteAppDatabase;
-                try { chatSnapshot = await ChatMonitorWorker.CaptureOnceAsync(_chatSessions, _layout, workerDatabase, cancellationToken); }
+                var workerDatabase = _useChatCaptureWorker ? _profileStore as SqliteAppDatabase : null;
+                try
+                {
+                    chatSnapshot = await ChatMonitorWorker.CaptureForTransitionAsync(_chatSessions, _layout, workerDatabase,
+                        realtimeChats ? desktopProcess : null, continueChats, cancellationToken);
+                }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     if (continueChats) throw new InvalidOperationException("Не удалось сохранить активные чаты. Переключение остановлено до закрытия Codex.", ex);
@@ -239,7 +245,10 @@ public sealed partial class AccountSwitcherService
                 resumeTimeout.CancelAfter(TimeSpan.FromSeconds(60));
                 try
                 {
-                    var continuation = await _chatSessions.ContinueAsync(chatSnapshot, resumeTimeout.Token);
+                    var continuation = _useChatCaptureWorker && _chatSessions is ChatSessionService sessions
+                        ? await sessions.ContinueAsync(chatSnapshot,
+                            ChatSessionService.RecoveryGrace(WindowsCodexPackageProbe.GetInstalledVersion()), resumeTimeout.Token)
+                        : await _chatSessions.ContinueAsync(chatSnapshot, resumeTimeout.Token);
                     chatNotice = " " + continuation.Message;
                     if (continuation.RequiresReview) chatWarning = "continuationIncomplete";
                 }
