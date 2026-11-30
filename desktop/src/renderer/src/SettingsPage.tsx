@@ -92,14 +92,14 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
         <SettingRow title="Codex Home" description={data.diagnostics.codexHome ?? t('settings.codexHomeMissing')}>
           <button className="button" disabled={actions.busy || settings.pendingProfileLogin} onClick={() => void chooseCodexHome()}><FolderOpen size={15} />{t('common.change')}</button>
         </SettingRow>
-        <ProfileTransfer profiles={data.profiles} refresh={async () => { await refresh() }} t={t} />
+        <ProfileTransfer disabled={actions.busy} notify={actions.notify} profiles={data.profiles} refresh={async () => { await refresh() }} t={t} />
         <SettingRow title={t('settings.profileProtection')} description={t('settings.profileProtectionDescription')}>
           <span className="status-pill status-pill--ready">{t('common.enabled')}</span>
         </SettingRow>
       </SettingGroup>
     </>}
     {tab === 'maintenance' && <>
-      <SettingGroup title={t('settings.updates')}><UpdatesRow t={t} /></SettingGroup>
+      <SettingGroup title={t('settings.updates')}><UpdatesRow t={t} disabled={actions.busy} /></SettingGroup>
       <SettingGroup title={t('preferences.diagnostics')}>
         <SettingRow title={t('settings.fileAuth')} description={t('settings.fileAuthDescription')}>
           <button className="button" disabled={actions.busy || settings.pendingProfileLogin} onClick={() => void actions.run('ensureFileAuth')}>{t('settings.checkFileAuth')}</button>
@@ -175,7 +175,7 @@ function Retention({ settings, updateSettings, actions, t }: Pick<Props, 'update
   </form>
 }
 
-function UpdatesRow({ t }: { t: Translator }) {
+function UpdatesRow({ t, disabled }: { t: Translator; disabled: boolean }) {
   const [state, setState] = useState<UpdateState | null>(null)
   const [working, setWorking] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -238,9 +238,9 @@ function UpdatesRow({ t }: { t: Translator }) {
   }
 
   return <SettingRow title="Codex Account Switcher" description={describe()}>
-    <button className="button" disabled={!state?.supported || working || state.phase === 'checking' || state.phase === 'downloading'} onClick={() => void update('check')}>{t('settings.checkUpdates')}</button>
-    {state?.phase === 'available' && <button className="button button--primary" disabled={working} onClick={() => void update('download')}>{t('settings.downloadUpdate')}</button>}
-    {state?.phase === 'downloaded' && <button className="button button--primary" disabled={working} onClick={() => void update('install')}>{t('settings.installUpdate')}</button>}
+    <button className="button" disabled={disabled || !state?.supported || working || state.phase === 'checking' || state.phase === 'downloading'} onClick={() => void update('check')}>{t('settings.checkUpdates')}</button>
+    {state?.phase === 'available' && <button className="button button--primary" disabled={disabled || working} onClick={() => void update('download')}>{t('settings.downloadUpdate')}</button>}
+    {state?.phase === 'downloaded' && <button className="button button--primary" disabled={disabled || working} onClick={() => void update('install')}>{t('settings.installUpdate')}</button>}
     {(state?.phase === 'available' || state?.phase === 'error') && <button className="button" disabled={working} onClick={() => void update('openRelease')}>{t('settings.openRelease')}</button>}
   </SettingRow>
 }

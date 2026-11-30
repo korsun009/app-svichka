@@ -4,17 +4,16 @@ import type { ProfileSummary } from '../../shared/contracts'
 import type { Translator, TranslationKey } from './locales/i18n'
 import { Dialog, SettingRow } from './ui'
 
-export function ProfileTransfer({ profiles, refresh, t }: { profiles: ProfileSummary[]; refresh: () => Promise<void>; t: Translator }) {
+export function ProfileTransfer({ profiles, refresh, notify, t, disabled }: { disabled?: boolean; notify: (message: string) => void; profiles: ProfileSummary[]; refresh: () => Promise<void>; t: Translator }) {
   const [mode, setMode] = useState<'select' | 'export' | 'import' | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const formId = useId()
   function close() { setPassword(''); setConfirmation(''); setError(''); setMode(null) }
-  function open(next: 'select' | 'import') { setSelected([]); setNotice(''); setError(''); setMode(next) }
+  function open(next: 'select' | 'import') { setSelected([]); setError(''); setMode(next) }
   async function transfer() {
     setBusy(true); setError('')
     try {
@@ -27,7 +26,7 @@ export function ProfileTransfer({ profiles, refresh, t }: { profiles: ProfileSum
         return
       }
       if (result.canceled) return
-      setNotice(t(mode === 'export' ? 'transfer.exported' : 'transfer.imported', { count: result.count ?? 0 }))
+      notify(t(mode === 'export' ? 'transfer.exported' : 'transfer.imported', { count: result.count ?? 0 }))
       close()
       await refresh()
     } catch { setError(t('transfer.failed')) }
@@ -36,10 +35,9 @@ export function ProfileTransfer({ profiles, refresh, t }: { profiles: ProfileSum
   const validPassword = password.length >= 12 && password.length <= 1024
   return <>
     <SettingRow title={t('transfer.title')} description={t('transfer.description')}>
-      <button className="button" onClick={() => open('select')}><Upload size={14} />{t('transfer.export')}</button>
-      <button className="button" onClick={() => open('import')}><Download size={14} />{t('transfer.import')}</button>
+      <button className="button" disabled={disabled} onClick={() => open('select')}><Upload size={14} />{t('transfer.export')}</button>
+      <button className="button" disabled={disabled} onClick={() => open('import')}><Download size={14} />{t('transfer.import')}</button>
     </SettingRow>
-    {notice && <p className="transfer-notice" role="status">{notice}</p>}
     {mode && <Dialog key={mode} title={t(mode === 'select' ? 'transfer.select' : mode === 'export' ? 'transfer.export' : 'transfer.import')} busy={busy} onClose={close} t={t} error={error}>
       {mode === 'select' ? <>
         <p className="dialog-copy">{t('transfer.savedOnly')}</p>

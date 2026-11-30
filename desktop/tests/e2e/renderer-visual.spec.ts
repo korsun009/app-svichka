@@ -180,3 +180,51 @@ async function exercise(page: Page, prefix: string) {
   await expect(button(page, 'Скачать')).toBeVisible()
   await capture('21-maintenance')
 }
+
+test('stacks switch progress and superseded operations in the minimum Electron window', async () => {
+  test.skip(process.env.CODEX_SWITCHER_VISUAL !== '1', 'Requires the built renderer')
+  const userData = test.info().outputPath('electron')
+  await mkdir(userData, { recursive: true })
+  const app = await electron.launch({
+    executablePath: require('electron'),
+    args: [resolve('tests/manual/visual-main.cjs')],
+    env: { ...process.env, CODEX_SWITCHER_VISUAL_USER_DATA: userData, CODEX_SWITCHER_VISUAL_STACK: '1' }
+  })
+  try {
+    const page = await app.firstWindow()
+    await resize(app, 730, 480)
+    const stack = page.getByRole('region', { name: 'Уведомления' })
+    const restart = button(page, 'Перезапустить')
+    // Each accepted switch produces its own card while the previous ticket is reconciled.
+    for (let i = 0; i < 8; i++) {
+      await restart.click()
+      await expect(stack.locator('.notification-row')).toHaveCount(i + 1)
+      await expect(stack.getByRole('progressbar')).toBeVisible()
+    }
+    await expect(restart).toBeEnabled()
+    await expect(button(page, 'Создать профиль')).toBeDisabled()
+    await page.evaluate(async () => { await Promise.all(document.querySelector('.notification-stack')!.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {}))) })
+    await page.screenshot({ path: test.info().outputPath('collapsed-countdown.png') })
+    const edges = stack.locator('.notification-edges')
+    const bounds = (await edges.boundingBox())!
+    await edges.click({ position: { x: bounds.width / 2, y: bounds.height - 2 } })
+    await expect(stack).toHaveAttribute('data-expanded', 'true')
+    await expect(stack.getByText(/заменено новым переключением/)).toHaveCount(7)
+    const frame = stack.locator('.notification-frame')
+    await expect(frame).toHaveAttribute('data-fade-bottom', 'true')
+    const list = stack.locator('.notification-scroll')
+    await list.hover()
+    await page.mouse.wheel(0, 800)
+    await expect(frame).toHaveAttribute('data-fade-top', 'true')
+    await expect(frame).toHaveAttribute('data-fade-bottom', 'false')
+    await page.screenshot({ path: test.info().outputPath('expanded-scroll.png') })
+    await stack.getByRole('button', { name: /Свернуть уведомления/ }).click()
+    await expect(stack).toHaveAttribute('data-expanded', 'false')
+    await navigate(page, 'Настройки')
+    await expect(stack.getByText(/Отправляем сообщения в чаты/)).toBeVisible({ timeout: 8000 })
+    await expect(stack.getByText(/Переключение и продолжение чатов завершены/)).toBeVisible()
+    await expect(stack.getByRole('button', { name: 'Закрыть уведомление' })).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})

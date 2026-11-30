@@ -4,7 +4,7 @@ import {
   Gamepad2, Globe2, GraduationCap, House, KeyRound, Laptop, Palette, Play, Plus, RotateCw,
   Rocket, Settings, ShieldCheck, Terminal, Trash2, UserRound, UsersRound
 } from 'lucide-react'
-import type { BootstrapData, ProfileSummary, RuntimeSummary, SwitchProfileResult } from '../../shared/contracts'
+import type { BootstrapData, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
 import type { TranslationKey, Translator } from './locales/i18n'
 import { Confirm, Dialog, PageHeader, type Actions } from './ui'
 
@@ -72,8 +72,8 @@ function IconPicker({ value, change, t }: { value: string | null; change: (value
 type Mode = { type: 'create' | 'resume' } | { type: 'edit' | 'delete'; profile: ProfileSummary }
 type Refresh = () => Promise<BootstrapData | null>
 
-export function ProfilesPage({ data, runtime, actions, refresh, t }: {
-  data: BootstrapData; runtime: RuntimeSummary; actions: Actions; refresh: Refresh; t: Translator
+export function ProfilesPage({ data, runtime, actions, refresh, t, activate, switchBusy }: {
+  data: BootstrapData; runtime: RuntimeSummary; actions: Actions; refresh: Refresh; t: Translator; activate: (profile: ProfileSummary) => Promise<void>; switchBusy: boolean
 }) {
   const [mode, setMode] = useState<Mode | null>(null)
   const pending = data.settings.pendingProfileLogin ?? false
@@ -86,21 +86,6 @@ export function ProfilesPage({ data, runtime, actions, refresh, t }: {
   function close() {
     actions.reset()
     setMode(null)
-  }
-
-  async function activate(profile: ProfileSummary) {
-    const label = runtime.state === 'closed' ? 'opened' : profile.active ? 'restarted' : 'switched'
-    const result = await actions.run<SwitchProfileResult>('switchProfile', { name: profile.name }, '')
-    if (result) {
-      const message = t(('profiles.' + label) as TranslationKey, { name: profile.displayName })
-      const warning = result.data?.warning
-      if (warning === 'captureUnavailable' || warning === 'continuationIncomplete') {
-        actions.notify(message + ' ' + t(warning === 'captureUnavailable' ? 'profiles.captureUnavailable' : 'profiles.continuationIncomplete'), 'warning')
-      } else {
-        actions.notify(message)
-      }
-    }
-    await refresh()
   }
 
   return <section className="page-stack">
@@ -132,7 +117,7 @@ export function ProfilesPage({ data, runtime, actions, refresh, t }: {
               onClick={() => show({ type: 'edit', profile })}><Settings size={16} /></button>
           </header>
           <footer className="profile-card__actions">
-            <button className={'button' + (profile.active ? ' button--tint' : '')} disabled={actions.busy || pending || runtime.state === 'updating' || profile.credentialStatus !== 'ready'}
+            <button className={'button' + (profile.active ? ' button--tint' : '')} disabled={switchBusy || pending || runtime.state === 'updating' || profile.credentialStatus !== 'ready'}
               onClick={() => void activate(profile)}><ActionIcon size={15} />{t(action === 'open' ? 'common.open' : action === 'restart' ? 'profiles.restart' : 'accounts.switch')}</button>
             <button className="icon-button icon-button--danger" disabled={actions.busy || pending}
               title={t('accounts.delete')} aria-label={t('profiles.deleteNamed', { name: profile.displayName })}

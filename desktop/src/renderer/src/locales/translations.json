@@ -404,6 +404,24 @@
       "configHelp": "Файл настроек Codex в папке Codex Home.",
       "openCodex": "Запуск Codex",
       "openCodexHelp": "Открывает Codex с текущим входом."
+    },
+    "notifications": {
+      "title": "Уведомления",
+      "expand": "Развернуть уведомления ({{count}})",
+      "collapse": "Свернуть уведомления ({{count}})",
+      "starting": "Запускаем Codex под профилем «{{name}}»…",
+      "waiting": "Готовимся продолжить чаты.",
+      "sending": "Отправляем сообщения в чаты…",
+      "countdown": "До отправки · {{seconds}} с",
+      "delay": "Время до отправки",
+      "replaced": "Продолжение чатов профиля «{{name}}» заменено новым переключением.",
+      "failed": "Не удалось запустить Codex под профилем «{{name}}».",
+      "disconnected": "Проверяем состояние переключения на «{{name}}». Связь временно прервана.",
+      "resumed": "Переключение и продолжение чатов завершены.",
+      "unknown": "Состояние переключения на «{{name}}» утрачено. Проверь активный профиль и чаты.",
+      "sent": "Команд принято: {{count}}",
+      "resumedCount": "Продолжились сами: {{count}}",
+      "unconfirmed": "Требуют проверки: {{count}}"
     }
   },
   "en": {
@@ -811,6 +829,24 @@
       "configHelp": "The Codex settings file in Codex Home.",
       "openCodex": "Launch Codex",
       "openCodexHelp": "Opens Codex with its current sign-in."
+    },
+    "notifications": {
+      "title": "Notifications",
+      "expand": "Expand notifications ({{count}})",
+      "collapse": "Collapse notifications ({{count}})",
+      "starting": "Starting Codex with “{{name}}”…",
+      "waiting": "Preparing to resume chats.",
+      "sending": "Sending messages to chats…",
+      "countdown": "Sending in {{seconds}} s",
+      "delay": "Time until messages are sent",
+      "replaced": "A new switch replaced chat recovery for “{{name}}”.",
+      "failed": "Could not start Codex with “{{name}}”.",
+      "disconnected": "Checking the switch to “{{name}}”. The connection was interrupted.",
+      "resumed": "Switch and chat recovery complete.",
+      "unknown": "Status lost for the switch to “{{name}}”. Check the active profile and chats.",
+      "sent": "Commands acknowledged: {{count}}",
+      "resumedCount": "Resumed on their own: {{count}}",
+      "unconfirmed": "Need verification: {{count}}"
     }
   },
   "zh": {
@@ -1218,6 +1254,24 @@
       "configHelp": "Codex Home 中的 Codex 设置文件。",
       "openCodex": "启动 Codex",
       "openCodexHelp": "使用当前登录打开 Codex。"
+    },
+    "notifications": {
+      "title": "通知",
+      "expand": "展开通知（{{count}}）",
+      "collapse": "收起通知（{{count}}）",
+      "starting": "正在使用“{{name}}”启动 Codex…",
+      "waiting": "正在准备继续聊天。",
+      "sending": "正在向聊天发送消息…",
+      "countdown": "{{seconds}} 秒后发送",
+      "delay": "距离发送消息的时间",
+      "replaced": "新的切换已替代“{{name}}”的聊天恢复。",
+      "failed": "无法使用“{{name}}”启动 Codex。",
+      "disconnected": "正在检查切换到“{{name}}”的状态。连接暂时中断。",
+      "resumed": "切换和聊天恢复已完成。",
+      "unknown": "切换到“{{name}}”的状态已丢失。请检查当前配置和聊天。",
+      "sent": "已确认的指令：{{count}}",
+      "resumedCount": "自行继续：{{count}}",
+      "unconfirmed": "待核实：{{count}}"
     }
   }
 }

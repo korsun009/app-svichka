@@ -50,6 +50,7 @@ const connections = [{ id: 'integration', displayName: 'Внутренний ш�
 const update = { supported: true, phase: 'available', currentVersion: '3.0.0', availableVersion: '3.0.1', releaseDate: null, downloadPercent: null }
 
 let pending
+const switchTickets = new Map()
 let keySequence = 0
 const commands = {
   bootstrap: () => ({ profiles, limits: [], runtime, diagnostics, settings }),
@@ -60,7 +61,19 @@ const commands = {
   listLogs: () => logs,
   getLimits: () => limits,
   refreshLimits: () => limits,
-  switchProfile: () => ({ success: true, warning: 'continuationIncomplete' }),
+  startProfileSwitch: () => {
+    for (const ticket of switchTickets.values()) ticket.replaced = true
+    const operationId = String(switchTickets.size + 1)
+    switchTickets.set(operationId, { deadline: Date.now() + 5000, replaced: false })
+    return { operationId }
+  },
+  getSwitchStatus: ({ operationId }) => {
+    const ticket = switchTickets.get(operationId)
+    const phase = process.env.CODEX_SWITCHER_VISUAL_STACK !== '1' ? 'incomplete'
+      : ticket.replaced ? 'replaced' : Date.now() < ticket.deadline ? 'waiting'
+      : Date.now() < ticket.deadline + 1600 ? 'sending' : 'complete'
+    return { phase, deadline: ticket.deadline, durationMs: 5000, message: null, warning: phase === 'incomplete' ? 'continuationIncomplete' : null }
+  },
   getApiStatus: () => ({ endpoint: 'http://127.0.0.1:8766/v1', running: keys.length > 0 }),
   listApiKeys: () => keys,
   listRemoteConnections: () => connections,

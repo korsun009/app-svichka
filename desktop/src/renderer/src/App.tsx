@@ -8,7 +8,10 @@ import { ProfilesPage } from './ProfilesPage'
 import { SettingsPage } from './SettingsPage'
 import logoUrl from './assets/logo.png'
 import { createTranslator, type Translator } from './locales/i18n'
-import { ErrorMessage, HelpPopover, Notice, Pending, readBridge, useBridgeActions } from './ui'
+import { ErrorMessage, HelpPopover, Pending, readBridge, useBridgeActions } from './ui'
+
+import { NotificationStack, useNotifications } from './Notifications'
+import { useProfileSwitch } from './useProfileSwitch'
 
 const navigation = [
   { id: 'accounts', label: 'nav.accounts', icon: UsersRound },
@@ -31,7 +34,8 @@ export default function App() {
   const language = data?.settings.language ?? 'ru'
   const theme = data?.settings.theme ?? 'system'
   const t = useMemo(() => createTranslator(language), [language])
-  const { actions, dismiss, notice } = useBridgeActions(t)
+  const notifications = useNotifications()
+  const bridgeActions = useBridgeActions(t, notifications.notify)
 
   const refresh = useCallback(async () => {
     const id = ++refreshId.current
@@ -55,9 +59,11 @@ export default function App() {
     return () => { ++refreshId.current }
   }, [refresh])
 
+  const profileSwitch = useProfileSwitch(t, notifications.put, refresh)
+  const actions = { ...bridgeActions, busy: bridgeActions.busy || profileSwitch.active }
   const hasHome = Boolean(data?.diagnostics.codexHome)
   useEffect(() => {
-    if (!hasHome || actions.busy) return
+    if (!hasHome || bridgeActions.busy || profileSwitch.starting) return
     let alive = true
     let checking = false
 
@@ -83,7 +89,7 @@ export default function App() {
 
     const timer = window.setInterval(() => { void poll() }, 4_000)
     return () => { alive = false; window.clearInterval(timer) }
-  }, [hasHome, actions.busy])
+  }, [hasHome, bridgeActions.busy, profileSwitch.starting])
 
   useEffect(() => {
     const root = document.documentElement
@@ -123,7 +129,7 @@ export default function App() {
       </div>
       <nav aria-label={t('nav.ariaLabel')}>
         {navigation.map(({ id, label, icon: Icon }) => <button key={id}
-          aria-current={page === id ? 'page' : undefined} disabled={!hasHome || actions.busy}
+          aria-current={page === id ? 'page' : undefined} disabled={!hasHome || bridgeActions.busy}
           className={'nav-item' + (page === id ? ' is-active' : '')}
           onClick={() => { actions.reset(); setPage(id); workspace.current?.scrollTo?.(0, 0) }}>
           <Icon size={17} strokeWidth={1.85} /><span>{t(label)}</span>
@@ -142,10 +148,9 @@ export default function App() {
 
     <main ref={workspace} className="workspace" aria-busy={loading || actions.busy}>
       <div className="workspace-feedback">
-        {(startupError !== null || actions.error) && <ErrorMessage t={t} retry={startupError !== null ? () => void refresh() : undefined}>
-          {actions.error || startupError || t('common.backendUnavailable')}
+        {startupError !== null && <ErrorMessage t={t} retry={() => void refresh()}>
+          {startupError || t('common.backendUnavailable')}
         </ErrorMessage>}
-        {notice && <Notice t={t} close={dismiss} tone={notice.tone}>{notice.message}</Notice>}
       </div>
       {loading && <Pending>{t('common.loadingBackend')}</Pending>}
       {!loading && data && !hasHome && <section className="page-stack">
@@ -158,7 +163,7 @@ export default function App() {
         </div>
       </section>}
       {!loading && data && hasHome && <>
-        {page === 'accounts' && <ProfilesPage data={data} runtime={runtime} t={t} actions={actions} refresh={refresh} />}
+        {page === 'accounts' && <ProfilesPage switchBusy={bridgeActions.busy || profileSwitch.starting} activate={profile => profileSwitch.activate(profile, runtime)} data={data} runtime={runtime} t={t} actions={actions} refresh={refresh} />}
         {page === 'limits' && <LimitsPage profiles={data.profiles} t={t} language={language} actions={actions} />}
         {page === 'api' && <ApiPage actions={actions} t={t} language={language} diagnostics={data.diagnostics} />}
         {page === 'backups' && <BackupsPage actions={actions} t={t} language={language} logDays={data.settings.logDays ?? 7} refresh={refresh} />}
@@ -166,6 +171,7 @@ export default function App() {
           updateSettings={updateSettings} chooseCodexHome={chooseCodexHome} />}
       </>}
     </main>
+    <NotificationStack items={notifications.items} dismiss={notifications.dismiss} t={t} />
   </div>
 }
 

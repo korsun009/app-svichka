@@ -216,12 +216,14 @@ describe('App', () => {
   })
 
   it('shows a localized caution when a profile restarts with incomplete chat continuation', async () => {
-    setup(command => command === 'switchProfile' ? { success: true, message: 'Internal detail', warning: 'continuationIncomplete' } : undefined,
+    setup(command => command === 'startProfileSwitch' ? { operationId: 'one' } : command === 'getSwitchStatus' ? { phase: 'incomplete', message: 'Internal detail', warning: 'continuationIncomplete', sent: 0, resumed: 3, unconfirmed: 1 } : undefined,
       { ...bootstrap, profiles: [active] })
     fireEvent.click(await screen.findByRole('button', { name: 'Перезапустить' }))
-    const message = await screen.findByRole('status')
+    const message = await screen.findByText(/Некоторые активные чаты не удалось/)
+    expect(message).toHaveAttribute('role', 'status')
     expect(message).toHaveTextContent('Codex перезапущен под профилем «Fixture».')
     expect(message).toHaveTextContent('Некоторые активные чаты не удалось продолжить автоматически.')
+    expect(message).toHaveTextContent('Команд принято: 0 · Продолжились сами: 3 · Требуют проверки: 1')
     expect(message).not.toHaveTextContent('Internal detail')
   })
 

@@ -9,7 +9,7 @@ describe('renderer theme CSS', () => {
     expect(css).toMatch(/:root\[data-theme=["']light["']\]\s*\{[^}]*--surface:/s)
     expect(css).toMatch(/\.status-pill\s*\{[^}]*background:\s*var\(--surface-hover\)/s)
     expect(css).toMatch(/\.limit-meter__track\s*\{[^}]*background:\s*var\(--progress-track\)/s)
-    expect(css).toMatch(/\.notice-banner\s*\{[^}]*background:\s*var\(--green-bg\)/s)
+    expect(css).toMatch(/\.notification-card--success\s*\{[^}]*--notice-color:\s*var\(--green\)/s)
     expect(css).toMatch(/\.error-banner\s*\{[^}]*background:\s*var\(--red-bg\)/s)
   })
 

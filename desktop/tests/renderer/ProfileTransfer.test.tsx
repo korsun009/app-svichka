@@ -15,7 +15,8 @@ it('requires selection, a strong matching password, and sends only selected name
   const exportProfiles = vi.fn(async () => ({ canceled: false, count: 1 }))
   window.codexSwitcher = { exportProfiles } as unknown as DesktopApi
   const refresh = vi.fn(async () => {})
-  render(<ProfileTransfer profiles={profiles} refresh={refresh} t={createTranslator('en')} />)
+  const notify = vi.fn()
+  render(<ProfileTransfer notify={notify} profiles={profiles} refresh={refresh} t={createTranslator('en')} />)
   fireEvent.click(screen.getByRole('button', { name: 'Export profiles' }))
   expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
   expect(screen.getByRole('checkbox', { name: /Missing/ })).toBeDisabled()
@@ -26,13 +27,14 @@ it('requires selection, a strong matching password, and sends only selected name
   fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'correct password' } })
   fireEvent.click(screen.getByRole('button', { name: 'Choose file' }))
   await waitFor(() => expect(exportProfiles).toHaveBeenCalledWith(['saved'], 'correct password'))
-  expect(await screen.findByRole('status')).toHaveTextContent('Exported profiles: 1.')
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('Exported profiles: 1.'))
   expect(refresh).toHaveBeenCalledOnce()
 })
 it('clears the password after authentication failure and permits retry', async () => {
   const importProfiles = vi.fn().mockResolvedValueOnce({ canceled: false, error: 'transfer.authenticationFailed' }).mockResolvedValueOnce({ canceled: false, count: 1 })
   window.codexSwitcher = { importProfiles } as unknown as DesktopApi
-  render(<ProfileTransfer profiles={profiles} refresh={async () => {}} t={createTranslator('en')} />)
+  const notify = vi.fn()
+  render(<ProfileTransfer notify={notify} profiles={profiles} refresh={async () => {}} t={createTranslator('en')} />)
   fireEvent.click(screen.getByRole('button', { name: 'Import profiles' }))
   fireEvent.change(screen.getByLabelText('Archive password'), { target: { value: 'wrong password!' } })
   fireEvent.click(screen.getByRole('button', { name: 'Choose file' }))
@@ -40,5 +42,5 @@ it('clears the password after authentication failure and permits retry', async (
   expect(screen.getByLabelText('Archive password')).toHaveValue('')
   fireEvent.change(screen.getByLabelText('Archive password'), { target: { value: 'correct password' } })
   fireEvent.click(screen.getByRole('button', { name: 'Choose file' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('Imported profiles: 1.')
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('Imported profiles: 1.'))
 })

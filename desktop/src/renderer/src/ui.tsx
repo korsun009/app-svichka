@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { CircleAlert, CircleCheck, LoaderCircle, TriangleAlert, X } from 'lucide-react'
+import { CircleAlert, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import type { BackendCommand } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
+import type { NoticeTone } from './Notifications'
 
 export async function readBridge<T>(command: BackendCommand): Promise<T> {
   const response = await window.codexSwitcher.invoke<T>(command)
@@ -51,7 +52,6 @@ export function useBridgeQuery<T>(command: BackendCommand, interval?: number) {
 }
 
 export type RunCommand = <T = unknown>(command: BackendCommand, payload?: unknown, success?: string, allowFailedData?: boolean) => Promise<{ data: T | null } | null>
-type NoticeTone = 'success' | 'warning'
 export interface Actions {
   run: RunCommand
   busy: boolean
@@ -61,14 +61,14 @@ export interface Actions {
   fail: (message: string) => void
 }
 
-export function useBridgeActions(t: Translator) {
+export function useBridgeActions(t: Translator, notify: Actions['notify']) {
   const locked = useRef(false)
   const [busy, setBusy] = useState(false)
-  const [error, fail] = useState<string | null>(null)
-  const [notice, setNotice] = useState<{ message: string; tone: NoticeTone } | null>(null)
-  const reset = useCallback(() => { fail(null); setNotice(null) }, [])
-  function notify(message: string, tone: NoticeTone = 'success') {
-    setNotice({ message, tone })
+  const [error, setError] = useState<string | null>(null)
+  const reset = useCallback(() => setError(null), [])
+  function fail(message: string) {
+    setError(message)
+    notify(message, 'error')
   }
 
   const run: RunCommand = async <T,>(command: BackendCommand, payload?: unknown, success?: string, allowFailedData = false) => {
@@ -95,7 +95,7 @@ export function useBridgeActions(t: Translator) {
     }
   }
 
-  return { actions: { run, busy, error, reset, notify, fail }, notice, dismiss: () => setNotice(null) }
+  return { run, busy, error, reset, notify, fail }
 }
 
 export function PageHeader({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
@@ -113,12 +113,6 @@ export function ErrorMessage({ children, retry, t }: { children: ReactNode; retr
   return <div className="error-banner" role="alert">
     <TriangleAlert size={16} /><span>{children}</span>
     {retry && <button className="button button--quiet" onClick={retry}>{t('common.retry')}</button>}
-  </div>
-}
-
-export function Notice({ children, close, t, tone }: { children: ReactNode; close: () => void; t: Translator; tone: NoticeTone }) {
-  return <div className={'notice-banner notice-banner--' + tone} role="status">{tone === 'warning' ? <TriangleAlert size={16} /> : <CircleCheck size={16} />}<span>{children}</span>
-    <button className="icon-button" aria-label={t('common.closeNotice')} onClick={close}><X size={16} /></button>
   </div>
 }
 

@@ -26,17 +26,19 @@ export function ApiPage({ actions, t, language, diagnostics }: Props & { diagnos
   </section>
 }
 
-function useClipboard(failure: string) {
+function useClipboard(t: Translator, notify: Actions['notify']) {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value)
+      notify(t('api.copied'))
       setCopied(true)
       setCopyError('')
     } catch {
       setCopied(false)
-      setCopyError(failure)
+      notify(t('api.copyError'), 'error')
+      setCopyError(t('api.copyError'))
     }
   }
   return { copy, copied, copyError }
@@ -47,7 +49,7 @@ function KeysTab({ actions, t, language, creating, closeCreate }: Props & { crea
   const status = useBridgeQuery<LocalApiStatus>('getApiStatus', 3_500)
   const [deleting, setDeleting] = useState<LocalApiKey | null>(null)
   const [created, setCreated] = useState<NewLocalApiKey | null>(null)
-  const { copy, copied, copyError } = useClipboard(t('api.copyError'))
+  const { copy, copied } = useClipboard(t, actions.notify)
 
   async function create(label: string, access: LocalApiAccess) {
     const result = await actions.run<NewLocalApiKey>('createApiKey', { label, access }, '')
@@ -72,9 +74,7 @@ function KeysTab({ actions, t, language, creating, closeCreate }: Props & { crea
       <span className={'status-pill status-pill--' + (running ? 'ready' : 'neutral')}>{t(running ? 'api.running' : 'api.stopped')}</span>
       <button className="icon-button" aria-label={t('api.copyAddress')} title={t(copied ? 'api.copied' : 'api.copyAddress')}
         onClick={() => void copy(status.data!.endpoint)}><Clipboard size={16} /></button>
-      {copied && <span className="sr-only" role="status">{t('api.copied')}</span>}
     </section>}
-    {copyError && <ErrorMessage t={t}>{copyError}</ErrorMessage>}
     {status.error !== null && <ErrorMessage t={t} retry={() => void status.reload()}>{status.error || t('api.statusError')}</ErrorMessage>}
     {keys.error !== null && <ErrorMessage t={t} retry={() => void keys.reload()}>{keys.error || t('api.keysError')}</ErrorMessage>}
     {keys.loading && !keys.data && <Pending>{t('common.loadingBackend')}</Pending>}
@@ -96,7 +96,7 @@ function KeysTab({ actions, t, language, creating, closeCreate }: Props & { crea
       </div>
     </details>}
     {creating && <NewKeyDialog actions={actions} t={t} close={() => { actions.reset(); closeCreate() }} create={create} />}
-    {created && <KeyReveal secret={created.secret} t={t} close={() => setCreated(null)} />}
+    {created && <KeyReveal notify={actions.notify} secret={created.secret} t={t} close={() => setCreated(null)} />}
     {deleting && <Confirm title={t('api.revoke')} description={t('api.revokeConfirm', { label: deleting.label })} label={t('api.revoke')}
       actions={actions} t={t} onClose={() => { actions.reset(); setDeleting(null) }} onConfirm={() => void remove()} />}
   </>
@@ -123,8 +123,8 @@ function NewKeyDialog({ actions, t, close, create }: {
   </Dialog>
 }
 
-function KeyReveal({ secret, t, close }: { secret: string; t: Translator; close: () => void }) {
-  const { copy, copied, copyError } = useClipboard(t('api.copyError'))
+function KeyReveal({ secret, t, close, notify }: { secret: string; t: Translator; close: () => void; notify: Actions['notify'] }) {
+  const { copy, copied, copyError } = useClipboard(t, notify)
   return <Dialog title={t('api.keyCreated')} onClose={close} t={t} error={copyError}>
     <p className="dialog-copy">{t('api.keyOnce')}</p>
     <label className="field">{t('api.keySecret')}
