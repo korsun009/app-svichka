@@ -468,11 +468,15 @@ public sealed class ChatSessionServiceTests
     }
 
     [Theory]
+    [InlineData("26.1111.2227.9", 2)]
     [InlineData("26.1111.2228.0", 2)]
-    [InlineData("26.1120.6357.0", 24)]
-    [InlineData("26.1120.6357.1", 24)]
-    [InlineData(null, 24)]
-    public void GraceReflectsVerifiedNativeRecoveryTiming(string? codexVersion, int seconds) =>
+    [InlineData("26.1111.2228.1", 30)]
+    [InlineData("26.1120.6357.0", 30)]
+    [InlineData("26.1120.6357.1", 30)]
+    [InlineData("26.1111.2228", 30)]
+    [InlineData("unknown", 30)]
+    [InlineData(null, 30)]
+    public void RecoveryGraceFollowsThePackageBoundary(string? codexVersion, int seconds) =>
         Assert.Equal(TimeSpan.FromSeconds(seconds), ChatSessionService.RecoveryGrace(codexVersion));
 
     [Fact]

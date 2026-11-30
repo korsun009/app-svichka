@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
 using CodexAccountSwitcher.Core;
 
 namespace CodexAccountSwitcher.Tests;
@@ -97,6 +100,114 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.True(sessions.Captured);
         Assert.False(sessions.ReadColdSnapshot);
         Assert.True(sessions.Continued);
+    }
+
+    [Fact]
+    public async Task RecoveryDeadlineStaysFixedAcrossTwoRestartsAndASwitch()
+    {
+        const string version = "26.1111.2228.0";
+        AddProfiles("previous", "target");
+        File.WriteAllText(_layout.ProfileAuthPath("target"), """{"OPENAI_API_KEY":"target-fixture"}""");
+        File.WriteAllText(_layout.ActiveProfilePath,
+            JsonSerializer.Serialize(new ActiveProfileState("previous", DateTimeOffset.UtcNow)));
+        var statePath = Path.Combine(_root, "state_5.sqlite");
+        using (var state = new SqliteConnection($"Data Source={statePath};Pooling=False"))
+        {
+            state.Open();
+            using var command = state.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE threads(id TEXT, archived INTEGER, updated_at INTEGER);
+                INSERT INTO threads VALUES ('fixture-chat', 0, 1);
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var database = new SqliteAppDatabase(Path.Combine(_root, "switcher.db"));
+        var client = new RecoveryClient(_processService);
+        var sessions = new ChatSessionService(_layout, client, database: database);
+        _processService.Running = true;
+        _processService.InstalledDesktopVersion = version;
+        var service = new AccountSwitcherService(_layout, _fileSystem, _processService, database,
+            chatSessions: sessions, continueChats: () => true, realtimeChats: () => false);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+        async Task<SwitchResult> Transition(string profile, bool updateCatalog = false)
+        {
+            _processService.Reset();
+            long readyAt = 0;
+            long windowReady = 0;
+            _processService.OnLaunch = () =>
+            {
+                readyAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                windowReady = Stopwatch.GetTimestamp();
+            };
+            var statuses = new List<SwitchStatus>();
+            var result = await service.SwitchToAsync(profile, timeout.Token, status =>
+            {
+                statuses.Add(status);
+                if (updateCatalog && status.Phase == "waiting")
+                {
+                    database.ApplyCompatibilityCatalog(new(2, [new(version, false, 30, null, null)]));
+                }
+            });
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(profile, result.ActiveProfile);
+            var waiting = Assert.Single(statuses, status => status.Phase == "waiting");
+            Assert.Equal(2_000, waiting.DurationMs);
+            Assert.InRange(waiting.Deadline!.Value, readyAt + 2_000, readyAt + 2_500);
+            Assert.True(Stopwatch.GetElapsedTime(windowReady) >= TimeSpan.FromSeconds(2));
+            Assert.Contains(statuses, status => status.Phase == "checking");
+            return result;
+        }
+
+        var first = await Transition("previous", updateCatalog: true);
+        Assert.Equal(1, first.Continuation?.Sent);
+        Assert.Equal(TimeSpan.FromSeconds(30), ChatSessionService.RecoveryGrace(version, database));
+        database.ApplyCompatibilityCatalog(new(3, [new(version, false, 2, null, null)]));
+
+        client.ResumeNatively = true;
+        var restarted = await Transition("previous");
+        Assert.Equal(1, restarted.Continuation?.Resumed);
+
+        client.ResumeNatively = false;
+        var switched = await Transition("target");
+        Assert.Equal(0, switched.Continuation?.Sent);
+        Assert.Equal(1, client.Sends);
+        Assert.Equal("target", service.ReadActiveProfile());
+    }
+
+    private sealed class RecoveryClient(FakeProcessService process) : ICodexAppToolsClient
+    {
+        public bool ResumeNatively { get; set; }
+        public int Sends { get; private set; }
+
+        public Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (tool == "list_threads")
+            {
+                return Task.FromResult(JsonNode.Parse("""
+                    {"threads":[{"kind":"codex","hostId":"local","id":"fixture-chat",
+                    "title":"Fixture","status":"active","updatedAt":1,"isUnread":false}]}
+                    """)!.AsObject());
+            }
+            if (tool == "send_message_to_thread")
+            {
+                Sends++;
+                return Task.FromResult(new JsonObject { ["threadId"] = callerThread });
+            }
+            Assert.Equal("read_thread", tool);
+            var active = !process.LaunchCalled || ResumeNatively;
+            return Task.FromResult(new JsonObject
+            {
+                ["thread"] = new JsonObject { ["status"] = new JsonObject { ["type"] = active ? "active" : "idle" } },
+                ["turns"] = new JsonArray(new JsonObject
+                {
+                    ["id"] = "same-turn",
+                    ["status"] = active ? "inProgress" : "interrupted"
+                })
+            });
+        }
     }
 
     [Theory]
@@ -999,6 +1110,8 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public bool FailStopAfterLaunch { get; set; }
         public bool FailStop { get; set; }
         public Action? OnLaunch { get; set; }
+        public string? InstalledDesktopVersion { get; set; }
+        public string? GetInstalledDesktopVersion() => InstalledDesktopVersion;
 
         public bool Running { get; set; }
         public IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses() => Running ? [new("Codex", 1, "fixture")] : [];

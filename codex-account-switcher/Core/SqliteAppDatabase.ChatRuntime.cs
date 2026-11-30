@@ -6,7 +6,6 @@ namespace CodexAccountSwitcher.Core;
 
 public sealed partial class SqliteAppDatabase
 {
-    internal const string VerifiedDesktopBuild = "26.1120.6357.0";
     internal string DatabasePath => _databasePath;
 
     internal static void InitializeChatRuntime(SqliteConnection connection, SqliteTransaction transaction)
@@ -144,7 +143,9 @@ public sealed partial class SqliteAppDatabase
     internal void SaveCodexRuntime(string state, string? version, DateTimeOffset observedAt)
     {
         using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO codex_runtime (id, state, version, observed_at) VALUES (1, $state, $version, $observed)
             ON CONFLICT (id) DO UPDATE SET state = excluded.state, version = excluded.version, observed_at = excluded.observed_at;
@@ -153,6 +154,9 @@ public sealed partial class SqliteAppDatabase
         command.Parameters.AddWithValue("$version", (object?)version ?? DBNull.Value);
         command.Parameters.AddWithValue("$observed", observedAt.ToUnixTimeMilliseconds());
         command.ExecuteNonQuery();
+        if (version is not null && CodexCompatibilityCatalog.TryParsePackageVersion(version, out _))
+            RecordObservedCodexVersion(connection, transaction, version);
+        transaction.Commit();
     }
 
     internal CodexRuntimeStatus? ReadCodexRuntime()
@@ -160,8 +164,9 @@ public sealed partial class SqliteAppDatabase
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT runtime.state, runtime.version, verified.version IS NOT NULL, runtime.observed_at
-            FROM codex_runtime runtime LEFT JOIN verified_codex_versions verified ON verified.version = runtime.version
+            SELECT runtime.state, runtime.version, coalesce(compatibility.verified, 0), runtime.observed_at
+            FROM codex_runtime runtime
+            LEFT JOIN codex_compatibility_versions compatibility ON compatibility.version = runtime.version
             WHERE runtime.id = 1;
             """;
         using var reader = command.ExecuteReader();
@@ -170,21 +175,4 @@ public sealed partial class SqliteAppDatabase
             reader.GetBoolean(2), DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3)));
     }
 
-    internal bool IsVerifiedCodexVersion(string version)
-    {
-        using var connection = OpenConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT 1 FROM verified_codex_versions WHERE version = $version";
-        command.Parameters.AddWithValue("$version", version);
-        return command.ExecuteScalar() is not null;
-    }
-
-    internal void RecordVerifiedCodexVersion(string version)
-    {
-        using var connection = OpenConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = "INSERT OR IGNORE INTO verified_codex_versions (version) VALUES ($version)";
-        command.Parameters.AddWithValue("$version", version);
-        command.ExecuteNonQuery();
-    }
 }

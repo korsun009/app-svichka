@@ -44,6 +44,7 @@ public sealed partial class DesktopBridgeServer
         "deleteRemoteConnection",
         "updateProfile", "createProfileFromCurrentLogin", "beginProfileLogin", "finishProfileLogin", "cancelProfileLogin",
         "getRuntime", "deleteBackup", "listLogs", "exportLogs",
+        "importCodexCompatibility", "getDismissedRelease", "dismissRelease",
         "setRealtimeChats", "setRetention", "getApiStatus", "listApiKeys", "createApiKey", "deleteApiKey",
         "getWorkerConfiguration"
     };
@@ -156,6 +157,14 @@ public sealed partial class DesktopBridgeServer
             case "startProfileSwitch": return StartProfileSwitch(payload, cancellationToken);
             case "getSwitchStatus": return GetSwitchStatus(RequiredString(payload, "operationId"));
             case "getRuntime": return CodexRuntimeWorker.ReadStatus(_database);
+            case "importCodexCompatibility": return _database.ApplyCompatibilityCatalog(CodexCompatibilityCatalog.Parse(
+                OptionalString(payload, "catalog") ?? throw new ArgumentException("Codex compatibility catalog is required.")));
+            case "getDismissedRelease": return _database.GetDismissedRelease();
+            case "dismissRelease": return new
+            {
+                version = _database.DismissRelease(OptionalString(payload, "version") ??
+                    throw new ArgumentException("Switcher release version is required."))
+            };
             case "getApiStatus": return await ManagedRemoteApi.ReadStatusAsync(_database, cancellationToken);
             case "listApiKeys": return _database.ListApiKeys();
             case "createApiKey": return _database.CreateApiKey(RequiredString(payload, "label"), RequiredString(payload, "access"));

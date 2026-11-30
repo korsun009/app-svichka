@@ -256,7 +256,7 @@ internal static class WindowsCodexPackageProbe
             !package.Equals("OpenAI.Codex", StringComparison.OrdinalIgnoreCase) ||
             !publisher.Equals("2p2nqsd0c76g0", StringComparison.OrdinalIgnoreCase) ||
             architecture is not ("x64" or "x86" or "arm64" or "neutral") ||
-            !Version.TryParse(version, out var parsed) || parsed.Revision < 0)
+            !CodexCompatibilityCatalog.TryParsePackageVersion(version, out var parsed))
             return null;
         return parsed;
     }

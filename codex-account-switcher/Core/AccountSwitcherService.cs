@@ -289,9 +289,10 @@ public sealed partial class AccountSwitcherService
                     try
                     {
                         ChatContinuationOutcome outcome;
-                        if (_useChatCaptureWorker && _chatSessions is ChatSessionService sessions)
+                        if (_chatSessions is ChatSessionService sessions)
                         {
-                            var grace = ChatSessionService.RecoveryGrace(WindowsCodexPackageProbe.GetInstalledVersion());
+                            var grace = ChatSessionService.RecoveryGrace(_processService.GetInstalledDesktopVersion(),
+                                _profileStore as SqliteAppDatabase);
                             if (chatSnapshot.Chats.Any(ChatSessionService.IsContinuationCandidate))
                                 report?.Invoke(new("waiting", (readyAt + grace).ToUnixTimeMilliseconds(), (int)grace.TotalMilliseconds));
                             outcome = await sessions.ContinueAsync(chatSnapshot, grace, recovery.Token, windowReady, () =>
@@ -318,7 +319,7 @@ public sealed partial class AccountSwitcherService
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    chatNotice = " Аккаунт переключён, но продолжение чатов требует проверки в настройках.";
+                    chatNotice = " Аккаунт переключён, но продолжение чатов требует проверки во вкладке «Логи».";
                     chatWarning = "continuationIncomplete";
                 }
             }

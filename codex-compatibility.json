@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "versions": [
+    { "version": "26.1106.6628.0", "verified": false, "recoveryGraceSeconds": 2 },
+    { "version": "26.1111.2228.0", "verified": false, "recoveryGraceSeconds": 2 },
+    { "version": "26.1111.9664.0", "verified": false, "recoveryGraceSeconds": 30 },
+    { "version": "26.1117.3838.0", "verified": false, "recoveryGraceSeconds": 30 },
+    { "version": "26.1117.4957.0", "verified": false, "recoveryGraceSeconds": 30 },
+    { "version": "26.1120.5083.0", "verified": false, "recoveryGraceSeconds": 30 },
+    {
+      "version": "26.1120.6357.0",
+      "verified": true,
+      "recoveryGraceSeconds": 30,
+      "verifiedOn": "2026-11-30",
+      "verification": "docs/CODEX_COMPATIBILITY.md"
+    }
+  ]
+}

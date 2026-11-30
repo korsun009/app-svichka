@@ -7,6 +7,7 @@ namespace CodexAccountSwitcher.Core;
 public interface ICodexProcessService
 {
     IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses();
+    string? GetInstalledDesktopVersion() => null;
     Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken);
     Task LaunchCodexAsync(CancellationToken cancellationToken);
     Task ReopenCodexAsync(CancellationToken cancellationToken) => LaunchCodexAsync(cancellationToken);
@@ -74,6 +75,8 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
         _suspendedFor = suspendedFor ?? TimeSpan.FromSeconds(3);
         _exitQuietPeriod = exitQuietPeriod ?? TimeSpan.FromMilliseconds(750);
     }
+
+    public string? GetInstalledDesktopVersion() => WindowsCodexPackageProbe.GetInstalledVersion();
 
     public IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses()
     {

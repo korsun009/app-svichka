@@ -39,20 +39,30 @@ public sealed class CodexRuntimeWorkerTests
             var database = new SqliteAppDatabase(Path.Combine(root, "switcher.sqlite"));
             var now = DateTimeOffset.UtcNow;
             Assert.True(database.IsVerifiedCodexVersion("26.1120.6357.0"));
-            database.RecordVerifiedCodexVersion("26.1110.1000.0");
-
-            // An earlier 3.0.0 installation already has the current schema, but
-            // its compatibility table has no entry for this desktop build.
+            // An earlier 3.0.0 installation lacks the catalog and may contain
+            // exact version strings without the evidence now required.
             using (var previous = new Microsoft.Data.Sqlite.SqliteConnection(
                 "Pooling=False;Data Source=" + Path.Combine(root, "switcher.sqlite")))
             {
                 previous.Open();
                 using var command = previous.CreateCommand();
-                command.CommandText = "DELETE FROM verified_codex_versions WHERE version = '26.1120.6357.0';";
+                command.CommandText = """
+                    DROP TABLE codex_compatibility_versions;
+                    DROP TABLE codex_compatibility_state;
+                    INSERT INTO verified_codex_versions (version) VALUES ('26.1110.1000.0');
+                    """;
                 command.ExecuteNonQuery();
             }
             database = new SqliteAppDatabase(Path.Combine(root, "switcher.sqlite"));
-            Assert.True(database.IsVerifiedCodexVersion("26.1110.1000.0"));
+            Assert.False(database.IsVerifiedCodexVersion("26.1110.1000.0"));
+            using (var migrated = new Microsoft.Data.Sqlite.SqliteConnection(
+                "Pooling=False;Data Source=" + Path.Combine(root, "switcher.sqlite")))
+            {
+                migrated.Open();
+                using var command = migrated.CreateCommand();
+                command.CommandText = "SELECT observed FROM codex_compatibility_versions WHERE version = '26.1110.1000.0';";
+                Assert.Equal(1L, command.ExecuteScalar());
+            }
             database.SaveCodexRuntime("running", "26.1120.6357.0", now);
             Assert.True(CodexRuntimeWorker.ReadStatus(database).Verified);
             database.SaveCodexRuntime("closed", "26.1120.6357.1", now);

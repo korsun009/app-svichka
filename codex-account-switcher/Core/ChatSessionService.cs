@@ -33,7 +33,6 @@ public sealed class ChatSessionService : IChatSessionService
 
     private static readonly TimeSpan MaximumColdSnapshotAge = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan MaximumTurnCacheAge = TimeSpan.FromMinutes(5);
-    private static readonly Version FirstObservedNativeRecovery = new(SqliteAppDatabase.VerifiedDesktopBuild);
     private sealed record CapturedTurn(string Status, string? Id, string? TurnStatus, string[] Flags, string? Error);
     private sealed record CachedTurn(long UpdatedAt, string ListedStatus, DateTimeOffset ReadAt, CapturedTurn Turn);
 
@@ -79,7 +78,7 @@ public sealed class ChatSessionService : IChatSessionService
         if (_database is not null)
         {
             // Chat titles and error details stay DPAPI-protected in the local
-            // snapshot. They are shown in Settings and never sent to the log.
+            // snapshot. The snapshot is shown in the UI; its details stay out of diagnostic logs.
             _database.SaveChatSnapshot(_layout.CodexHome, snapshot, ProtectSnapshot(snapshot), coldStart);
             return;
         }
@@ -188,13 +187,10 @@ public sealed class ChatSessionService : IChatSessionService
     public Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken)
         => ContinueAsync(snapshot, TimeSpan.Zero, cancellationToken);
 
-    internal static TimeSpan RecoveryGrace(string? codexVersion)
+    internal static TimeSpan RecoveryGrace(string? codexVersion, SqliteAppDatabase? database = null)
     {
-        // The Store build took 22 seconds from a responding window to native
-        // recovery in a live switch. Allow that path to settle on that build
-        // and newer builds. An unidentified build could have the same recovery.
-        return Version.TryParse(codexVersion, out var version) && version < FirstObservedNativeRecovery
-            ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(24);
+        var seconds = codexVersion is null ? null : database?.ReadCodexRecoveryGraceSeconds(codexVersion);
+        return TimeSpan.FromSeconds(seconds ?? CodexCompatibilityCatalog.DefaultRecoveryGraceSeconds(codexVersion));
     }
 
     internal static bool IsContinuationCandidate(ChatState chat) =>

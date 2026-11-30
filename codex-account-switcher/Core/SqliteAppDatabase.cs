@@ -20,10 +20,7 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         _databasePath = Path.GetFullPath(databasePath);
         Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
         Initialize();
-        // Compatibility data is updated independently of the schema. Seed
-        // existing 3.0 databases too, without changing their downgrade path.
-        if (!IsVerifiedCodexVersion(VerifiedDesktopBuild))
-            RecordVerifiedCodexVersion(VerifiedDesktopBuild);
+        SeedCompatibility();
     }
 
     public string? GetSetting(string key)
@@ -251,11 +248,13 @@ public sealed partial class SqliteAppDatabase : IProfileStore
     private void Initialize()
     {
         using var connection = OpenConnection();
-        if (ReadSchemaVersion(connection) == SchemaVersion && HasContinuationOwner(connection)) return;
+        if (ReadSchemaVersion(connection) == SchemaVersion && HasContinuationOwner(connection) &&
+            HasCompatibilityTables(connection)) return;
 
         using var transaction = connection.BeginTransaction();
         var version = ReadSchemaVersion(connection, transaction);
-        if (version == SchemaVersion && HasContinuationOwner(connection, transaction)) return;
+        if (version == SchemaVersion && HasContinuationOwner(connection, transaction) &&
+            HasCompatibilityTables(connection, transaction)) return;
         if (version > SchemaVersion)
             throw new InvalidDataException("База данных создана более новой версией Codex Account Switcher.");
 
@@ -309,6 +308,7 @@ public sealed partial class SqliteAppDatabase : IProfileStore
             command.ExecuteNonQuery();
         }
         InitializeV3Operations(connection, transaction);
+        InitializeCompatibility(connection, transaction);
         command.CommandText = $"pragma user_version = {SchemaVersion};";
         command.ExecuteNonQuery();
         transaction.Commit();
