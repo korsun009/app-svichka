@@ -8,7 +8,7 @@ import { isBackendCommand, type BackendCommand, type TransferCommand, type Bridg
 import { backendCommandTimeout } from '../shared/timeouts'
 
 type InternalCommand = 'getWorkerConfiguration' | 'exportLogs' | 'getDesktopState' | 'prepareDesktopShutdown'
-  | 'importCodexCompatibility' | 'getDismissedRelease' | 'dismissRelease'
+  | 'importCodexCompatibility' | 'getDismissedRelease' | 'dismissRelease' | 'getReleaseOffer' | 'saveReleaseOffer'
 
 interface PendingRequest {
   resolve: (response: BridgeResponse) => void

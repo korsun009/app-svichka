@@ -165,6 +165,23 @@ public sealed class CompatibilityCatalogTests : IDisposable
         Assert.Equal("3.10.0", (await Request(server, "getDismissedRelease")).Data);
     }
 
+    [Fact]
+    public async Task LastReleaseOfferPersistsAndFailedCacheWritesLeaveItIntact()
+    {
+        var server = new DesktopBridgeServer(new SqliteAppDatabase(DatabasePath));
+        Assert.Null((await Request(server, "getReleaseOffer")).Data);
+        const string offer = """{"schema":1,"version":"3.1.1","envelope":{"schema":1}}""";
+        var saved = await Request(server, "saveReleaseOffer", new { offer });
+        Assert.True(saved.Ok, saved.Error);
+        Assert.False((await Request(server, "saveReleaseOffer", new { offer = "[" })).Ok);
+        Assert.False((await Request(server, "saveReleaseOffer", new { offer = "{}".PadRight(100_000) })).Ok);
+
+        server = new DesktopBridgeServer(new SqliteAppDatabase(DatabasePath));
+        Assert.Equal(offer, (await Request(server, "getReleaseOffer")).Data);
+        Assert.True((await Request(server, "saveReleaseOffer", new { offer = (string?)null })).Ok);
+        Assert.Null((await Request(server, "getReleaseOffer")).Data);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))

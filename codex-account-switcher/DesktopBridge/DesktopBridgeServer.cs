@@ -44,7 +44,7 @@ public sealed partial class DesktopBridgeServer
         "deleteRemoteConnection",
         "updateProfile", "createProfileFromCurrentLogin", "beginProfileLogin", "finishProfileLogin", "cancelProfileLogin",
         "getRuntime", "deleteBackup", "listLogs", "exportLogs",
-        "importCodexCompatibility", "getDismissedRelease", "dismissRelease",
+        "importCodexCompatibility", "getDismissedRelease", "dismissRelease", "getReleaseOffer", "saveReleaseOffer",
         "setRealtimeChats", "setRetention", "getApiStatus", "listApiKeys", "createApiKey", "deleteApiKey",
         "getDesktopState", "setWindowBehavior", "prepareDesktopShutdown", "getWorkerConfiguration"
     };
@@ -169,6 +169,8 @@ public sealed partial class DesktopBridgeServer
             case "importCodexCompatibility": return _database.ApplyCompatibilityCatalog(CodexCompatibilityCatalog.Parse(
                 OptionalString(payload, "catalog") ?? throw new ArgumentException("Codex compatibility catalog is required.")));
             case "getDismissedRelease": return _database.GetDismissedRelease();
+            case "getReleaseOffer": return _database.GetReleaseOffer();
+            case "saveReleaseOffer": return _database.SaveReleaseOffer(OptionalString(payload, "offer"));
             case "dismissRelease": return new
             {
                 version = _database.DismissRelease(OptionalString(payload, "version") ??

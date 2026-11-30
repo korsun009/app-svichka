@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace CodexAccountSwitcher.Core;
@@ -7,6 +8,26 @@ internal sealed record CodexCompatibilityImport(int Revision, bool Changed);
 public sealed partial class SqliteAppDatabase
 {
     private const string DismissedReleaseKey = "dismissedSwitcherRelease";
+    private const string ReleaseOfferKey = "lastSwitcherReleaseOffer";
+    private const int MaximumReleaseOfferLength = 96 * 1024;
+
+    internal string? GetReleaseOffer() =>
+        GetSetting(ReleaseOfferKey) is { Length: > 0 and <= MaximumReleaseOfferLength } value ? value : null;
+
+    internal bool SaveReleaseOffer(string? offer)
+    {
+        if (offer is not null)
+        {
+            if (offer.Length > MaximumReleaseOfferLength)
+                throw new ArgumentException("Switcher release offer exceeds storage limit.");
+            using var parsed = JsonDocument.Parse(offer);
+            if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+                throw new ArgumentException("Invalid Switcher release offer.");
+        }
+        // Authenticity and installation matching are checked by the Electron update client on every read.
+        SetSetting(ReleaseOfferKey, offer ?? "");
+        return true;
+    }
 
     private static bool HasCompatibilityTables(SqliteConnection connection, SqliteTransaction? transaction = null)
     {
