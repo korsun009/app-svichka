@@ -52,7 +52,7 @@ public sealed class CodexUsageService
         using var request = new HttpRequestMessage(HttpMethod.Get, UsageEndpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
         request.Headers.TryAddWithoutValidation("ChatGPT-Account-Id", auth.AccountId);
-        request.Headers.UserAgent.ParseAdd("CodexAccountSwitcher/3.0");
+        request.Headers.UserAgent.ParseAdd("CodexAccountSwitcher/" + typeof(CodexUsageService).Assembly.GetName().Version!.ToString(2));
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
@@ -71,9 +71,12 @@ public sealed class CodexUsageService
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
         var windows = ParseUsageWindows(document.RootElement);
-        if (windows.FiveHour is null && windows.Weekly is null)
+        if (windows.FiveHour is null && windows.Weekly is null && !windows.ExplicitlyAbsent)
         {
-            return CodexUsageResult.Failed("Ответ usage endpoint получен, но поля лимитов Codex в нём не распознаны.");
+            // A successful HTTP status can carry a changed or incomplete schema.
+            // Keep the last known windows, with a warning, for the same login.
+            return CodexUsageResult.Failed("Ответ usage endpoint получен, но поля лимитов Codex в нём не распознаны.")
+                with { Retryable = true };
         }
 
         return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow);
@@ -104,7 +107,7 @@ public sealed class CodexUsageService
         }
     }
 
-    private static (CodexUsageWindow? FiveHour, CodexUsageWindow? Weekly) ParseUsageWindows(JsonElement root)
+    private static (CodexUsageWindow? FiveHour, CodexUsageWindow? Weekly, bool ExplicitlyAbsent) ParseUsageWindows(JsonElement root)
     {
         var candidates = new List<CandidateWindow>();
         var scope = root;
@@ -123,8 +126,14 @@ public sealed class CodexUsageService
         var fiveHour = PickWindow(candidates, TimeSpan.FromHours(5), "five_hour", "five-hour", "5_hour", "5-hour");
         var weekly = PickWindow(candidates, TimeSpan.FromDays(7), "weekly", "week");
 
-        return (fiveHour, weekly);
+        var explicitlyAbsent = scope.ValueKind == JsonValueKind.Object &&
+            (BothNull(scope, "primary_window", "secondary_window") || BothNull(scope, "primary", "secondary"));
+        return (fiveHour, weekly, explicitlyAbsent);
     }
+
+    private static bool BothNull(JsonElement scope, string primary, string secondary) =>
+        scope.TryGetProperty(primary, out var first) && first.ValueKind == JsonValueKind.Null &&
+        scope.TryGetProperty(secondary, out var second) && second.ValueKind == JsonValueKind.Null;
 
     private static void CollectCandidates(JsonElement element, string path, List<CandidateWindow> candidates)
     {
@@ -142,14 +151,18 @@ public sealed class CodexUsageService
                     ?? GetString(element, "limitName")
                     ?? GetString(element, "label");
 
-                if (percentLeft is not null || resetAt is not null)
+                if (percentLeft is not null || resetAt is not null || duration is not null || label is not null ||
+                    path.EndsWith(".five_hour", StringComparison.OrdinalIgnoreCase) ||
+                    path.EndsWith(".weekly", StringComparison.OrdinalIgnoreCase) || path is "five_hour" or "weekly")
                 {
                     candidates.Add(new CandidateWindow(path, label, percentLeft is { } percent ? Math.Clamp(percent, 0, 100) : null, resetAt, duration));
                 }
 
                 foreach (var property in element.EnumerateObject())
                 {
-                    CollectCandidates(property.Value, JoinPath(path, property.Name), candidates);
+                    // These windows belong to individual models, not to the profile's main Codex quota.
+                    if (property.Name is not ("additional_rate_limits" or "additionalRateLimits"))
+                        CollectCandidates(property.Value, JoinPath(path, property.Name), candidates);
                 }
 
                 break;
@@ -182,14 +195,7 @@ public sealed class CodexUsageService
                 (candidate.Label?.Contains(hint, StringComparison.OrdinalIgnoreCase) ?? false)))
             .OrderByDescending(Completeness)
             .FirstOrDefault();
-        if (match is null)
-        {
-            return null;
-        }
-
-        return match.PercentLeft is null && match.ResetAt is null
-            ? null
-            : new CodexUsageWindow(match.PercentLeft, match.ResetAt);
+        return match is null ? null : new CodexUsageWindow(match.PercentLeft, match.ResetAt);
     }
 
     private static int Completeness(CandidateWindow candidate)

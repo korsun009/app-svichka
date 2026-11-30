@@ -55,7 +55,7 @@ export interface ProfileSummary {
 }
 
 export interface LimitWindow {
-  percentLeft: number
+  percentLeft: number | null
   resetAt: string | null
 }
 

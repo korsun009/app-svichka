@@ -10,7 +10,8 @@ export async function readBridge<T>(command: BackendCommand): Promise<T> {
   return response.data
 }
 
-export function useBridgeQuery<T>(command: BackendCommand, interval?: number) {
+export function useBridgeQuery<T>(command: BackendCommand, interval?: number, scope?: object | null) {
+  const [resolvedScope, setResolvedScope] = useState(scope)
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -18,7 +19,7 @@ export function useBridgeQuery<T>(command: BackendCommand, interval?: number) {
   const pending = useRef(false)
 
   const reload = useCallback(async (background = false) => {
-    if (background && pending.current) return
+    if (scope === null || background && pending.current) return
     const id = ++request.current
     pending.current = true
     if (!background) setLoading(true)
@@ -36,9 +37,14 @@ export function useBridgeQuery<T>(command: BackendCommand, interval?: number) {
         setLoading(false)
       }
     }
-  }, [command])
+  }, [command, scope])
 
   useEffect(() => {
+    setData(null)
+    setError(null)
+    setLoading(scope !== null)
+    setResolvedScope(scope)
+    if (scope === null) return
     void reload()
     const timer = interval ? window.setInterval(() => { void reload(true) }, interval) : undefined
     return () => {
@@ -46,9 +52,11 @@ export function useBridgeQuery<T>(command: BackendCommand, interval?: number) {
       pending.current = false
       window.clearInterval(timer)
     }
-  }, [reload, interval])
+  }, [reload, interval, scope])
 
-  return { data, loading, error, reload, setData }
+  // Hide data from a previous scope immediately, before effects clean up.
+  return { data: resolvedScope === scope ? data : null, loading: resolvedScope === scope ? loading : scope !== null,
+    error: resolvedScope === scope ? error : null, reload, setData }
 }
 
 export type RunCommand = <T = unknown>(command: BackendCommand, payload?: unknown, success?: string, allowFailedData?: boolean) => Promise<{ data: T | null } | null>

@@ -1,4 +1,4 @@
-import { _electron as electron, expect, test as base, type Page } from '@playwright/test'
+import { _electron as electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -7,15 +7,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const desktop = fileURLToPath(new URL('../../', import.meta.url))
-const firstAuth = { OPENAI_API_KEY: 'synthetic-first-sign-in' }
-const secondAuth = { OPENAI_API_KEY: 'synthetic-second-sign-in' }
-const refreshedAuth = { OPENAI_API_KEY: 'synthetic-refreshed-first-sign-in' }
+const firstAuth = { tokens: { access_token: 'synthetic-first-sign-in', account_id: 'fixture-weekly' } }
+const secondAuth = { tokens: { access_token: 'synthetic-second-sign-in', account_id: 'fixture-dual' } }
+const refreshedAuth = { tokens: { access_token: 'synthetic-refreshed-first-sign-in', account_id: 'fixture-weekly' } }
 const first = 'Личный тестовый профиль'
 const second = 'Рабочий тестовый профиль'
 const config = 'model = "fixture-only"\ncli_auth_credentials_store = "file"\n'
 const session = '{"type":"fixture-only-session"}\n'
 
-type Fixture = { page: Page; root: string; authPath: string; home: string }
+type Fixture = { app: ElectronApplication; page: Page; root: string; authPath: string; home: string }
 
 const test = base.extend<{ fixture: Fixture }>({
   fixture: async ({}, use, info) => {
@@ -79,7 +79,7 @@ const test = base.extend<{ fixture: Fixture }>({
       await expect(page.getByRole('heading', { name: 'Аккаунты Codex', exact: true })).toBeVisible()
       await expect(page).toHaveURL(pathToFileURL(join(desktop, 'out', 'renderer', 'index.html')).href)
       await expect(page.getByRole('heading', { name: 'Профилей пока нет', exact: true })).toBeVisible()
-      await use({ page, root, home, authPath })
+      await use({ app, page, root, home, authPath })
       expect(errors).toEqual([])
       expect(await readFile(join(home, 'config.toml'), 'utf8')).toBe(config)
       expect(await readFile(join(home, 'sessions', 'synthetic.jsonl'), 'utf8')).toBe(session)
@@ -182,6 +182,89 @@ test('rejects incomplete sign-in, cancels it, and rolls back a failed switch aft
     expect(files).not.toContain('auth.json')
     await expect(page.getByRole('article').filter({ hasText: name }).getByText('Проверена', { exact: true })).toBeVisible()
   }
+})
+
+test('shares refreshed profile limits and keeps the cards aligned at the minimum window size', async ({ fixture }, info) => {
+  const { app, page, root } = fixture
+  await saveCurrentLogin(page)
+  await addSecondLogin(fixture)
+  const renamed = 'Рабочий тестовый профиль с очень длинным названием'
+  await cardButton(page, second, `Настройки профиля «${second}»`).click()
+  await page.getByRole('dialog').getByLabel('Название профиля', { exact: true }).fill(renamed)
+  await button(page.getByRole('dialog'), 'Сохранить').click()
+  await expect(profile(page, renamed)).toBeVisible()
+  const nav = page.getByRole('navigation')
+  await button(nav, 'Лимиты Codex').click()
+  await button(page, 'Обновить').click()
+  const weekly = page.getByRole('article').filter({ has: page.getByRole('heading', { name: first, exact: true }) })
+  const dual = page.getByRole('article').filter({ has: page.getByRole('heading', { name: renamed, exact: true }) })
+  await expect(weekly.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '61')
+  await expect(weekly.getByText('5 часов')).toHaveCount(0)
+  await expect(dual.getByRole('progressbar')).toHaveCount(2)
+  await expect(dual.getByRole('progressbar', { name: /5 часов/ })).toHaveAttribute('aria-valuenow', '0')
+  await expect(dual.getByRole('progressbar', { name: /Неделя/ })).toHaveAttribute('aria-valuenow', '72')
+
+  await writeFile(join(root, 'updated-fixture-limits'), '')
+  await button(page, 'Обновить').click()
+  await expect(weekly.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '38')
+  await button(nav, 'Аккаунты').click()
+  await expect(profile(page, first).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '38')
+  await expect(profile(page, renamed).getByRole('progressbar')).toHaveCount(2)
+  await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows()
+    window.setSize(730, 480)
+    window.webContents.setZoomFactor(1.25)
+  })
+  for (const theme of ['dark', 'light']) {
+    await button(nav, 'Настройки').click()
+    await page.getByLabel('Тема интерфейса', { exact: true }).selectOption(theme)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    await button(nav, 'Аккаунты').click()
+    const geometry = await page.locator('.profile-card').evaluateAll(cards => cards.map(card => {
+      const header = card.querySelector('header')!.getBoundingClientRect()
+      const limits = card.querySelector('.profile-card__limits')!.getBoundingClientRect()
+      const footer = card.querySelector('footer')!.getBoundingClientRect()
+      return { headerBottom: header.bottom, limitsTop: limits.top, limitsBottom: limits.bottom, footerTop: footer.top }
+    }))
+    expect(geometry).toHaveLength(2)
+    for (const card of geometry) {
+      expect(card.limitsTop).toBeGreaterThanOrEqual(card.headerBottom)
+      expect(card.footerTop).toBeGreaterThanOrEqual(card.limitsBottom)
+    }
+    expect(Math.abs(geometry[0].footerTop - geometry[1].footerTop)).toBeLessThanOrEqual(1)
+    expect(await page.locator('.workspace').evaluate(view => view.scrollWidth <= view.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath(`profile-limits-${theme}.png`) })
+  }
+  await button(nav, 'Лимиты Codex').click()
+  await expect(weekly.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '38')
+})
+
+test('shows protected chat states in logs and refreshes the snapshot after restarting a profile', async ({ fixture }, info) => {
+  const { page, root } = fixture
+  await saveCurrentLogin(page)
+  const nav = page.getByRole('navigation')
+  await button(nav, 'Копии и логи').click()
+  await button(page, 'Журнал').click()
+  const summary = page.locator('summary').filter({ hasText: 'Состояния чатов перед переключением' })
+  await summary.click()
+  await expect(page.getByText('Нет состояний, требующих внимания')).toBeVisible()
+  await button(nav, 'Аккаунты').click()
+  const title = 'Синтетический чат перед перезапуском'
+  await writeFile(join(root, 'fixture-chat-title.txt'), title)
+  await cardButton(page, first, 'Перезапустить').click()
+  await expect(page.getByRole('status').filter({ hasText: `Codex перезапущен под профилем «${first}».` })).toBeVisible()
+  await expectActiveProfile(page, first)
+
+  await button(nav, 'Копии и логи').click()
+  await button(page, 'Журнал').click()
+  await summary.click()
+  await expect(page.getByText(title, { exact: true })).toBeVisible()
+  await expect(page.getByText('Был активен · Не прочитано')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('chat-snapshot-logs.png') })
+
+  await button(nav, 'Настройки').click()
+  await button(page, 'Чаты').click()
+  await expect(summary).toHaveCount(0)
 })
 
 function profile(page: Page, displayName: string) {

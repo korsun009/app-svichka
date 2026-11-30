@@ -396,6 +396,78 @@ describe('App', () => {
     expect(screen.queryByText('Последние доступные данные')).toBeNull()
   })
 
+  it('shares weekly-only limits by profile ID and updates the cards after a manual refresh', async () => {
+    const weeklyProfile = { ...active, displayName: 'Same display name' }
+    const otherProfile = { ...weeklyProfile, name: 'other', active: false }
+    let refreshed = false
+    const weekly = () => ({
+      name: weeklyProfile.name, displayName: weeklyProfile.displayName, success: true,
+      fiveHour: null, weekly: { percentLeft: refreshed ? 39 : 62, resetAt: null }, fetchedAt: null, error: null
+    })
+    const unavailable = {
+      name: otherProfile.name, displayName: otherProfile.displayName, success: false,
+      fiveHour: null, weekly: null, fetchedAt: null, error: 'fixture timeout'
+    }
+    setup(command => {
+      if (command === 'refreshLimits') refreshed = true
+      if (command === 'getLimits' || command === 'refreshLimits') return [weekly(), unavailable]
+    }, { ...bootstrap, profiles: [weeklyProfile, otherProfile], limits: [weekly(), unavailable] })
+
+    const accounts = await screen.findAllByRole('article')
+    expect(within(accounts[0]).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '62')
+    expect(within(accounts[1]).queryByRole('progressbar')).toBeNull()
+    await clickNav('Лимиты Codex')
+    expect(screen.queryByText('5 часов')).toBeNull()
+    expect(screen.getByText('Не удалось получить лимиты')).toBeVisible()
+    selectTab('Обновить')
+    await waitFor(() => expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '39'))
+    await clickNav('Аккаунты')
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '39')
+  })
+
+  it('shows an exhausted window and distinguishes partial metadata from absent windows', async () => {
+    setup(command => command === 'getLimits' ? [{
+      name: active.name, displayName: active.displayName, success: true,
+      fiveHour: { percentLeft: null, resetAt: '2026-08-07T12:30:00Z' },
+      weekly: { percentLeft: 0, resetAt: null }, fetchedAt: null, error: null
+    }] : undefined, { ...bootstrap, profiles: [active] })
+    await clickNav('Лимиты Codex')
+    const meters = await screen.findAllByRole('progressbar')
+    expect(meters).toHaveLength(1)
+    expect(meters[0]).toHaveAttribute('aria-valuenow', '0')
+    expect(screen.getByText('5 часов')).toBeVisible()
+    expect(screen.getByText('Остаток неизвестен')).toBeVisible()
+  })
+
+  it('renders and refreshes saved chat states in logs with a language-specific empty state', async () => {
+    let title: string | null = null
+    function settings() {
+      return {
+        ...bootstrap.settings,
+        chatSnapshot: title ? {
+          capturedAt: '2026-11-30T09:00:00Z',
+          chats: [{ id: 'fixture-chat', title, status: 'active', unread: true, activeFlags: [], turnStatus: null, error: null, continuation: 'sent' }]
+        } : null
+      }
+    }
+    const { invoke } = setup(command => command === 'getSettings' ? settings() : undefined)
+    await clickNav('Копии и логи')
+    expect(invoke).not.toHaveBeenCalledWith('getSettings')
+    selectTab('Журнал')
+    const summary = await screen.findByText('Состояния чатов перед переключением')
+    fireEvent.click(summary)
+    expect(screen.getByText('Нет состояний, требующих внимания')).toBeVisible()
+    title = 'Чат после переключения'
+    selectTab('Обновить')
+    expect(await screen.findByText(title)).toBeVisible()
+    expect(screen.getByText('Был активен · Не прочитано')).toBeVisible()
+    expect(screen.getByText('Команда продолжения отправлена')).toBeVisible()
+    await clickNav('Настройки')
+    selectTab('Чаты')
+    expect(screen.queryByText(/Состояния чатов перед переключением/)).toBeNull()
+    expect(screen.getByRole('switch', { name: /продолжать/i })).toBeInTheDocument()
+  })
+
   it('revokes a control key only after confirmation and reloads the API status', async () => {
     let revoked = false
     const { invoke } = setup(command => {

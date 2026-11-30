@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using CodexAccountSwitcher.Core;
 using CodexAccountSwitcher.DesktopBridge;
 using Microsoft.Data.Sqlite;
@@ -32,8 +34,8 @@ switch (args)
         var database = SqliteAppDatabase.CreateDefault();
         if (database.GetSelectedCodexHome() != home)
             throw new InvalidOperationException("Core E2E database points outside the fixture.");
-        var bridge = new DesktopBridgeServer(database, processService: new FixtureCodex(root, home),
-            httpClientFactory: () => throw new InvalidOperationException("Network is disabled in core E2E."),
+        var bridge = new DesktopBridgeServer(database, processService: new FixtureCodex(root, home, database),
+            httpClientFactory: () => new HttpClient(new FixtureUsage(root)),
             environmentVariableReader: (_, _) => null);
         await bridge.RunAsync(Console.In, Console.Out, CancellationToken.None);
         break;
@@ -80,7 +82,7 @@ void UpdateRuntime(bool installFixture)
     command.ExecuteNonQuery();
 }
 
-sealed class FixtureCodex(string root, string home) : ICodexProcessService
+sealed class FixtureCodex(string root, string home, SqliteAppDatabase database) : ICodexProcessService
 {
     private bool _open = true;
 
@@ -88,12 +90,32 @@ sealed class FixtureCodex(string root, string home) : ICodexProcessService
         ? [new CodexProcessInfo("Synthetic Codex", 0, null) { HasOpenWindow = true }]
         : [];
 
-    public Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    public async Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var chatTitlePath = Path.Combine(root, "fixture-chat-title.txt");
+        if (File.Exists(chatTitlePath))
+        {
+            var title = await File.ReadAllTextAsync(chatTitlePath, cancellationToken);
+            using (var state = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(home, "state_5.sqlite"),
+                Pooling = false
+            }.ConnectionString))
+            {
+                state.Open();
+                using var setup = state.CreateCommand();
+                setup.CommandText = """
+                    CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, archived INTEGER, updated_at INTEGER);
+                    INSERT OR REPLACE INTO threads VALUES('fixture-chat', 0, 1);
+                    """;
+                setup.ExecuteNonQuery();
+            }
+            var snapshots = new ChatSessionService(CodexHomeLayout.FromHome(home), new FixtureChatTools(title), database: database);
+            await snapshots.CaptureAsync(cancellationToken);
+        }
         Record("stop");
         _open = false;
-        return Task.CompletedTask;
     }
 
     public Task LaunchCodexAsync(CancellationToken cancellationToken)
@@ -125,5 +147,57 @@ sealed class FixtureCodex(string root, string home) : ICodexProcessService
         using var input = File.Exists(auth) ? File.OpenRead(auth) : null;
         var hash = input is null ? "-" : Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
         File.AppendAllText(Path.Combine(root, "lifecycle.log"), $"{operation} {hash}\n");
+    }
+}
+
+sealed class FixtureUsage(string root) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.Method != HttpMethod.Get || request.RequestUri?.AbsoluteUri != "https://chatgpt.com/backend-api/wham/usage" ||
+            !request.Headers.TryGetValues("ChatGPT-Account-Id", out var accountIds))
+            throw new InvalidOperationException("Only synthetic usage requests are enabled in core E2E.");
+
+        var updated = File.Exists(Path.Combine(root, "updated-fixture-limits"));
+        // This is a stub transport. It cannot reach the application or network.
+        var body = accountIds.Single() switch
+        {
+            "fixture-weekly" => $$$"""
+                {"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":{{{(updated ? 62 : 39)}}},
+                "limit_window_seconds":604800,"reset_at":1796173200},"secondary_window":null}}
+                """,
+            "fixture-dual" => """
+                {"rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_at":1796010000},
+                "secondary_window":{"used_percent":28,"limit_window_seconds":604800,"reset_at":1796173200}}}
+                """,
+            _ => throw new InvalidOperationException("Unexpected synthetic usage account.")
+        };
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+    }
+}
+
+sealed class FixtureChatTools(string title) : ICodexAppToolsClient
+{
+    public Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(tool switch
+        {
+            "list_threads" => new JsonObject
+            {
+                ["threads"] = new JsonArray(new JsonObject
+                {
+                    ["id"] = "fixture-chat", ["kind"] = "codex", ["hostId"] = "local", ["status"] = "active",
+                    ["title"] = title, ["isUnread"] = true
+                })
+            },
+            "read_thread" => new JsonObject
+            {
+                ["thread"] = new JsonObject { ["status"] = new JsonObject { ["type"] = "active", ["activeFlags"] = new JsonArray() } },
+                ["turns"] = new JsonArray(new JsonObject { ["id"] = "fixture-turn", ["status"] = "inProgress" })
+            },
+            _ => throw new InvalidOperationException("Unexpected synthetic chat tool.")
+        });
     }
 }

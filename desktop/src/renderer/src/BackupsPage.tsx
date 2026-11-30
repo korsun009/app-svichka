@@ -35,7 +35,14 @@ export function BackupsPage({ actions, t, language, logDays, refresh }: Props & 
   const [exporting, setExporting] = useState(false)
   const backups = useBridgeQuery<BackupSummary[]>('getBackups')
   const logs = useBridgeQuery<ActivityLogEntry[]>('listLogs', 15_000)
+  const savedStates = useBridgeQuery<BootstrapData['settings']>('getSettings', 5_000, tab === 'logs' ? undefined : null)
+  const snapshot = savedStates.data?.chatSnapshot ?? null
   const query = tab === 'backups' ? backups : logs
+
+  function reload() {
+    void query.reload()
+    if (tab === 'logs') void savedStates.reload()
+  }
 
   function show(mode: 'restore' | 'delete', backup: BackupSummary) {
     actions.reset()
@@ -72,7 +79,7 @@ export function BackupsPage({ actions, t, language, logDays, refresh }: Props & 
 
   return <section className="page-stack">
     <PageHeader title={t('archive.title')}>
-      <button className="icon-button" title={t('common.refresh')} aria-label={t('common.refresh')} disabled={query.loading} onClick={() => void query.reload()}>
+      <button className="icon-button" title={t('common.refresh')} aria-label={t('common.refresh')} disabled={query.loading || tab === 'logs' && savedStates.loading} onClick={reload}>
         <RefreshCw size={15} className={query.loading ? 'spin' : ''} />
       </button>
       {tab === 'backups'
@@ -103,6 +110,12 @@ export function BackupsPage({ actions, t, language, logDays, refresh }: Props & 
         </div>
       </article>)}
     </div>)}
+    {tab === 'logs' && <>
+      {savedStates.error !== null && <ErrorMessage t={t} retry={() => void savedStates.reload()}>{savedStates.error || t('common.operationFailed')}</ErrorMessage>}
+      {savedStates.loading && !savedStates.data ? <Pending>{t('common.loadingBackend')}</Pending> :
+        <ChatSnapshot snapshot={snapshot} language={language} t={t} />
+      }
+    </>}
     {tab === 'logs' && logs.data && (logs.data.length === 0 ? <div className="empty-inline">{t(logDays === 0 ? 'activity.disabled' : 'activity.empty')}</div> : <div className="panel">
       {logs.data.map((entry, index) => <article className="record-row log-row" key={entry.at + '-' + entry.event + '-' + index}>
         <div className="row-copy"><strong>{t(entry.event.startsWith('codex.launch.') ? 'activity.codexOpen' : logEvents[entry.event] ?? 'activity.unknownEvent')}</strong>
@@ -115,4 +128,23 @@ export function BackupsPage({ actions, t, language, logDays, refresh }: Props & 
       label={t(confirm.mode === 'restore' ? 'backups.restore' : 'common.delete')} actions={actions} t={t} danger={confirm.mode === 'delete'}
       onClose={() => { actions.reset(); setConfirm(null) }} onConfirm={() => void applyBackup()} />}
   </section>
+}
+
+function ChatSnapshot({ snapshot, language, t }: { snapshot: BootstrapData['settings']['chatSnapshot']; language: Language; t: Translator }) {
+  return <details className="panel disclosure">
+    <summary>{t('settings.savedChatStates')}{snapshot && ' · ' + formatDateTime(snapshot.capturedAt, language)}</summary>
+    <div className="disclosure-body">
+      <p>{t('settings.savedChatStatesDescription')}</p>
+      {!snapshot?.chats.length && <p>{t('settings.noSavedChatStates')}</p>}
+      {snapshot?.chats.map(chat => <div className="chat-state-row" key={chat.id}><div className="row-copy">
+        <strong>{chat.title}</strong>
+        <span>{chat.error || chat.turnStatus === 'failed' ? t('settings.chatFailed') : chat.activeFlags?.length ? t('settings.chatWaiting') : chat.status === 'active' ? t('settings.chatActive') : t('settings.chatSaved')}{chat.unread && ' · ' + t('settings.chatUnread')}</span>
+        {chat.continuation && <span>{t(chat.continuation === 'sent' ? 'settings.chatResumed'
+          : chat.continuation === 'alreadyStarted' ? 'settings.chatAlreadyStarted'
+          : chat.continuation === 'skipped' ? 'settings.chatSkipped'
+          : chat.continuation === 'unavailable' ? 'settings.chatUnavailable' : 'settings.chatUncertain')}</span>}
+        {chat.error && <details><summary>{t('settings.chatError')}</summary><pre className="chat-error-detail">{chat.error}</pre></details>}
+      </div></div>)}
+    </div>
+  </details>
 }

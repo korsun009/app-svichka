@@ -122,8 +122,8 @@ test('checks and downloads a newer package from the explicit E2E feed', async ()
 
 test('shows protected chat snapshots without layout overflow', async () => {
   test.skip(process.env.CODEX_SWITCHER_CHAT_FIXTURE !== '1', 'Requires the isolated DPAPI fixture')
-  await page.getByRole('button', { name: 'Настройки', exact: true }).click()
-  await page.getByRole('button', { name: 'Чаты', exact: true }).click()
+  await page.getByRole('button', { name: 'Копии и логи', exact: true }).click()
+  await page.getByRole('button', { name: 'Журнал', exact: true }).click()
   await page.locator('summary').filter({ hasText: 'Состояния чатов перед переключением' }).click()
   await expect(page.getByText('Fixture failed chat', { exact: true })).toBeVisible()
   await expect(page.getByText('Запуск завершился ошибкой', { exact: false })).toBeVisible()

@@ -2,9 +2,9 @@ import { useEffect, useId, useState } from 'react'
 import { Database, FolderOpen, MessagesSquare, Monitor, Settings2 } from 'lucide-react'
 import { build } from '../../../package.json'
 import type { BootstrapData, RuntimeSummary, UpdateState } from '../../shared/contracts'
-import { formatDateTime, type Translator } from './locales/i18n'
+import type { Translator } from './locales/i18n'
 import { ProfileTransfer } from './ProfileTransfer'
-import { PageHeader, SettingGroup, SettingRow, useBridgeQuery, type Actions } from './ui'
+import { PageHeader, SettingGroup, SettingRow, type Actions } from './ui'
 
 type Props = {
   data: BootstrapData; runtime: RuntimeSummary; t: Translator; actions: Actions
@@ -54,7 +54,6 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
       </SettingGroup>
     </>}
     {tab === 'chats' && <>
-      <ChatSnapshotRefresh updateSettings={updateSettings} />
       <SettingGroup title={t('preferences.chatRecovery')}>
         <SettingRow title={t('preferences.realtime')} description={t('preferences.realtimeHelp')}>
           <Toggle label={t('preferences.realtime')} checked={settings.realtimeChats ?? true} disabled={actions.busy} change={async enabled => {
@@ -67,22 +66,6 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
           }} />
         </SettingRow>
       </SettingGroup>
-      {settings.chatSnapshot && <details className="panel disclosure">
-        <summary>{t('settings.savedChatStates')} · {formatDateTime(settings.chatSnapshot.capturedAt, settings.language)}</summary>
-        <div className="disclosure-body">
-          <p>{t('settings.savedChatStatesDescription')}</p>
-          {settings.chatSnapshot.chats.length === 0 && <p>{t('settings.noSavedChatStates')}</p>}
-          {settings.chatSnapshot.chats.map(chat => <div className="chat-state-row" key={chat.id}><div className="row-copy">
-            <strong>{chat.title}</strong>
-            <span>{chat.error || chat.turnStatus === 'failed' ? t('settings.chatFailed') : chat.activeFlags?.length ? t('settings.chatWaiting') : chat.status === 'active' ? t('settings.chatActive') : t('settings.chatSaved')}{chat.unread && ' · ' + t('settings.chatUnread')}</span>
-            {chat.continuation && <span>{t(chat.continuation === 'sent' ? 'settings.chatResumed'
-              : chat.continuation === 'alreadyStarted' ? 'settings.chatAlreadyStarted'
-              : chat.continuation === 'skipped' ? 'settings.chatSkipped'
-              : chat.continuation === 'unavailable' ? 'settings.chatUnavailable' : 'settings.chatUncertain')}</span>}
-            {chat.error && <details><summary>{t('settings.chatError')}</summary><pre className="chat-error-detail">{chat.error}</pre></details>}
-          </div></div>)}
-        </div>
-      </details>}
     </>}
     {tab === 'storage' && <>
       <SettingGroup title={t('preferences.retention')}>
@@ -118,14 +101,6 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
       </SettingGroup>
     </>}
   </section>
-}
-
-function ChatSnapshotRefresh({ updateSettings }: Pick<Props, 'updateSettings'>) {
-  const { data } = useBridgeQuery<BootstrapData['settings']>('getSettings', 5_000)
-  useEffect(() => {
-    if (data && Object.hasOwn(data, 'chatSnapshot')) updateSettings({ chatSnapshot: data.chatSnapshot })
-  }, [data, updateSettings])
-  return null
 }
 
 function Toggle({ label, checked, disabled, change }: { label: string; checked: boolean; disabled?: boolean; change: (enabled: boolean) => void }) {

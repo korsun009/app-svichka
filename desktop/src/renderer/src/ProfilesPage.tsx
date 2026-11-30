@@ -2,10 +2,11 @@ import { useState } from 'react'
 import {
   ArrowLeftRight, ArrowRight, BriefcaseBusiness, Building2, CodeXml, FlaskConical, FolderCode,
   Gamepad2, Globe2, GraduationCap, House, KeyRound, Laptop, Palette, Play, Plus, RotateCw,
-  Rocket, Settings, ShieldCheck, Terminal, Trash2, UserRound, UsersRound
+  Rocket, Settings, ShieldCheck, Terminal, Trash2, TriangleAlert, UserRound, UsersRound
 } from 'lucide-react'
-import type { BootstrapData, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
-import type { TranslationKey, Translator } from './locales/i18n'
+import type { BootstrapData, ProfileLimits, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
+import { formatDateTime, type Language, type TranslationKey, type Translator } from './locales/i18n'
+import { UsageMeters } from './UsageMeters'
 import { Confirm, Dialog, PageHeader, type Actions } from './ui'
 
 const icons = [
@@ -72,11 +73,12 @@ function IconPicker({ value, change, t }: { value: string | null; change: (value
 type Mode = { type: 'create' | 'resume' } | { type: 'edit' | 'delete'; profile: ProfileSummary }
 type Refresh = () => Promise<BootstrapData | null>
 
-export function ProfilesPage({ data, runtime, actions, refresh, t, activate, switchBusy }: {
-  data: BootstrapData; runtime: RuntimeSummary; actions: Actions; refresh: Refresh; t: Translator; activate: (profile: ProfileSummary) => Promise<void>; switchBusy: boolean
+export function ProfilesPage({ data, limits, language, runtime, actions, refresh, t, activate, switchBusy }: {
+  data: BootstrapData; limits: ProfileLimits[]; language: Language; runtime: RuntimeSummary; actions: Actions; refresh: Refresh; t: Translator; activate: (profile: ProfileSummary) => Promise<void>; switchBusy: boolean
 }) {
   const [mode, setMode] = useState<Mode | null>(null)
   const pending = data.settings.pendingProfileLogin ?? false
+  const limitsByProfile = new Map(limits.map(item => [item.name, item]))
 
   function show(next: Mode) {
     actions.reset()
@@ -103,6 +105,7 @@ export function ProfilesPage({ data, runtime, actions, refresh, t, activate, swi
         const action = runtime.state === 'closed' ? 'open' : profile.active ? 'restart' : 'switch'
         const ActionIcon = action === 'open' ? Play : action === 'restart' ? RotateCw : ArrowLeftRight
         const credential = t(('credentials.' + profile.credentialStatus) as TranslationKey)
+        const usage = limitsByProfile.get(profile.name)
         return <article key={profile.name} className={'profile-card' + (profile.active ? ' is-active' : '')}>
           <header className="profile-card__header">
             <span className="profile-card__icon" role="img" aria-label={credential} tabIndex={0}>
@@ -116,6 +119,13 @@ export function ProfilesPage({ data, runtime, actions, refresh, t, activate, swi
               aria-label={t('profiles.editNamed', { name: profile.displayName })} title={t('profiles.edit')}
               onClick={() => show({ type: 'edit', profile })}><Settings size={16} /></button>
           </header>
+          {usage && (usage.fiveHour || usage.weekly) && <div className="profile-card__limits">
+            {!usage.success && <p className="profile-card__limits-warning"
+              title={usage.fetchedAt ? t('limits.fetchedAt', { date: formatDateTime(usage.fetchedAt, language) }) : undefined}>
+              <TriangleAlert size={13} />{t('limits.stale')}
+            </p>}
+            <UsageMeters usage={usage} t={t} language={language} compact />
+          </div>}
           <footer className="profile-card__actions">
             <button className={'button' + (profile.active ? ' button--tint' : '')} disabled={switchBusy || pending || runtime.state === 'updating' || profile.credentialStatus !== 'ready'}
               onClick={() => void activate(profile)}><ActionIcon size={15} />{t(action === 'open' ? 'common.open' : action === 'restart' ? 'profiles.restart' : 'accounts.switch')}</button>
