@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import App from '../../src/renderer/src/App'
-import type { BackendCommand, BootstrapData, DesktopApi, ProfileSummary, UpdateState } from '../../src/shared/contracts'
+import type { BackendCommand, BackupSummary, BootstrapData, DesktopApi, ProfileSummary, UpdateState } from '../../src/shared/contracts'
 
 const bootstrap: BootstrapData = {
   profiles: [],
@@ -279,4 +279,139 @@ describe('App', () => {
     expect(screen.getByText('Токен защищен')).toBeInTheDocument()
     expect(screen.queryByDisplayValue('private-test-token')).not.toBeInTheDocument()
   })
+
+  it('leaves first-run setup open after canceling or rejecting a folder and reloads on a valid selection', async () => {
+    let selectedHome: string | null = null
+    const { invoke, api } = setup((command, payload) => {
+      if (command === 'bootstrap') return { ...bootstrap, diagnostics: { ...bootstrap.diagnostics, codexHome: selectedHome } }
+      if (command === 'setCodexHome') {
+        const { path } = payload as { path: string }
+        if (path.endsWith('invalid')) throw new Error('Invalid Codex Home')
+        selectedHome = path
+      }
+    })
+    vi.mocked(api.selectCodexHome)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('X:\\fixture\\invalid')
+      .mockResolvedValueOnce('X:\\fixture\\.codex')
+
+    const picker = await screen.findByRole('button', { name: 'Выбрать папку' })
+    await act(async () => { fireEvent.click(picker) })
+    expect(invoke.mock.calls).toEqual([['bootstrap']])
+    expect(picker).toBeEnabled()
+
+    fireEvent.click(picker)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid Codex Home')
+    expect(invoke).toHaveBeenCalledWith('setCodexHome', { path: 'X:\\fixture\\invalid' })
+    expect(invoke.mock.calls.filter(([command]) => command === 'bootstrap')).toHaveLength(1)
+
+    fireEvent.click(picker)
+    expect(await screen.findByRole('button', { name: 'Создать профиль' })).toBeEnabled()
+    expect(invoke).toHaveBeenCalledWith('setCodexHome', { path: 'X:\\fixture\\.codex' })
+    expect(api.selectCodexHome).toHaveBeenCalledTimes(3)
+  })
+
+  it('blocks invalid retention values and persists the exact values at supported bounds', async () => {
+    const { invoke } = setup()
+    await clickNav('Настройки')
+    selectTab('Хранение')
+    const backupDays = screen.getByRole('spinbutton', { name: /хранить резервные/i })
+    const logDays = screen.getByRole('spinbutton', { name: /хранить журнал/i })
+    const manual = screen.getByRole('switch', { name: /старые ручные/i })
+    const save = screen.getByRole('button', { name: 'Сохранить' })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(backupDays, { target: { value: '365.1' } })
+    expect(save).toBeDisabled()
+    fireEvent.change(backupDays, { target: { value: '0' } })
+    expect(manual).toBeDisabled()
+    fireEvent.change(logDays, { target: { value: '-1' } })
+    expect(save).toBeDisabled()
+    fireEvent.submit(save.closest('form')!)
+    expect(invoke.mock.calls.some(([command]) => command === 'setRetention')).toBe(false)
+
+    fireEvent.change(logDays, { target: { value: '365' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setRetention', {
+      backupDays: 0, pruneManualBackups: false, logDays: 365
+    }))
+    await waitFor(() => expect(save).toBeDisabled())
+  })
+
+  it('confirms backup restore and deletion, prevents restore of unverified copies, and reloads state', async () => {
+    let backups: BackupSummary[] = [
+      { id: 'manual-fixture', kind: 'manual', verified: true, createdAt: '2026-08-05T12:00:00Z' },
+      { id: 'unverified-fixture', kind: 'automatic', verified: false, createdAt: '2026-08-05T12:00:00Z' }
+    ]
+    const { invoke } = setup((command, payload) => {
+      if (command === 'getBackups') return backups
+      if (command === 'deleteBackup') backups = backups.filter(backup => backup.id !== (payload as { id: string }).id)
+    })
+    await clickNav('Копии и логи')
+    const unverified = (await screen.findByText('unverified-fixture')).closest('article')!
+    expect(within(unverified).getByRole('button', { name: 'Восстановить' })).toBeDisabled()
+    const trusted = screen.getByText('manual-fixture').closest('article')!
+    const restore = within(trusted).getByRole('button', { name: 'Восстановить' })
+    fireEvent.click(restore)
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('button', { name: 'Отмена' })).toHaveFocus()
+    expect(invoke.mock.calls.some(([command]) => command === 'restoreBackup')).toBe(false)
+    fireEvent.click(dialog.getByRole('button', { name: 'Отмена' }))
+    expect(invoke.mock.calls.some(([command]) => command === 'restoreBackup')).toBe(false)
+    fireEvent.click(restore)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Восстановить' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(invoke).toHaveBeenCalledWith('restoreBackup', { id: 'manual-fixture' })
+    await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === 'bootstrap')).toHaveLength(2))
+
+    selectTab('Удалить копию «unverified-fixture»')
+    expect(invoke.mock.calls.some(([command]) => command === 'deleteBackup')).toBe(false)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(screen.queryByText('unverified-fixture')).toBeNull())
+    expect(invoke).toHaveBeenCalledWith('deleteBackup', { id: 'unverified-fixture' })
+    expect(screen.getByText('manual-fixture')).toBeVisible()
+  })
+
+  it('distinguishes stale limits from an account waiting for its first check and refreshes the cache', async () => {
+    let refreshed = false
+    const { invoke } = setup(command => {
+      if (command === 'refreshLimits') refreshed = true
+      if (command === 'getLimits') {
+        const empty = { success: false, fiveHour: null, weekly: null, fetchedAt: null, error: null }
+        return [
+          { ...empty, name: 'cached', displayName: 'Cached', success: refreshed,
+            fiveHour: { percentLeft: refreshed ? 72 : 12, resetAt: null },
+            fetchedAt: '2026-08-07T10:00:00Z', error: refreshed ? null : 'fixture timeout' },
+          { ...empty, name: 'pending', displayName: 'Pending' }
+        ]
+      }
+    })
+    await clickNav('Лимиты Codex')
+    expect(await screen.findByText('Последние доступные данные')).toBeVisible()
+    expect(screen.getByText('Ждём первой проверки')).toBeVisible()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '12')
+    selectTab('Обновить')
+    await waitFor(() => expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '72'))
+    expect(invoke).toHaveBeenCalledWith('refreshLimits', undefined)
+    expect(screen.queryByText('Последние доступные данные')).toBeNull()
+  })
+
+  it('revokes a control key only after confirmation and reloads the API status', async () => {
+    let revoked = false
+    const { invoke } = setup(command => {
+      if (command === 'deleteApiKey') revoked = true
+      if (command === 'listApiKeys') return revoked ? [] : [
+        { id: 'fixture-key', label: 'Dashboard control', createdAt: '2026-08-05T12:00:00Z', access: 'control' }
+      ]
+      if (command === 'getApiStatus') return { endpoint: 'http://127.0.0.1:8766/v1', running: !revoked }
+    })
+    await clickNav('API')
+    fireEvent.click(await screen.findByRole('button', { name: 'Отозвать ключ «Dashboard control»' }))
+    expect(invoke.mock.calls.some(([command]) => command === 'deleteApiKey')).toBe(false)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Отозвать ключ' }))
+    await waitFor(() => expect(screen.queryByText('Dashboard control')).toBeNull())
+    expect(invoke).toHaveBeenCalledWith('deleteApiKey', { id: 'fixture-key' })
+    expect(invoke.mock.calls.filter(([command]) => command === 'getApiStatus')).toHaveLength(2)
+  })
+
 })

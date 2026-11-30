@@ -39,7 +39,15 @@ public sealed class V3DataAndProfileTests : IDisposable
         command.ExecuteNonQuery();
         Assert.Equal(wal, File.Exists(source + "-wal"));
 
-        SqliteAppDatabase.MigrateData(_root, _layout.CodexHome);
+        using (var transaction = connection.BeginTransaction())
+        using (var pending = connection.CreateCommand())
+        {
+            pending.Transaction = transaction;
+            pending.CommandText = "update Settings set Value = 'uncommitted' where Key = 'language';";
+            pending.ExecuteNonQuery();
+            SqliteAppDatabase.MigrateData(_root, _layout.CodexHome);
+            transaction.Rollback();
+        }
         var destination = Path.Combine(_root, "switcher-v3.db");
         var migrated = new SqliteAppDatabase(destination);
         Assert.Equal("ru", migrated.GetSetting("language"));
@@ -131,6 +139,31 @@ public sealed class V3DataAndProfileTests : IDisposable
         Assert.Equal("emoji:😀", edited.Icon);
         File.WriteAllText(_layout.ProfileEncryptedAuthPath(edited.Name), "bad fixture");
         Assert.Equal(ProfileReadiness.Problem, Assert.Single(service.ListProfiles()).Readiness);
+    }
+
+    [Fact]
+    public async Task ReappearingPreviousAuthCannotFinishLoginAndItsBackupSurvivesRetention()
+    {
+        var database = new SqliteAppDatabase(Path.Combine(_root, "test.db"));
+        var service = CreateService();
+        var begin = await service.BeginProfileLoginAsync(null, "New", null, default);
+        Assert.True(begin.Success, begin.Message);
+        var backup = Path.GetFileName(begin.BackupDirectory)!;
+
+        File.WriteAllText(_layout.AuthJsonPath, PreviousAuth);
+        var rejected = await CreateService().FinishProfileLoginAsync(default);
+
+        Assert.False(rejected.Success);
+        Assert.True(service.HasPendingProfileLogin());
+        Assert.Empty(service.ListProfiles());
+        Assert.Throws<InvalidOperationException>(() => service.DeleteAuthBackup(backup));
+        Assert.Equal(0, BackupRetentionWorker.Run(_layout, database, DateTimeOffset.UtcNow.AddYears(2)));
+        Assert.True(service.VerifyAuthBackup(begin.BackupDirectory!));
+
+        Assert.True((await service.CancelProfileLoginAsync(default)).Success);
+        Assert.Equal(PreviousAuth, File.ReadAllText(_layout.AuthJsonPath));
+        Assert.False(service.HasPendingProfileLogin());
+        Assert.Equal(1, BackupRetentionWorker.Run(_layout, database, DateTimeOffset.UtcNow.AddYears(2)));
     }
 
     [Fact]

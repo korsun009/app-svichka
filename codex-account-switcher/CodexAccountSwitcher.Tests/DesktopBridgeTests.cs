@@ -110,6 +110,58 @@ public sealed class DesktopBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task RetentionChangesPersistAndInvalidSettingsDoNotOverwriteThem()
+    {
+        var database = new SqliteAppDatabase(_databasePath);
+        database.SetSelectedCodexHome(_root);
+        database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, DateTimeOffset.UtcNow.AddDays(-4));
+        database.RecordOperation(OperationEvent.SwitchProfile, OperationResult.Failed);
+        var server = CreateServer();
+
+        var changed = await server.HandleLineAsync("""
+            {"id":"retention","command":"setRetention","payload":{"backupDays":0,"pruneManualBackups":true,"logDays":3}}
+            """, default);
+        var invalid = await server.HandleLineAsync("""
+            {"id":"retention","command":"setRetention","payload":{"backupDays":366,"pruneManualBackups":false,"logDays":0}}
+            """, default);
+        var reloaded = await CreateServer().HandleLineAsync("""{"id":"settings","command":"getSettings"}""", default);
+
+        Assert.True(changed.Ok, changed.Error);
+        Assert.False(invalid.Ok);
+        Assert.True(reloaded.Ok, reloaded.Error);
+        var settings = JsonSerializer.SerializeToElement(reloaded.Data);
+        Assert.Equal(0, settings.GetProperty("backupDays").GetInt32());
+        Assert.True(settings.GetProperty("pruneManualBackups").GetBoolean());
+        Assert.Equal(3, settings.GetProperty("logDays").GetInt32());
+        Assert.Equal("profile.switch", Assert.Single(database.ListLogs()).Event);
+    }
+
+    [Fact]
+    public async Task LogExportUsesOnlyThePublicEventFields()
+    {
+        var database = new SqliteAppDatabase(_databasePath);
+        database.SetSelectedCodexHome(_root);
+        database.RecordOperation(OperationEvent.SwitchProfile, OperationResult.Failed);
+        database.RecordLaunchAttempt(CodexLaunchRoute.Activation, CodexLaunchStatus.Ready, 123);
+        var path = Path.Combine(_root, "operations-Ж.jsonl");
+        var exported = await CreateServer().HandleLineAsync(JsonSerializer.Serialize(new
+        {
+            id = "export", command = "exportLogs", payload = new { path }
+        }), default);
+
+        Assert.True(exported.Ok, exported.Error);
+        var lines = File.ReadAllLines(path);
+        Assert.Equal(2, lines.Length);
+        foreach (var line in lines)
+        {
+            using var entry = JsonDocument.Parse(line);
+            Assert.Equal(["at", "event", "result"], entry.RootElement.EnumerateObject().Select(property => property.Name).Order());
+        }
+        Assert.Contains("codex.launch.activation.ready.123ms", lines[0]);
+        Assert.Contains("profile.switch", lines[1]);
+    }
+
+    [Fact]
     public async Task RejectsMalformedAndUnknownRequests()
     {
         var server = CreateServer();
@@ -278,6 +330,41 @@ public sealed class DesktopBridgeTests : IDisposable
         Assert.Equal("live-refreshed-value", handler.BearerToken);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LimitsResponseIsCommittedOnlyWhileItsCredentialVersionIsCurrent(bool changeAuthDuringRequest)
+    {
+        var database = new SqliteAppDatabase(_databasePath);
+        database.SetSelectedCodexHome(_root);
+        var layout = CodexHomeLayout.FromHome(_root);
+        var files = new RealFileSystem();
+        var processes = new FakeProcessService();
+        var service = new AccountSwitcherService(layout, files, processes, database);
+        var original = """{"tokens":{"access_token":"fixture-initial","account_id":"fixture"}}"""u8.ToArray();
+        var updated = """{"tokens":{"access_token":"fixture-new","account_id":"fixture"}}"""u8.ToArray();
+        files.WriteAllBytesAtomic(layout.AuthJsonPath, original);
+        var profile = service.CreateProfileFromCurrentLogin("Active", null);
+        Assert.True(profile.Success, profile.Message);
+        using var handler = new CapturingUsageHandler(() =>
+        {
+            // This runs inside the in-flight request, after the worker has sampled the credentials.
+            if (changeAuthDuringRequest) files.WriteAllBytesAtomic(layout.AuthJsonPath, updated);
+        });
+        var server = new DesktopBridgeServer(database, processService: processes,
+            httpClientFactory: () => new HttpClient(handler, disposeHandler: false));
+
+        var response = await server.HandleLineAsync("""{"id":"limits","command":"refreshLimits"}""", default);
+
+        Assert.True(response.Ok, response.Error);
+        Assert.Equal("fixture-initial", handler.BearerToken);
+        Assert.Equal(profile.ActiveProfile, service.ReadActiveProfile());
+        Assert.Equal(changeAuthDuringRequest ? updated : original, File.ReadAllBytes(layout.AuthJsonPath));
+        var cache = database.ReadLimits(_root);
+        if (changeAuthDuringRequest) Assert.Empty(cache);
+        else Assert.Equal(75, Assert.Single(cache).Value.Weekly?.PercentLeft);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))
@@ -298,13 +385,14 @@ public sealed class DesktopBridgeTests : IDisposable
         public Task LaunchCodexAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    private sealed class CapturingUsageHandler : HttpMessageHandler
+    private sealed class CapturingUsageHandler(Action? onRequest = null) : HttpMessageHandler
     {
         public string? BearerToken { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             BearerToken = request.Headers.Authorization?.Parameter;
+            onRequest?.Invoke();
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
                 Content = new StringContent("""{"rate_limit":{"primary_window":{"percent_left":75,"limit_window_seconds":604800}}}""")

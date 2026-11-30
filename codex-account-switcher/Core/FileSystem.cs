@@ -109,48 +109,36 @@ public sealed class RealFileSystem : IFileSystem
         }
 
         var items = new List<FileInventoryItem>();
-        foreach (var directory in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories))
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out var current))
         {
-            if (ShouldSkip(directory))
+            foreach (var directory in Directory.EnumerateDirectories(current))
             {
-                continue;
+                if (ShouldSkip(directory)) continue;
+
+                var relative = Path.GetRelativePath(root, directory);
+                var info = new DirectoryInfo(directory);
+                items.Add(new FileInventoryItem(
+                    relative, "directory", InventoryClassifier.Classify(relative, true),
+                    null, info.LastWriteTimeUtc, null));
+                pending.Push(directory);
             }
 
-            var info = new DirectoryInfo(directory);
-            items.Add(new FileInventoryItem(
-                Path.GetRelativePath(root, directory),
-                "directory",
-                InventoryClassifier.Classify(Path.GetRelativePath(root, directory), true),
-                null,
-                info.LastWriteTimeUtc,
-                null));
-        }
-
-        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-        {
-            if (ShouldSkip(file))
+            foreach (var file in Directory.EnumerateFiles(current))
             {
-                continue;
-            }
+                if (ShouldSkip(file)) continue;
 
-            var info = new FileInfo(file);
-            string? hash = null;
-            try
-            {
-                hash = ComputeSha256(file);
-            }
-            catch (IOException)
-            {
-                hash = "locked";
-            }
+                var relative = Path.GetRelativePath(root, file);
+                var info = new FileInfo(file);
+                string hash;
+                try { hash = ComputeSha256(file); }
+                catch (IOException) { hash = "locked"; }
 
-            items.Add(new FileInventoryItem(
-                Path.GetRelativePath(root, file),
-                "file",
-                InventoryClassifier.Classify(Path.GetRelativePath(root, file), false),
-                info.Length,
-                info.LastWriteTimeUtc,
-                hash));
+                items.Add(new FileInventoryItem(
+                    relative, "file", InventoryClassifier.Classify(relative, false),
+                    info.Length, info.LastWriteTimeUtc, hash));
+            }
         }
 
         return items.OrderBy(item => item.RelativePath, StringComparer.OrdinalIgnoreCase).ToArray();

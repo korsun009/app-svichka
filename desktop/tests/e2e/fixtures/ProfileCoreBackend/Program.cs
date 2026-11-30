@@ -1,0 +1,129 @@
+using System.Security.Cryptography;
+using System.Text;
+using CodexAccountSwitcher.Core;
+using CodexAccountSwitcher.DesktopBridge;
+using Microsoft.Data.Sqlite;
+
+// Use the production bridge, migration, SQLite and DPAPI against test data.
+// Do not run the production host because it can close or launch the user's Codex.
+var root = Environment.GetEnvironmentVariable("CODEX_SWITCHER_CORE_ROOT") ?? "";
+if (!Path.IsPathFullyQualified(root) || !Path.GetFileName(root).StartsWith("profile-core-", StringComparison.Ordinal) ||
+    !Directory.Exists(root) || File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint) ||
+    !File.Exists(Path.Combine(root, "fixture.marker")) ||
+    File.ReadAllText(Path.Combine(root, "fixture.marker")) != "profile-core-v1")
+    throw new InvalidOperationException("Missing isolated core E2E fixture root.");
+
+var home = RequireFixtureDirectory("CODEX_HOME", ".codex");
+var data = RequireFixtureDirectory("CODEX_SWITCHER_DATA_DIR", "database");
+var databasePath = Path.Combine(data, "switcher-v3.db");
+Console.InputEncoding = new UTF8Encoding(false);
+Console.OutputEncoding = new UTF8Encoding(false);
+
+switch (args)
+{
+    case ["--migrate-data"]:
+        SqliteAppDatabase.MigrateDefaultData();
+        var migrated = SqliteAppDatabase.CreateDefault();
+        migrated.SetSelectedCodexHome(home);
+        migrated.SetSetting("realtimeChats", "false");
+        UpdateRuntime(installFixture: true);
+        break;
+    case ["--desktop-bridge"]:
+        var database = SqliteAppDatabase.CreateDefault();
+        if (database.GetSelectedCodexHome() != home)
+            throw new InvalidOperationException("Core E2E database points outside the fixture.");
+        var bridge = new DesktopBridgeServer(database, processService: new FixtureCodex(root, home),
+            httpClientFactory: () => throw new InvalidOperationException("Network is disabled in core E2E."),
+            environmentVariableReader: (_, _) => null);
+        await bridge.RunAsync(Console.In, Console.Out, CancellationToken.None);
+        break;
+    case ["--worker", "runtime"]:
+        var parentExit = Task.Run(() => Console.In.ReadToEnd());
+        while (!parentExit.IsCompleted)
+        {
+            UpdateRuntime(installFixture: false);
+            await Task.WhenAny(parentExit, Task.Delay(1000));
+        }
+        break;
+    case ["--worker", "logs"]:
+        await Console.In.ReadToEndAsync();
+        break;
+    default:
+        throw new InvalidOperationException("Unexpected core E2E backend invocation.");
+}
+
+string RequireFixtureDirectory(string variable, string directory)
+{
+    var expected = Path.Combine(root, directory);
+    var actual = Environment.GetEnvironmentVariable(variable);
+    if (actual != expected || !Directory.Exists(expected) || File.GetAttributes(expected).HasFlag(FileAttributes.ReparsePoint))
+        throw new InvalidOperationException($"{variable} must use the core E2E fixture.");
+    return expected;
+}
+
+void UpdateRuntime(bool installFixture)
+{
+    // Only the runtime observation is synthetic. It supplies the same database
+    // contract as the Windows watcher without probing any installed Codex.
+    using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath,
+        Mode = SqliteOpenMode.ReadWrite
+    }.ConnectionString);
+    connection.Open();
+    using var command = connection.CreateCommand();
+    command.CommandText = installFixture
+        ? "INSERT INTO codex_runtime (id, state, version, observed_at) VALUES (1, 'running', NULL, $now) " +
+          "ON CONFLICT(id) DO UPDATE SET state = 'running', version = NULL, observed_at = excluded.observed_at;"
+        : "UPDATE codex_runtime SET observed_at = $now WHERE id = 1;";
+    command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+    command.ExecuteNonQuery();
+}
+
+sealed class FixtureCodex(string root, string home) : ICodexProcessService
+{
+    private bool _open = true;
+
+    public IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses() => _open
+        ? [new CodexProcessInfo("Synthetic Codex", 0, null) { HasOpenWindow = true }]
+        : [];
+
+    public Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Record("stop");
+        _open = false;
+        return Task.CompletedTask;
+    }
+
+    public Task LaunchCodexAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var failOnce = Path.Combine(root, "fail-next-launch");
+        if (File.Exists(failOnce))
+        {
+            File.Delete(failOnce);
+            Record("launch-failed");
+            throw new TimeoutException("Synthetic window failed to start.");
+        }
+        Record("launch");
+        _open = true;
+        return Task.CompletedTask;
+    }
+
+    public Task ConfirmFailedLaunchStoppedAsync(TimeSpan timeout, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (_open) throw new InvalidOperationException("Synthetic Codex is still open.");
+        Record("confirm-stopped");
+        return Task.CompletedTask;
+    }
+
+    private void Record(string operation)
+    {
+        var auth = Path.Combine(home, "auth.json");
+        using var input = File.Exists(auth) ? File.OpenRead(auth) : null;
+        var hash = input is null ? "-" : Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+        File.AppendAllText(Path.Combine(root, "lifecycle.log"), $"{operation} {hash}\n");
+    }
+}

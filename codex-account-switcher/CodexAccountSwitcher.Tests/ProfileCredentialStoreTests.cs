@@ -58,6 +58,16 @@ public sealed class ProfileCredentialStoreTests : IDisposable
     }
 
     [Fact]
+    public void MalformedUtf8CannotBeUsedAsASavedLogin()
+    {
+        byte[] invalidAuth = [.. "{\"OPENAI_API_KEY\":\""u8, 0xff, .. "\"}"u8];
+
+        Assert.Throws<InvalidDataException>(() => AuthDocumentValidator.Validate(invalidAuth));
+        Assert.False(ProfileAuthentication.CanOpen(invalidAuth));
+        Assert.True(ProfileAuthentication.CanOpen("""{"OPENAI_API_KEY":"fixture","displayName":"Профиль 🔐 中文"}"""u8.ToArray()));
+    }
+
+    [Fact]
     public void DoesNotDeleteLegacySnapshotWhenProtectionFails()
     {
         Directory.CreateDirectory(_layout.ProfileDirectory("legacy"));

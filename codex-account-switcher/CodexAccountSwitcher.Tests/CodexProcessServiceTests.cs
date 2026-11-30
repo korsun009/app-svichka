@@ -166,6 +166,36 @@ public sealed class CodexProcessServiceTests
     }
 
     [Fact]
+    public async Task AWindowFromAReusedActivationPidCannotConfirmTheLaunch()
+    {
+        var starting = Process(110, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe")) with
+        {
+            StartedUtc = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc)
+        };
+        var replacement = starting with { StartedUtc = starting.StartedUtc!.Value.AddSeconds(1) };
+        var inventory = new MutableProcessInventory([]);
+        var controller = new RecordingProcessController(inventory);
+        var launcher = new RecordingCodexAppLauncher(() => inventory.Add(starting));
+        inventory.OnCapture = count =>
+        {
+            // The first post-activation capture identifies the generation without a window.
+            if (count != 4) return;
+            inventory.Remove(starting.ProcessId);
+            inventory.Add(replacement);
+            controller.Windows[starting.ProcessId] = 123;
+        };
+        var service = new WindowsCodexProcessService(inventory, controller, launcher,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), attemptTimeout: TimeSpan.FromSeconds(2),
+            windowStableFor: TimeSpan.Zero);
+
+        await Assert.ThrowsAsync<CodexUnverifiedWindowException>(() => service.LaunchFreshCodexAsync(default));
+
+        Assert.Equal(1, launcher.Activations);
+        Assert.Equal(replacement, Assert.Single(inventory.Capture()));
+        Assert.Empty(controller.Operations);
+    }
+
+    [Fact]
     public async Task FreshLaunchRejectsExistingWindowBeforeCallingWindows()
     {
         var inventory = new MutableProcessInventory(CurrentTopology());
@@ -407,6 +437,43 @@ public sealed class CodexProcessServiceTests
     }
 
     [Fact]
+    public async Task StopLeavesAReportedElectronHelperWhenItAcquiresAWindowBeforeReclaim()
+    {
+        var path = Path.Combine(StoreRoot, "ChatGPT.exe");
+        var desktop = Process(100, 10, "ChatGPT", path);
+        var child = Process(103, 100, "ChatGPT", path);
+        var inventory = new MutableProcessInventory([desktop]);
+        inventory.OnCapture = count => { if (count == 2) inventory.Add(child); };
+        var controller = new RecordingProcessController(inventory);
+        controller.ElectronHelpers.Add(child.ProcessId);
+        controller.BeforeReclaim = () => controller.Windows[child.ProcessId] = 123;
+        var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2));
+
+        await Assert.ThrowsAsync<CodexUnverifiedWindowException>(() => service.StopCodexAsync(TimeSpan.FromSeconds(2), default));
+
+        Assert.Equal(["close:100", "kill:100"], controller.Operations);
+        Assert.Equal(child, Assert.Single(inventory.Capture()));
+    }
+
+    [Fact]
+    public async Task FailedLaunchConfirmationWaitsThroughAnEmptySnapshotAndPreservesTheNewProcess()
+    {
+        var desktop = Process(101, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([]);
+        inventory.OnCapture = count => { if (count == 2) inventory.Add(desktop); };
+        var controller = new RecordingProcessController(inventory);
+        var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(1), exitQuietPeriod: TimeSpan.FromSeconds(1));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ConfirmFailedLaunchStoppedAsync(TimeSpan.FromMilliseconds(200), default));
+
+        Assert.Equal(desktop, Assert.Single(inventory.Capture()));
+        Assert.Empty(controller.Operations);
+    }
+
+    [Fact]
     public async Task ReopenAcceptsTheExistingDesktopWhenActivationRestoresItsWindow()
     {
         var desktop = Process(110, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
@@ -498,8 +565,8 @@ public sealed class CodexProcessServiceTests
         var inventory = new MutableProcessInventory(CurrentTopology().Append(helper));
         var controller = new RecordingProcessController(inventory);
         var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
-            TimeSpan.Zero, TimeSpan.FromMilliseconds(5), exitQuietPeriod: TimeSpan.FromMilliseconds(10));
-        await service.StopCodexAsync(TimeSpan.FromSeconds(3), default);
+            TimeSpan.Zero, TimeSpan.Zero, exitQuietPeriod: TimeSpan.Zero);
+        await service.StopCodexAsync(TimeSpan.FromSeconds(10), default);
         Assert.Contains("kill:104", controller.Operations);
         Assert.Contains(inventory.Capture(), p => p.ProcessId == 302);
     }

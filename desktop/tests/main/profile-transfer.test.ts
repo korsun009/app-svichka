@@ -29,3 +29,25 @@ it('does no backend operation after picker cancellation', async () => {
   expect(await mocks.handlers.get('switcher:import-profiles')!(trusted, 'correct password')).toEqual({ canceled: true })
   expect(invoke).not.toHaveBeenCalled()
 })
+
+it('opens a native directory selector and returns only its first path', async () => {
+  mocks.open.mockResolvedValueOnce({ canceled: false, filePaths: ['X:/fixture/.codex', 'X:/ignored'] })
+  const selectHome = mocks.handlers.get('switcher:select-codex-home')!
+  await expect(selectHome(trusted, 'Выбрать папку')).resolves.toBe('X:/fixture/.codex')
+  expect(mocks.open).toHaveBeenCalledWith({ title: 'Выбрать папку', properties: ['openDirectory', 'dontAddToRecent'] })
+  expect(invoke).not.toHaveBeenCalled()
+})
+
+it('rejects a foreign folder picker request and treats cancel or an empty selection as null', async () => {
+  const selectHome = mocks.handlers.get('switcher:select-codex-home')!
+  await expect(selectHome({ senderFrame: { url: 'https://external.example/' } }, 'Choose folder')).rejects.toThrow('Untrusted renderer request.')
+  expect(mocks.open).not.toHaveBeenCalled()
+
+  mocks.open
+    .mockResolvedValueOnce({ canceled: true, filePaths: ['X:/ignored'] })
+    .mockResolvedValueOnce({ canceled: false, filePaths: [] })
+  await expect(selectHome(trusted, 'Invalid\nTitle')).resolves.toBeNull()
+  expect(mocks.open).toHaveBeenLastCalledWith({ title: 'Select Codex Home', properties: ['openDirectory', 'dontAddToRecent'] })
+  await expect(selectHome(trusted)).resolves.toBeNull()
+  expect(invoke).not.toHaveBeenCalled()
+})

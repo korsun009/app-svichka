@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using CodexAccountSwitcher.Core;
 
@@ -38,29 +40,55 @@ public sealed class ChatSessionServiceTests
     }
 
     [Theory]
-    [InlineData("notLoaded", true)]
-    [InlineData("active", false)]
-    public async Task CorruptItemCanUseIndexedTurnOnlyIfThreadIsInactive(string status, bool canCapture)
+    [InlineData("notLoaded", true, true)]
+    [InlineData("notLoaded", true, false)]
+    [InlineData("active", false, true)]
+    public async Task CorruptItemCanUseIndexedTurnOnlyIfThreadIsInactive(string status, bool canCapture, bool unreadOnLocalHost)
     {
         var root = Path.Combine(Path.GetTempPath(), "codex-switcher-capture-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            void Seed(string file, string statement)
+            void Seed(string file, string statement, string? state = null)
             {
                 using var db = new Microsoft.Data.Sqlite.SqliteConnection("Pooling=False;Data Source=" + Path.Combine(root, file));
                 db.Open();
                 using var cmd = db.CreateCommand();
                 cmd.CommandText = statement;
+                if (state is not null) cmd.Parameters.AddWithValue("$state", state);
                 cmd.ExecuteNonQuery();
             }
 
+            var layout = CodexHomeLayout.FromHome(root);
+            var claims = Convert.ToBase64String("""{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture-user"}}"""u8);
+            File.WriteAllText(layout.AuthJsonPath, JsonSerializer.Serialize(new
+            {
+                tokens = new { account_id = "fixture-account", id_token = $"fixture.{claims.TrimEnd('=')}.fixture" }
+            }));
+            var identity = Convert.ToHexString(SHA256.HashData("""["chatgpt","fixture-account","fixture-user"]"""u8)).ToLowerInvariant();
+            var state = new JsonObject
+            {
+                ["version"] = 1,
+                ["unreadByIdentity"] = new JsonObject
+                {
+                    [identity] = new JsonObject
+                    {
+                        [SqliteRendererState.StandardLocalHost] = unreadOnLocalHost ? new JsonArray("bad") : new JsonArray(),
+                        ["local:other-host"] = new JsonArray("bad")
+                    }
+                }
+            };
+            Seed(".codex-global-state.sqlite", """
+                PRAGMA user_version=1;
+                CREATE TABLE settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key));
+                INSERT INTO settings VALUES ('global','electron-thread-read-state-v1',$state);
+                """, state.ToJsonString());
             Seed("state_5.sqlite", "CREATE TABLE threads(id,archived,updated_at); INSERT INTO threads VALUES('bad',0,1)");
             Seed("thread_history_1.sqlite", """
                 CREATE TABLE thread_turns(thread_id,turn_id,rollout_ordinal,status,error_json);
                 INSERT INTO thread_turns VALUES('bad','last',1,'failed','{"message":"indexed error"}');
                 """);
-            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), new CorruptItemClient(status));
+            var service = new ChatSessionService(layout, new CorruptItemClient(status));
             if (!canCapture)
             {
                 await Assert.ThrowsAnyAsync<IOException>(() => service.CaptureAsync(default));
@@ -71,7 +99,7 @@ public sealed class ChatSessionServiceTests
             Assert.Equal("last", chat.TurnId);
             Assert.Equal("failed", chat.TurnStatus);
             Assert.Contains("indexed error", chat.Error);
-            Assert.True(chat.Unread);
+            Assert.Equal(unreadOnLocalHost, chat.Unread);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -85,7 +113,7 @@ public sealed class ChatSessionServiceTests
                     {"result":{"success":false,"contentItems":[{"type":"text","text":"failed to access thread history: error occurred while decoding column \"item_json\": invalid utf-8 sequence of 1 bytes from index 42"}]}}
                     """));
             return Task.FromResult(new JsonObject { ["threads"] = new JsonArray(new JsonObject
-                { ["id"] = "bad", ["status"] = status, ["kind"] = "codex", ["hostId"] = "local", ["isUnread"] = true }) });
+                { ["id"] = "bad", ["status"] = status, ["kind"] = "codex", ["hostId"] = "local" }) });
         }
     }
 

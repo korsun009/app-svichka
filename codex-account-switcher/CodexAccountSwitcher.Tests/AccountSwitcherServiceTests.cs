@@ -33,8 +33,12 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     public async Task ContinuationIsOptInAndFailuresRespectSwitchCommit(bool enabled, bool running,
         bool failCapture, bool failContinue, bool success)
     {
-        AddProfiles("target");
+        AddProfiles("previous", "target");
         File.WriteAllText(_layout.ProfileAuthPath("target"), "{\"OPENAI_API_KEY\":\"target-secret\"}");
+        var previousMarker = JsonSerializer.Serialize(new ActiveProfileState("previous", DateTimeOffset.UtcNow));
+        File.WriteAllText(_layout.ActiveProfilePath, previousMarker);
+        var previousSession = Path.Combine(_root, "sessions", "thread.jsonl");
+        var sessionBefore = File.ReadAllText(previousSession);
         _processService.Running = running;
         var sessions = new FakeSessions(_processService, failCapture, failContinue);
         var service = new AccountSwitcherService(_layout, _fileSystem, _processService,
@@ -44,7 +48,16 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.Equal(running, sessions.Captured);
         Assert.Equal(enabled && running && !failCapture, sessions.Continued);
         Assert.Equal(success, _processService.StopCalled);
+        Assert.Equal(success, _processService.LaunchCalled);
         Assert.Equal(success ? "{\"OPENAI_API_KEY\":\"target-secret\"}" : "{\"OPENAI_API_KEY\":\"live-secret\"}", File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal(success ? "target" : "previous", service.ReadActiveProfile());
+        Assert.Equal(sessionBefore, File.ReadAllText(previousSession));
+        if (!success)
+        {
+            Assert.Equal(previousMarker, File.ReadAllText(_layout.ActiveProfilePath));
+            Assert.Null(result.BackupDirectory);
+            Assert.Empty(service.ListAuthBackups());
+        }
     }
 
     [Theory]
@@ -133,11 +146,16 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.Null(result.BackupDirectory);
     }
 
-    [Fact]
-    public async Task UnusableSavedLoginIsRejectedBeforeClosingCodex()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnusableSavedLoginIsRejectedBeforeClosingCodex(bool invalidUtf8)
     {
         AddProfiles("target");
-        File.WriteAllText(_layout.ProfileAuthPath("target"), """{"tokens":{"account_id":"fixture-without-access"}}""");
+        var savedAuthPath = _layout.ProfileAuthPath("target");
+        byte[] savedAuth = invalidUtf8 ? [.. "{\"OPENAI_API_KEY\":\""u8, 0xff, .. "\"}"u8]
+            : """{"tokens":{"account_id":"fixture-without-access"}}"""u8.ToArray();
+        File.WriteAllBytes(savedAuthPath, savedAuth);
         var priorAuth = File.ReadAllText(_layout.AuthJsonPath);
         _processService.Running = true;
 
@@ -145,6 +163,8 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.False(result.Success);
         Assert.False(_processService.StopCalled);
         Assert.False(_processService.LaunchCalled);
+        Assert.Null(result.BackupDirectory);
+        if (invalidUtf8) Assert.Equal(savedAuth, File.ReadAllBytes(savedAuthPath));
         Assert.Equal(priorAuth, File.ReadAllText(_layout.AuthJsonPath));
     }
 
@@ -629,6 +649,8 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         Assert.False(projects.TryGetProperty("cloud", out _));
         Assert.Equal("in-stack", target.GetProperty("globals").GetProperty("thread-project-assignments").GetProperty("t").GetProperty("projectId").GetString());
         var stack = target.GetProperty("atoms").GetProperty("sidebar-custom-sections-v3").GetProperty("dest").GetProperty("sections")[0];
+        var projectOrder = target.GetProperty("atoms").GetProperty("unified-sidebar-project-order-v1");
+        Assert.Equal(["codex:project:ordinary", "codex:project:in-stack"], projectOrder.EnumerateArray().Select(item => item.GetString()));
         Assert.DoesNotContain("external", target.GetRawText());
         if (!knownTarget)
         {
@@ -869,8 +891,11 @@ public sealed class AccountSwitcherServiceTests : IDisposable
             CREATE TABLE settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key)) WITHOUT ROWID;
             INSERT INTO settings VALUES
                 ('global','electron-renderer-content-owner',$owner),
+                ('global','local-projects','{"p1":{"id":"p1","rootPaths":["X:/p1"]},"p2":{"id":"p2","rootPaths":["X:/p2"]}}'),
                 ('global',$a,'{}'),
                 ($a,'sidebar-custom-sections-v3','{"a":{"sections":[{"id":"s","name":"Local","hostSectionIds":{"local":"s"},"itemKeys":["codex:thread:local:t","chatgpt:project:private-a"]}]}}'),
+                ($a,'unified-sidebar-project-order-v1','["codex:project:p2","chatgpt:project:private-a","codex:project:p1"]'),
+                ($b,'unified-sidebar-project-order-v1','["chatgpt:project:private-b","codex:project:p1"]'),
                 ($b,'unrelated-owner-atom','"keep"');
             """;
         command.Parameters.AddWithValue("$owner", JsonSerializer.Serialize(Owner("a")));
@@ -897,6 +922,11 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         }
         command.CommandText = "SELECT value FROM settings WHERE scope=$b AND key='unrelated-owner-atom'";
         Assert.Equal("\"keep\"", command.ExecuteScalar());
+        command.CommandText = "SELECT value FROM settings WHERE scope=$b AND key='unified-sidebar-project-order-v1'";
+        using var order = JsonDocument.Parse((string)command.ExecuteScalar()!);
+        var expectedOrder = failLaunch ? new[] { "chatgpt:project:private-b", "codex:project:p1" }
+            : ["codex:project:p2", "codex:project:p1", "chatgpt:project:private-b"];
+        Assert.Equal(expectedOrder, order.RootElement.EnumerateArray().Select(item => item.GetString()));
     }
 
     [Fact]

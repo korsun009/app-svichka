@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 interface PackageConfig {
   version: string
-  scripts: { 'package:dir': string; 'package:win': string }
+  scripts: { build: string; 'test:e2e': string; 'package:dir': string; 'package:win': string }
   build: {
     appId: string
     extraMetadata: { author: { name: string; url: string } }
@@ -19,6 +19,15 @@ interface PackageConfig {
 }
 
 describe('release configuration', () => {
+  it('routes every packaged desktop build through the mandatory local suite', () => {
+    const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
+
+    expect(config.scripts.build).toContain('../scripts/test-local.ps1')
+    expect(config.scripts['test:e2e']).toContain('playwright.local.config.ts')
+    expect(config.scripts['package:dir']).toMatch(/^pnpm build && /)
+    expect(config.scripts['package:win']).toMatch(/^pnpm build && /)
+  })
+
   it('keeps the established installer identity for the stable release', () => {
     const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
 

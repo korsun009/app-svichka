@@ -15,11 +15,11 @@
   },
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "pwsh -NoProfile -File ../scripts/test-local.ps1",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --pool=forks --maxWorkers=1",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --config playwright.local.config.ts",
     "package:dir": "pnpm build && electron-builder --dir --win --x64 --ia32 --publish never",
     "package:win": "pnpm build && electron-builder --win nsis msi --x64 --ia32 --publish never"
   },

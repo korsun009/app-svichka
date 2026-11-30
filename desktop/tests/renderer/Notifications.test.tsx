@@ -11,6 +11,12 @@ function Fixture() {
     <button onClick={() => put('first', { message: 'First saved', tone: 'success' })}>First</button>
     <button onClick={() => put('second', { message: 'Second saved', tone: 'success' })}>Second</button>
     <button onClick={() => put('switch', { message: 'Switching', tone: 'working', pinned: true })}>Start</button>
+    <button onClick={() => put('switch', {
+      message: 'Waiting for recovery',
+      tone: 'working',
+      pinned: true,
+      countdown: { deadline: Date.now() + 4_000, durationMs: 4_000 }
+    })}>Wait</button>
     <button onClick={() => put('switch', { message: 'Finished', tone: 'success' })}>Finish</button>
     <NotificationStack items={items} dismiss={dismiss} t={t} />
   </>
@@ -40,4 +46,44 @@ it('keeps each finished notification for its own 20 seconds and retains active w
   expect(screen.getByText('Finished')).toBeVisible()
   act(() => vi.advanceTimersByTime(1))
   expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull()
+})
+
+it('announces the countdown against its deadline and removes the timer on completion', () => {
+  vi.useFakeTimers()
+  render(<Fixture />)
+  fireEvent.click(screen.getByRole('button', { name: 'Wait' }))
+
+  const countdown = screen.getByRole('progressbar', { name: 'Time until messages are sent' })
+  expect(countdown).toHaveAttribute('aria-valuetext', 'Sending in 4 s')
+  expect(countdown).toHaveAttribute('aria-valuenow', '100')
+  act(() => vi.advanceTimersByTime(2_200))
+  expect(countdown).toHaveAttribute('aria-valuetext', 'Sending in 2 s')
+  expect(countdown).toHaveAttribute('aria-valuenow', '45')
+  act(() => vi.advanceTimersByTime(6_000))
+  expect(countdown).toHaveAttribute('aria-valuenow', '0')
+  expect(countdown).toHaveAttribute('aria-valuetext', 'Sending in 0 s')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Finish' }))
+  expect(screen.queryByRole('progressbar')).toBeNull()
+  expect(vi.getTimerCount()).toBe(1)
+  expect(screen.getByRole('status')).toHaveTextContent('Finished')
+})
+
+it('hides and disables older cards when collapsed, then dismisses only the chosen card', () => {
+  render(<Fixture />)
+  fireEvent.click(screen.getByRole('button', { name: 'First' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Second' }))
+  const stack = within(screen.getByRole('region', { name: 'Notifications' }))
+
+  expect(stack.getAllByRole('status').map(row => row.textContent)).toEqual(['Second saved'])
+  expect(stack.getAllByRole('button', { name: 'Close notification' })).toHaveLength(1)
+  fireEvent.click(stack.getByRole('button', { name: 'Expand notifications (2)' }))
+  expect(stack.getAllByRole('status').map(row => row.textContent)).toEqual(['Second saved', 'First saved'])
+  expect(stack.getByRole('button', { name: 'Collapse notifications (2)' })).toHaveAttribute('aria-expanded', 'true')
+  const second = stack.getByText('Second saved').closest('article')!
+  fireEvent.click(within(second).getByRole('button', { name: 'Close notification' }))
+
+  expect(stack.getByRole('status')).toHaveTextContent('First saved')
+  expect(stack.queryByRole('button', { name: /notifications \(2\)/ })).toBeNull()
+  expect(stack.queryByText('Second saved')).toBeNull()
 })

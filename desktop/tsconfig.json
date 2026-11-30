@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["node", "vitest/globals", "@testing-library/jest-dom"]
   },
-  "include": ["src", "tests", "electron.vite.config.ts", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["src", "tests", "electron.vite.config.ts", "vitest.config.ts", "playwright*.config.ts"]
 }

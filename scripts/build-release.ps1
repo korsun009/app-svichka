@@ -3,7 +3,6 @@
 param(
     [string]$StageRoot = (Join-Path $env:SystemDrive ("codex-build\stage-" + (Get-Date -Format "yyyyMMdd-HHmmss"))),
     [string]$OutputDirectory,
-    [switch]$SkipTests,
     [switch]$AllowUnsigned
 )
 
@@ -73,13 +72,17 @@ $backendStage = Join-Path $StageRoot "codex-account-switcher"
 $desktopStage = Join-Path $StageRoot "desktop"
 
 Copy-SourceTree -Source $backendSource -Destination $backendStage -ExcludedDirectoryNames @("bin", "obj", ".vs")
-Copy-SourceTree -Source $desktopSource -Destination $desktopStage -ExcludedDirectoryNames @("node_modules", "out", "release", "test-results", "playwright-report")
+Copy-SourceTree -Source $desktopSource -Destination $desktopStage -ExcludedDirectoryNames @("node_modules", "out", "release", "test-results", "playwright-report", "bin", "obj")
 Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination (Join-Path $StageRoot "LICENSE")
+New-Item -ItemType Directory -Path (Join-Path $StageRoot "scripts") -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "test-local.ps1") -Destination (Join-Path $StageRoot "scripts")
 
-if (-not $SkipTests) {
-    Invoke-Checked -FailureMessage "Backend tests failed." -Command {
-        dotnet test (Join-Path $backendStage "CodexAccountSwitcher.Tests\CodexAccountSwitcher.Tests.csproj") --configuration Release --verbosity minimal
-    }
+Push-Location $desktopStage
+try {
+    Invoke-Checked -FailureMessage "pnpm install failed." -Command { pnpm install --frozen-lockfile }
+    Invoke-Checked -FailureMessage "Required local tests or the Electron build failed." -Command { pnpm build }
+} finally {
+    Pop-Location
 }
 
 $backendTargets = [ordered]@{
@@ -103,12 +106,6 @@ foreach ($entry in $backendTargets.GetEnumerator()) {
 
 Push-Location $desktopStage
 try {
-    Invoke-Checked -FailureMessage "pnpm install failed." -Command { pnpm install --frozen-lockfile }
-    if (-not $SkipTests) {
-        Invoke-Checked -FailureMessage "TypeScript validation failed." -Command { pnpm typecheck }
-        Invoke-Checked -FailureMessage "Electron tests failed." -Command { pnpm test }
-    }
-    Invoke-Checked -FailureMessage "Electron build failed." -Command { pnpm build }
     Invoke-Checked -FailureMessage "NSIS packaging failed." -Command {
         pnpm exec electron-builder --win nsis --x64 --ia32 --publish never
     }

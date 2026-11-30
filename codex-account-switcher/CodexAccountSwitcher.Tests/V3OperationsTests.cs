@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
 using CodexAccountSwitcher.Core;
+using Microsoft.Data.Sqlite;
 
 namespace CodexAccountSwitcher.Tests;
 
@@ -11,12 +14,25 @@ public sealed class V3OperationsTests : IDisposable
     public void ApiKeyIsScopedAndRevocationTakesEffectAcrossConnections()
     {
         var database = CreateDatabase();
+        Assert.False(database.HasApiKeys());
         var issued = database.CreateApiKey("Home dashboard", "read");
         Assert.Equal("read", CreateDatabase().AuthenticateApiKey(issued.Secret));
         Assert.Null(database.AuthenticateApiKey(issued.Secret + "x"));
+        var forged = issued.Secret[..^1] + (issued.Secret[^1] == '0' ? '1' : '0');
+        Assert.Null(database.AuthenticateApiKey(forged));
         Assert.Equal(issued.Id, Assert.Single(database.ListApiKeys()).Id);
+        Assert.True(database.HasApiKeys());
+        using (var connection = new SqliteConnection($"Data Source={database.DatabasePath};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT SecretHash FROM ManagedApiKeys";
+            var hash = Assert.IsType<byte[]>(command.ExecuteScalar());
+            Assert.Equal(SHA256.HashData(Encoding.UTF8.GetBytes(issued.Secret)), hash);
+        }
         Assert.True(database.DeleteApiKey(issued.Id));
-        Assert.Null(database.AuthenticateApiKey(issued.Secret));
+        Assert.False(CreateDatabase().HasApiKeys());
+        Assert.Null(CreateDatabase().AuthenticateApiKey(issued.Secret));
     }
 
     [Fact]
