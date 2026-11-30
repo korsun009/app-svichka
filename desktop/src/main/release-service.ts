@@ -11,7 +11,8 @@ import { readBounded, verifyFile, type Baseline, type TransferProgress } from '.
 import { compareVersions, MANIFEST_NAME, validVersion, verifyUpdateManifest, type SignedManifest } from './update-manifest'
 import {
   assertMachineNsisTarget, assertPlainWindowsPath, assertWindowsSignature, encodedScript, executableName, getInstallation, getRegistrations,
-  installerArguments, invokeWindows, msiRemovalArguments, psQuote, runWindowsScript,
+  installerArguments, invokeWindows, machineNsisTargetProbe, msiRemovalArguments, plainWindowsPathCommand,
+  plainWindowsPathProbe, psQuote, runWindowsScript,
   verifyInstalledRegistration, verifyMsiIdentity, verifyWindowsExecutable,
   versionFromRegistration, type Installation
 } from './windows-installation'
@@ -373,6 +374,8 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
     $env:PSModulePath = Join-Path $PSHOME 'Modules'
     Set-Location -LiteralPath ([Environment]::GetFolderPath('System'))
     ${invokeInstallerFunction}
+    ${plainWindowsPathProbe}
+    ${machineNsisTargetProbe(installation)}
     function Send-Status([string]$status) {
       $evt = [Threading.EventWaitHandle]::OpenExisting((${psQuote(signalPrefix)} + $status))
       try { [void]$evt.Set() } finally { $evt.Dispose() }
@@ -407,10 +410,10 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
     $attempted = $false
     try {
       try {
-        ${assertPlainWindowsPath(installation.directory)}
-        ${assertMachineNsisTarget(installation)}
-        ${assertPlainWindowsPath(next.path)}
-        ${assertPlainWindowsPath(previous.path)}
+        ${plainWindowsPathCommand(installation.directory)}
+        Assert-SwitcherNsisTarget
+        ${plainWindowsPathCommand(next.path)}
+        ${plainWindowsPathCommand(previous.path)}
         [IO.File]::Copy(${psQuote(next.path)}, $newPackage, $false)
         [IO.File]::Copy(${psQuote(previous.path)}, $oldPackage, $false)
         ${validatePackageScript('$newPackage', next)}
@@ -425,8 +428,8 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
       if ($decision -eq 'admin-rollback') {
         try {
           if ($attempted) {
-            ${assertPlainWindowsPath(installation.directory, true)}
-            ${assertMachineNsisTarget(installation, true)}
+            ${plainWindowsPathCommand(installation.directory, true)}
+            Assert-SwitcherNsisTarget -Recovering
             ${rollback}
           }
           Send-Status 'restored'

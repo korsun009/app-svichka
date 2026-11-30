@@ -213,18 +213,24 @@ export function msiRemovalArguments(packagePath: string): string {
   return '/x "' + packagePath + '" /qn /norestart SWITCHERUPDATEROLLBACK=1'
 }
 
-export function assertPlainWindowsPath(path: string, allowMissingLeaf = false) {
+export const plainWindowsPathProbe = [
+  'function Assert-PlainSwitcherPath([string]$path, [switch]$AllowMissingLeaf) {',
+  '  if ($AllowMissingLeaf -and !(Test-Path -LiteralPath $path)) { $path = [IO.Path]::GetDirectoryName($path) }',
+  '  while ($path) {',
+  '    $checkedItem = Get-Item -LiteralPath $path -Force',
+  '    if ($checkedItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked update destination" }',
+  '    $path = [IO.Path]::GetDirectoryName($path)',
+  '  }',
+  '}'
+].join('\n')
+
+export function plainWindowsPathCommand(path: string, allowMissingLeaf = false) {
   if (!drivePath(path)) throw new Error('Unsafe update destination')
-  return [
-    '$checkedPath = ' + psQuote(path),
-    allowMissingLeaf
-      ? 'if (!(Test-Path -LiteralPath $checkedPath)) { $checkedPath = [IO.Path]::GetDirectoryName($checkedPath) }' : '',
-    'while ($checkedPath) {',
-    '  $checkedItem = Get-Item -LiteralPath $checkedPath -Force',
-    '  if ($checkedItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked update destination" }',
-    '  $checkedPath = [IO.Path]::GetDirectoryName($checkedPath)',
-    '}'
-  ].join('\n')
+  return 'Assert-PlainSwitcherPath ' + psQuote(path) + (allowMissingLeaf ? ' -AllowMissingLeaf' : '')
+}
+
+export function assertPlainWindowsPath(path: string, allowMissingLeaf = false) {
+  return plainWindowsPathProbe + '\n' + plainWindowsPathCommand(path, allowMissingLeaf)
 }
 
 export const msiProbeFunction = String.raw`
@@ -268,8 +274,10 @@ export async function verifyInstalledRegistration(installation: Installation, ve
 }
 
 
-export function assertMachineNsisTarget(installation: Installation, recovering = false): string {
-  if (installation.kind !== 'nsis' || installation.scope !== 'machine') return ''
+export function machineNsisTargetProbe(installation: Installation): string {
+  if (installation.kind !== 'nsis' || installation.scope !== 'machine') {
+    return 'function Assert-SwitcherNsisTarget([switch]$Recovering) {}'
+  }
   const uninstaller = installation.registration?.uninstaller
   if (!uninstaller || !drivePath(uninstaller) || !same(uninstaller, win32.join(installation.directory, 'Uninstall Codex Account Switcher.exe'))) {
     throw new Error('Cannot verify the registered machine uninstaller')
@@ -277,6 +285,7 @@ export function assertMachineNsisTarget(installation: Installation, recovering =
   // A machine NSIS upgrade may run its registered uninstaller with elevation.
   // Reject local paths where a regular user could replace it or an ancestor.
   const aclCheck = [
+    'function Assert-SwitcherNsisTarget([switch]$Recovering) {',
     '$checkedPath = ' + psQuote(uninstaller),
     '$trustedOwners = @("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")',
     '$baseRights = [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor [Security.AccessControl.FileSystemRights]::WriteAttributes -bor [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes',
@@ -297,9 +306,14 @@ export function assertMachineNsisTarget(installation: Installation, recovering =
     '  $pathLevels += 1',
     '}',
     'if (Test-Path -LiteralPath ' + psQuote(uninstaller) + ') {',
-    assertPlainWindowsPath(uninstaller),
+    plainWindowsPathCommand(uninstaller),
     assertWindowsSignature(psQuote(uninstaller)),
-    recovering ? '}' : '} else { throw "The machine uninstaller is missing" }'
+    '} elseif (!$Recovering) { throw "The machine uninstaller is missing" }',
+    '}'
   ]
   return aclCheck.join('\n')
+}
+
+export function assertMachineNsisTarget(installation: Installation) {
+  return [plainWindowsPathProbe, machineNsisTargetProbe(installation), 'Assert-SwitcherNsisTarget'].join('\n')
 }
