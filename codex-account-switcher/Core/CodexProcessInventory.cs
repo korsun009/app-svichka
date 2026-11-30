@@ -19,10 +19,11 @@ public interface IProcessInventory
 public interface IProcessController
 {
     bool TryCloseMainWindow(ProcessInventoryEntry process);
-    void KillProcessTree(ProcessInventoryEntry process);
+    void KillProcess(ProcessInventoryEntry process);
     nint FindDesktopWindow(ProcessInventoryEntry process, bool requireResponsive, bool restoreMinimized);
     bool IsSuspended(ProcessInventoryEntry process);
-    void KillHeadlessProcess(ProcessInventoryEntry process);
+    bool HasStoreTaskbarIdentity(ProcessInventoryEntry process, nint window);
+    void KillHeadlessProcess(ProcessInventoryEntry process, bool requireSuspended);
 }
 
 public sealed class WindowsProcessInventory : IProcessInventory
@@ -183,19 +184,20 @@ public sealed class WindowsProcessController : IProcessController
         return runningProcess?.CloseMainWindow() ?? false;
     }
 
-    public void KillProcessTree(ProcessInventoryEntry process)
+    public void KillProcess(ProcessInventoryEntry process)
     {
         using var runningProcess = GetValidatedStoreProcess(process);
         if (runningProcess is not null && !runningProcess.HasExited)
         {
-            runningProcess.Kill(entireProcessTree: true);
+            runningProcess.Kill();
         }
     }
 
-    public void KillHeadlessProcess(ProcessInventoryEntry expected)
+    public void KillHeadlessProcess(ProcessInventoryEntry expected, bool requireSuspended)
     {
         using var process = GetValidatedStoreProcess(expected);
-        if (process is null || process.HasExited || FindDesktopWindow(expected, false, false) != 0) return;
+        if (process is null || process.HasExited || FindDesktopWindow(expected, false, false) != 0 ||
+            requireSuspended && !IsSuspended(expected)) return;
         // Recovery owns only this observed process. Other descendants can include user tools.
         process.Kill();
     }
@@ -217,7 +219,6 @@ public sealed class WindowsProcessController : IProcessController
         // A cloaked window on another desktop must still protect an existing
         // instance from cleanup, but it cannot confirm a successful launch.
         if (!requireResponsive) return window;
-        if (!WindowsTaskbarIdentity.MatchesDesktop(process.ProcessId, window)) return 0;
         if (DwmGetWindowAttribute(window, cloaked, out var cloakState, sizeof(int)) == 0 && cloakState != 0)
             return 0;
 
@@ -231,6 +232,10 @@ public sealed class WindowsProcessController : IProcessController
         }
         return window;
     }
+
+    public bool HasStoreTaskbarIdentity(ProcessInventoryEntry process, nint window) =>
+        window != 0 && GetWindowThreadProcessId(window, out var owner) != 0 &&
+        owner == process.ProcessId && WindowsTaskbarIdentity.MatchesDesktop(process.ProcessId, window);
 
     public bool IsSuspended(ProcessInventoryEntry process)
     {

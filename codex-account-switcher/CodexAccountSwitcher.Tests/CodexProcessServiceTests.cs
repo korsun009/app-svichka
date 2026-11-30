@@ -68,7 +68,7 @@ public sealed class CodexProcessServiceTests
 
         await service.StopCodexAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
 
-        Assert.Equal(["close:100", "kill:100"], controller.Operations);
+        Assert.Equal(["close:100", "kill:100", "kill:101", "kill:102", "kill:103"], controller.Operations);
         Assert.DoesNotContain(controller.Operations, operation => operation.Contains(":200", StringComparison.Ordinal));
         Assert.DoesNotContain(controller.Operations, operation => operation.Contains(":300", StringComparison.Ordinal));
         Assert.DoesNotContain(controller.Operations, operation => operation.Contains(":301", StringComparison.Ordinal));
@@ -177,6 +177,53 @@ public sealed class CodexProcessServiceTests
         await Assert.ThrowsAsync<CodexUnverifiedWindowException>(() => service.LaunchFreshCodexAsync(default));
         Assert.Equal(0, launcher.Activations);
         Assert.Empty(controller.Operations);
+    }
+
+    [Fact]
+    public async Task ManuallyLaunchedDesktopIsOpenForMonitoringButCannotConfirmAStoreLaunch()
+    {
+        var desktop = Process(110, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([desktop]);
+        var controller = new RecordingProcessController(inventory);
+        controller.Windows[110] = 1234;
+        controller.WrongTaskbarIdentity.Add(110);
+        var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(1), windowStableFor: TimeSpan.Zero);
+
+        Assert.True(Assert.Single(service.FindRunningCodexProcesses()).HasOpenWindow);
+        await Assert.ThrowsAsync<CodexUnverifiedWindowException>(() => service.LaunchCodexAsync(default));
+        Assert.Empty(controller.Operations);
+    }
+
+    [Fact]
+    public async Task AlreadyOpenDesktopThatHidesDuringActivationCannotBeReclaimed()
+    {
+        var desktop = Process(110, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([desktop]);
+        var controller = new RecordingProcessController(inventory);
+        controller.Windows[110] = 99;
+        var launcher = new RecordingCodexAppLauncher(() => controller.Windows.Clear(), pid: 110);
+        var service = new WindowsCodexProcessService(inventory, controller, launcher,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), attemptTimeout: TimeSpan.FromMilliseconds(20));
+        await Assert.ThrowsAsync<TimeoutException>(() => service.LaunchCodexAsync(default));
+        Assert.Empty(controller.Operations);
+        Assert.Equal(desktop, Assert.Single(inventory.Capture()));
+    }
+
+    [Fact]
+    public async Task SuspendedOrphanThatWakesBeforeTerminationIsPreserved()
+    {
+        var desktop = Process(100, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([desktop]);
+        var controller = new RecordingProcessController(inventory);
+        controller.Suspended.Add(100);
+        controller.BeforeReclaim = () => controller.Suspended.Clear();
+        var rejected = new RecordingCodexAppLauncher(() => throw new InvalidOperationException());
+        var service = new WindowsCodexProcessService(inventory, controller, rejected,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), suspendedFor: TimeSpan.FromMilliseconds(3));
+        await Assert.ThrowsAsync<TimeoutException>(() => service.LaunchCodexAsync(default));
+        Assert.Empty(controller.Operations);
+        Assert.Equal(desktop, Assert.Single(inventory.Capture()));
     }
 
     [Fact]
@@ -289,6 +336,30 @@ public sealed class CodexProcessServiceTests
         Assert.False(Assert.Single(service.FindRunningCodexProcesses()).HasOpenWindow);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopPreservesNewDesktopDuringExitQuietPeriod(bool hasWindow)
+    {
+        var original = Process(100, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var newer = Process(110, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([original]);
+        var controller = new RecordingProcessController(inventory);
+        inventory.OnCapture = count =>
+        {
+            if (count != 4) return;
+            inventory.Add(newer);
+            if (hasWindow) controller.Windows[110] = 5432;
+        };
+        var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(1), exitQuietPeriod: TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAsync<CodexUnverifiedWindowException>(() => service.StopCodexAsync(TimeSpan.FromSeconds(3), default));
+
+        Assert.Equal(["close:100", "kill:100"], controller.Operations);
+        Assert.Equal(newer, Assert.Single(inventory.Capture()));
+    }
+
     [Fact]
     public async Task StopWaitsThroughBriefEmptySnapshotWhenAnOrphanIsStillStarting()
     {
@@ -360,24 +431,7 @@ public sealed class CodexProcessServiceTests
             return _processes.OrderBy(process => process.ProcessId).ToArray();
         }
 
-        public void RemoveTree(int rootProcessId)
-        {
-            var ids = new HashSet<int> { rootProcessId };
-            var changed = true;
-            while (changed)
-            {
-                changed = false;
-                foreach (var process in _processes)
-                {
-                    if (ids.Contains(process.ParentProcessId) && ids.Add(process.ProcessId))
-                    {
-                        changed = true;
-                    }
-                }
-            }
 
-            _processes.RemoveAll(process => ids.Contains(process.ProcessId));
-        }
     }
 
     private sealed class RecordingProcessController : IProcessController
@@ -392,6 +446,10 @@ public sealed class CodexProcessServiceTests
         public List<string> Operations { get; } = [];
         public Dictionary<int, nint> Windows { get; } = [];
         public HashSet<int> Suspended { get; } = [];
+        public Action? BeforeReclaim { get; set; }
+        public HashSet<int> WrongTaskbarIdentity { get; } = [];
+        public bool HasStoreTaskbarIdentity(ProcessInventoryEntry process, nint window) =>
+            !WrongTaskbarIdentity.Contains(process.ProcessId);
 
         public nint FindDesktopWindow(ProcessInventoryEntry process, bool requireResponsive, bool restoreMinimized) =>
             requireResponsive && IsSuspended(process) ? 0 : Windows.GetValueOrDefault(process.ProcessId);
@@ -403,16 +461,18 @@ public sealed class CodexProcessServiceTests
             return true;
         }
 
-        public void KillHeadlessProcess(ProcessInventoryEntry process)
+        public void KillHeadlessProcess(ProcessInventoryEntry process, bool requireSuspended)
         {
+            BeforeReclaim?.Invoke();
+            if (requireSuspended && !IsSuspended(process)) return;
             Operations.Add($"reclaim:{process.ProcessId}");
             _inventory.Remove(process.ProcessId);
         }
 
-        public void KillProcessTree(ProcessInventoryEntry process)
+        public void KillProcess(ProcessInventoryEntry process)
         {
             Operations.Add($"kill:{process.ProcessId}");
-            _inventory.RemoveTree(process.ProcessId);
+            _inventory.Remove(process.ProcessId);
         }
     }
 
