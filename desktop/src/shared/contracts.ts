@@ -187,11 +187,12 @@ export interface BridgeResponse<T = unknown> {
 
 export interface UpdateState {
   supported: boolean
-  phase: 'disabled' | 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error'
+  phase: 'disabled' | 'idle' | 'checking' | 'available' | 'handing-off' | 'up-to-date' | 'error'
   currentVersion: string
   availableVersion: string | null
   releaseDate: string | null
   downloadPercent: number | null
+  announcement: string | null
 }
 
 export interface RemoteConnectionSummary {
@@ -212,9 +213,8 @@ export interface RemoteConnectionTestResult {
 export interface UpdateApi {
   get(): Promise<UpdateState>
   check(): Promise<UpdateState>
-  download(): Promise<UpdateState>
-  install(): Promise<void>
-  openRelease(): Promise<void>
+  start(): Promise<UpdateState>
+  dismiss(version: string): Promise<UpdateState>
 }
 
 export type TransferCommand = 'exportProfiles' | 'importProfiles'

@@ -1,0 +1,80 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { UpdateState } from '../../shared/contracts'
+import type { Translator } from './locales/i18n'
+import type { useNotifications } from './Notifications'
+import { SettingRow } from './ui'
+
+const id = 'switcher-release'
+
+export function useReleaseControls({ put, dismiss, notify }: ReturnType<typeof useNotifications>, t: Translator) {
+  const [state, setState] = useState<UpdateState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+    let pending = false
+    async function read() {
+      if (pending) return
+      pending = true
+      try {
+        const current = await window.codexSwitcher.updates.get()
+        if (mounted) setState(current)
+      } catch { if (mounted) setFailed(true) }
+      finally { pending = false }
+    }
+    void read()
+    const timer = window.setInterval(() => void read(), 1_500)
+    return () => { mounted = false; window.clearInterval(timer) }
+  }, [])
+
+  const perform = useCallback(async (action: 'check' | 'start') => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      const next = await window.codexSwitcher.updates[action]()
+      setState(next)
+      if (action === 'start' && next.phase === 'error') notify(t('settings.updateError'), 'error')
+    } catch {
+      setFailed(true)
+      notify(t('settings.updateError'), 'error')
+    } finally { setBusy(false) }
+  }, [notify, t])
+
+  const version = state?.announcement
+  useEffect(() => {
+    if (!version) {
+      dismiss(id)
+      return
+    }
+    put(id, { message: t('settings.updateNotice', { version }), tone: 'info', pinned: true,
+      action: { label: t('settings.updateAction'), run: () => void perform('start') },
+      onDismiss: () => void window.codexSwitcher.updates.dismiss(version).then(setState).catch(() => notify(t('common.operationFailed'), 'error')) })
+  }, [version, dismiss, notify, perform, put, t])
+
+  return { state, busy, failed, perform }
+}
+
+export type ReleaseControls = ReturnType<typeof useReleaseControls>
+
+export function UpdateSettingsRow({ t, disabled, release: { state, busy, failed, perform } }: {
+  t: Translator; disabled: boolean; release: ReleaseControls
+}) {
+  const available = Boolean(state?.availableVersion && state.phase !== 'error')
+  let description: string
+  if (failed || state?.phase === 'error') description = t('settings.updateError')
+  else if (!state) description = t('common.loadingBackend')
+  else if (state.phase === 'disabled') description = t('settings.updateDisabled')
+  else if (state.phase === 'checking') description = t('settings.updateChecking')
+  else if (state.phase === 'handing-off') description = t('settings.updateHandoff')
+  else if (available) description = t('settings.updateAvailable', { version: state.availableVersion ?? '' })
+  else if (state.phase === 'up-to-date') description = t('settings.updateCurrent', { version: state.currentVersion })
+  else description = t('settings.updateIdle', { version: state.currentVersion })
+  return <SettingRow title={'Codex Account Switcher'} description={description}>
+    <button className={'button' + (available ? ' button--primary' : '')}
+      disabled={disabled || busy || !state?.supported || state.phase === 'checking' || state.phase === 'handing-off'}
+      onClick={() => void perform(available ? 'start' : 'check')}>
+      {t(available ? 'settings.updateAction' : 'settings.checkUpdates')}
+    </button>
+  </SettingRow>
+}

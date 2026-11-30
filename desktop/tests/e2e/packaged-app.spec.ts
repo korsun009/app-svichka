@@ -100,26 +100,6 @@ test('centers status text inside pills in row layouts', async () => {
   await page.screenshot({ path: 'test-results/packaged-app-status-pill-centering.png', fullPage: true })
 })
 
-test('checks and downloads a newer package from the explicit E2E feed', async () => {
-  const expectedVersion = process.env.CODEX_SWITCHER_E2E_UPDATE_EXPECTED_VERSION
-  test.skip(!expectedVersion, 'No E2E update feed was configured.')
-
-  const checked = await page.evaluate(async () => await window.codexSwitcher.updates.check())
-  expect(checked).toMatchObject({
-    supported: true,
-    phase: 'available',
-    availableVersion: expectedVersion
-  })
-
-  const downloaded = await page.evaluate(async () => await window.codexSwitcher.updates.download())
-  expect(downloaded).toMatchObject({
-    supported: true,
-    phase: 'downloaded',
-    availableVersion: expectedVersion,
-    downloadPercent: 100
-  })
-})
-
 test('shows protected chat snapshots without layout overflow', async () => {
   test.skip(process.env.CODEX_SWITCHER_CHAT_FIXTURE !== '1', 'Requires the isolated DPAPI fixture')
   await page.getByRole('button', { name: 'Копии и логи', exact: true }).click()

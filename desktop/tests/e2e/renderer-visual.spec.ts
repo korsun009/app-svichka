@@ -178,7 +178,7 @@ async function exercise(page: Page, prefix: string) {
   await capture('20b-import-password')
   await button(page, 'Отмена').click()
   await button(page, 'Обслуживание').click()
-  await expect(button(page, 'Скачать')).toBeVisible()
+  await expect(button(page, 'Обновить')).toBeVisible()
   await capture('21-maintenance')
 }
 

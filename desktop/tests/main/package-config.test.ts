@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 
 interface PackageConfig {
@@ -31,7 +32,7 @@ describe('release configuration', () => {
   it('keeps the established installer identity for the stable release', () => {
     const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
 
-    expect(config.version).toBe('3.0.0')
+    expect(config.version).toBe('3.1.0')
     expect(config.build.appId).toBe('app.codexaccountswitcher.desktop')
     // Electron Builder parses angle brackets as an email before applying extraMetadata.
     expect(config.build.extraMetadata.author).toEqual({ name: 'korsyn.<div>', url: 'https://korsyn.net/' })
@@ -59,5 +60,14 @@ describe('release configuration', () => {
     ])
     expect(config.scripts['package:dir']).toContain('--x64 --ia32')
     expect(config.scripts['package:win']).toContain('--win nsis msi --x64 --ia32')
+  })
+
+  it('upgrades NSIS only in the selected Windows installation scope', () => {
+    const requireDesktop = createRequire(join(process.cwd(), 'package.json'))
+    const requireBuilder = createRequire(requireDesktop.resolve('electron-builder/package.json'))
+    const builder = dirname(requireBuilder.resolve('app-builder-lib/package.json'))
+    const section = readFileSync(join(builder, 'templates/nsis/installSection.nsh'), 'utf8')
+    expect(section).toContain('uninstallOldVersion SHELL_CONTEXT')
+    expect(section).not.toContain('uninstallOldVersion HKEY_CURRENT_USER')
   })
 })

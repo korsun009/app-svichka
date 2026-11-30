@@ -14,9 +14,8 @@ describe('desktop contracts', () => {
       'switcher:select-codex-home',
       'switcher:update:get',
       'switcher:update:check',
-      'switcher:update:download',
-      'switcher:update:install',
-      'switcher:update:open-release',
+      'switcher:update:start',
+      'switcher:update:dismiss',
       'switcher:renderer-ready',
     ])
   })

@@ -8,10 +8,9 @@ import {
   IPC_INVOKE,
   IPC_SELECT_CODEX_HOME,
   IPC_UPDATE_CHECK,
-  IPC_UPDATE_DOWNLOAD,
+  IPC_UPDATE_START,
   IPC_UPDATE_GET,
-  IPC_UPDATE_INSTALL,
-  IPC_UPDATE_OPEN_RELEASE,
+  IPC_UPDATE_DISMISS,
   IPC_RENDERER_READY,
   rendererReadinessArgument,
 } from '../shared/ipc'
@@ -30,9 +29,8 @@ const api: DesktopApi = Object.freeze({
   updates: Object.freeze({
     get: () => ipcRenderer.invoke(IPC_UPDATE_GET),
     check: () => ipcRenderer.invoke(IPC_UPDATE_CHECK),
-    download: () => ipcRenderer.invoke(IPC_UPDATE_DOWNLOAD),
-    install: () => ipcRenderer.invoke(IPC_UPDATE_INSTALL),
-    openRelease: () => ipcRenderer.invoke(IPC_UPDATE_OPEN_RELEASE)
+    start: () => ipcRenderer.invoke(IPC_UPDATE_START),
+    dismiss: (version: string) => ipcRenderer.invoke(IPC_UPDATE_DISMISS, version),
   })
 })
 

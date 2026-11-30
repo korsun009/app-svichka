@@ -1,132 +1,119 @@
-import { EventEmitter } from 'node:events'
-import { describe, expect, it, vi } from 'vitest'
-import {
-  OFFICIAL_RELEASES_URL,
-  UpdateManager,
-  type SafeAutoUpdater
-} from '../../src/main/update-manager'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { UpdateManager } from '../../src/main/update-manager'
+import type { Candidate } from '../../src/main/release-download'
 
-class FakeAutoUpdater extends EventEmitter implements SafeAutoUpdater {
-  autoDownload = true
-  autoInstallOnAppQuit = true
-  allowPrerelease = false
-  channel: string | null = null
-  checkForUpdates = vi.fn(async () => null)
-  downloadUpdate = vi.fn(async () => [])
-  quitAndInstall = vi.fn()
+function candidate(version = '3.1.1'): Candidate {
+  return { version, date: null, asset: { name: 'test', size: 1, kind: 'portable', arch: 'x64', sha256: 'a'.repeat(64) },
+    envelope: { schema: 1, payload: '', signature: '', keyId: 'test' } }
 }
 
-describe('UpdateManager', () => {
-  it('disables checks outside a packaged application', async () => {
-    const updater = new FakeAutoUpdater()
-    const openExternal = vi.fn(async () => undefined)
-    const manager = new UpdateManager({
-      isPackaged: false,
-      currentVersion: '2.0.0',
-      updater,
-      openExternal
-    })
+function setup(supported = true) {
+  const discover = vi.fn(async (): Promise<Candidate | null> => candidate())
+  const handoff = vi.fn(async (_candidate: Candidate) => true)
+  const refreshCatalog = vi.fn(async () => {})
+  let dismissed: string | null = null
+  const loadDismissal = vi.fn(async () => dismissed)
+  const saveDismissal = vi.fn(async (version: string) => { dismissed = version })
+  const options = { supported, currentVersion: '3.1.0', discover, handoff, refreshCatalog, loadDismissal, saveDismissal, pollIntervalMs: 1000 }
+  return { manager: new UpdateManager(options), options, discover, handoff, refreshCatalog, saveDismissal }
+}
 
-    expect(manager.get()).toEqual({
-      supported: false,
-      phase: 'disabled',
-      currentVersion: '2.0.0',
-      availableVersion: null,
-      releaseDate: null,
-      downloadPercent: null
-    })
-    await expect(manager.check()).resolves.toEqual(manager.get())
-    expect(updater.checkForUpdates).not.toHaveBeenCalled()
+afterEach(() => vi.useRealTimers())
+
+describe('release detection and one-click handoff', () => {
+  it('does nothing in unpackaged development', async () => {
+    const { manager, discover } = setup(false)
+    manager.beginPolling()
+    expect((await manager.start()).phase).toBe('disabled')
+    expect(discover).not.toHaveBeenCalled()
   })
 
-  it('checks the stable channel without downloading until the user confirms', async () => {
-    const updater = new FakeAutoUpdater()
-    updater.checkForUpdates.mockImplementation(async () => {
-      updater.emit('checking-for-update')
-      updater.emit('update-available', {
-        version: '2.0.1',
-        releaseDate: '2026-08-08T10:00:00.000Z'
-      })
-      return null
-    })
-    const manager = new UpdateManager({
-      isPackaged: true,
-      currentVersion: '2.0.0',
-      updater,
-      openExternal: vi.fn(async () => undefined)
-    })
-
-    expect(updater.autoDownload).toBe(false)
-    expect(updater.autoInstallOnAppQuit).toBe(false)
-    expect(updater.allowPrerelease).toBe(false)
-    expect(updater.channel).toBe('latest')
-
-    await expect(manager.check()).resolves.toMatchObject({
-      supported: true,
-      phase: 'available',
-      currentVersion: '2.0.0',
-      availableVersion: '2.0.1'
-    })
-    expect(updater.checkForUpdates).toHaveBeenCalledOnce()
-    expect(updater.downloadUpdate).not.toHaveBeenCalled()
-    expect(updater.quitAndInstall).not.toHaveBeenCalled()
+  it('checks in the background once per interval and never downloads on its own', async () => {
+    vi.useFakeTimers()
+    const { manager, discover, handoff, refreshCatalog } = setup()
+    manager.beginPolling()
+    manager.beginPolling()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(discover).toHaveBeenCalledTimes(3)
+    expect(refreshCatalog).toHaveBeenCalledTimes(3)
+    expect(manager.get().announcement).toBe('3.1.1')
+    expect(handoff).not.toHaveBeenCalled()
+    manager.stopPolling()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(discover).toHaveBeenCalledTimes(3)
   })
 
-  it('downloads and installs an available update only after explicit user actions', async () => {
-    const updater = new FakeAutoUpdater()
-    const manager = new UpdateManager({
-      isPackaged: true,
-      currentVersion: '2.0.0',
-      updater,
-      openExternal: vi.fn(async () => undefined)
-    })
-    updater.emit('update-available', { version: '2.0.1', releaseDate: '2026-08-08T10:00:00.000Z' })
-    updater.downloadUpdate.mockImplementation(async () => {
-      updater.emit('update-downloaded', { version: '2.0.1' })
-      return []
-    })
-
-    await expect(manager.download()).resolves.toMatchObject({ phase: 'downloaded', availableVersion: '2.0.1' })
-    expect(updater.downloadUpdate).toHaveBeenCalledOnce()
-
-    await manager.install()
-    expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true)
+  it('does not schedule a stale heartbeat after an interrupted application shutdown', async () => {
+    vi.useFakeTimers()
+    const { manager, refreshCatalog } = setup()
+    let finish!: () => void
+    refreshCatalog.mockImplementationOnce(() => new Promise(ok => { finish = ok }))
+    manager.beginPolling()
+    manager.stopPolling()
+    manager.beginPolling()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(refreshCatalog).toHaveBeenCalledTimes(2)
+    finish()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(refreshCatalog).toHaveBeenCalledTimes(3)
+    manager.stopPolling()
+  })
+  it('rechecks before handoff, picks a newer release and never hands off twice', async () => {
+    const { manager, discover, handoff } = setup()
+    await manager.check()
+    const latest = candidate('3.1.2')
+    discover.mockResolvedValue(latest)
+    expect(manager.start()).toBe(manager.start())
+    await manager.start()
+    expect(handoff).toHaveBeenCalledExactlyOnceWith(latest)
   })
 
-  it('never exposes raw updater errors to the renderer', async () => {
-    const updater = new FakeAutoUpdater()
-    updater.checkForUpdates.mockImplementation(async () => {
-      updater.emit('error', new Error('request failed with secret query data'))
-      throw new Error('request failed with secret query data')
-    })
-    const manager = new UpdateManager({
-      isPackaged: true,
-      currentVersion: '2.0.0',
-      updater,
-      openExternal: vi.fn(async () => undefined)
-    })
-
-    const state = await manager.check()
-    expect(state.phase).toBe('error')
-    expect(JSON.stringify(state)).not.toContain('secret query data')
+  it('stays open when the candidate has disappeared and distinguishes network failure', async () => {
+    const { manager, discover, handoff } = setup()
+    await manager.check()
+    discover.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('network'))
+    expect((await manager.start()).phase).toBe('up-to-date')
+    expect((await manager.check()).phase).toBe('error')
+    expect(handoff).not.toHaveBeenCalled()
   })
 
-  it('opens only the fixed official HTTPS release page', async () => {
-    const updater = new FakeAutoUpdater()
-    const openExternal = vi.fn(async () => undefined)
-    const manager = new UpdateManager({
-      isPackaged: true,
-      currentVersion: '2.0.0',
-      updater,
-      openExternal
-    })
+  it('restores the last signed offer offline but requires fresh discovery before starting', async () => {
+    const { options, discover, handoff } = setup()
+    const previous = candidate()
+    const loadOffer = vi.fn(async () => previous)
+    const saveOffer = vi.fn(async (_offer: Candidate | null) => {})
+    const manager = new UpdateManager({ ...options, loadOffer, saveOffer })
+    discover.mockRejectedValue(new Error('offline'))
+    expect(await manager.check()).toMatchObject({ phase: 'error', availableVersion: previous.version, announcement: previous.version })
+    expect((await manager.start()).phase).toBe('error')
+    expect(handoff).not.toHaveBeenCalled()
+    expect(saveOffer).not.toHaveBeenCalled()
+    discover.mockResolvedValue(null)
+    expect(await manager.check()).toMatchObject({ phase: 'up-to-date', availableVersion: null, announcement: null })
+    expect(saveOffer).toHaveBeenCalledExactlyOnceWith(null)
+  })
 
-    await manager.openRelease()
+  it('persists a successful authenticated offer for a later process', async () => {
+    const { options, discover } = setup()
+    let cached: Candidate | null = null
+    const loadOffer = vi.fn(async () => cached)
+    const saveOffer = vi.fn(async (offer: Candidate | null) => { cached = offer })
+    await new UpdateManager({ ...options, loadOffer, saveOffer }).check()
+    expect(cached).toEqual(candidate())
+    discover.mockRejectedValue(new Error('offline'))
+    expect((await new UpdateManager({ ...options, loadOffer, saveOffer }).check()).availableVersion).toBe('3.1.1')
+    expect(saveOffer).toHaveBeenCalledTimes(1)
+  })
 
-    expect(OFFICIAL_RELEASES_URL).toBe('https://github.com/korsun009/codex-account-switcher/releases')
-    expect(openExternal).toHaveBeenCalledOnce()
-    expect(openExternal).toHaveBeenCalledWith(OFFICIAL_RELEASES_URL)
-    expect(updater.downloadUpdate).not.toHaveBeenCalled()
-    expect(updater.quitAndInstall).not.toHaveBeenCalled()
+  it('remembers only the dismissed version across restarts and shows a new release', async () => {
+    const { manager, options, discover, saveDismissal } = setup()
+    await manager.check()
+    await manager.dismiss('3.3.0')
+    expect(saveDismissal).not.toHaveBeenCalled()
+    expect((await manager.dismiss('3.1.1')).announcement).toBeNull()
+    const restarted = new UpdateManager(options)
+    expect((await restarted.check()).announcement).toBeNull()
+    discover.mockResolvedValue(candidate('3.1.2'))
+    expect((await restarted.check()).announcement).toBe('3.1.2')
   })
 })

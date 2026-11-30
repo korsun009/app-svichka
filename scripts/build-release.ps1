@@ -3,7 +3,8 @@
 param(
     [string]$StageRoot = (Join-Path $env:SystemDrive ("codex-build\stage-" + (Get-Date -Format "yyyyMMdd-HHmmss"))),
     [string]$OutputDirectory,
-    [switch]$AllowUnsigned
+    [switch]$AllowUnsigned,
+    [string]$MetadataKey = (Join-Path $env:USERPROFILE '.codex\secrets\switcher-release-signing\updates-ed25519.dpapi')
 )
 
 $ErrorActionPreference = "Stop"
@@ -70,10 +71,13 @@ $backendSource = Join-Path $root "codex-account-switcher"
 $desktopSource = Join-Path $root "desktop"
 $backendStage = Join-Path $StageRoot "codex-account-switcher"
 $desktopStage = Join-Path $StageRoot "desktop"
+$version = (Get-Content -LiteralPath (Join-Path $desktopSource "package.json") -Raw | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid desktop version" }
 
 Copy-SourceTree -Source $backendSource -Destination $backendStage -ExcludedDirectoryNames @("bin", "obj", ".vs")
 Copy-SourceTree -Source $desktopSource -Destination $desktopStage -ExcludedDirectoryNames @("node_modules", "out", "release", "test-results", "playwright-report", "bin", "obj")
 Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination (Join-Path $StageRoot "LICENSE")
+Copy-Item -LiteralPath (Join-Path $root "codex-compatibility.json") -Destination (Join-Path $StageRoot "codex-compatibility.json")
 New-Item -ItemType Directory -Path (Join-Path $StageRoot "scripts") -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "test-local.ps1") -Destination (Join-Path $StageRoot "scripts")
 
@@ -123,11 +127,11 @@ try {
 
 $stageRelease = Join-Path $desktopStage "release"
 $requiredPackages = @(
-    "Codex-Account-Switcher-3.0.0-Setup.exe",
-    "Codex-Account-Switcher-3.0.0-x64-Setup.exe",
-    "Codex-Account-Switcher-3.0.0-ia32-Setup.exe",
-    "Codex-Account-Switcher-3.0.0-x64-Setup.msi",
-    "Codex-Account-Switcher-3.0.0-ia32-Setup.msi"
+    "Codex-Account-Switcher-${version}-Setup.exe",
+    "Codex-Account-Switcher-${version}-x64-Setup.exe",
+    "Codex-Account-Switcher-${version}-ia32-Setup.exe",
+    "Codex-Account-Switcher-${version}-x64-Setup.msi",
+    "Codex-Account-Switcher-${version}-ia32-Setup.msi"
 )
 foreach ($name in $requiredPackages) {
     if (-not (Test-Path -LiteralPath (Join-Path $stageRelease $name))) {
@@ -144,7 +148,7 @@ foreach ($entry in $unpackedByArchitecture.GetEnumerator()) {
     if (-not (Test-Path -LiteralPath $executable)) {
         throw "Packaged application executable was not produced for $($entry.Key)."
     }
-    $zipPath = Join-Path $stageRelease "Codex-Account-Switcher-3.0.0-$($entry.Key)-Portable.zip"
+    $zipPath = Join-Path $stageRelease "Codex-Account-Switcher-${version}-$($entry.Key)-Portable.zip"
     Compress-Archive -Path (Join-Path $entry.Value "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
 }
 
@@ -153,9 +157,9 @@ if (-not (Test-Path -LiteralPath $updateMetadata)) {
     throw "Updater metadata latest.yml was not produced."
 }
 $requiredBlockMaps = @(
-    "Codex-Account-Switcher-3.0.0-Setup.exe.blockmap",
-    "Codex-Account-Switcher-3.0.0-x64-Setup.exe.blockmap",
-    "Codex-Account-Switcher-3.0.0-ia32-Setup.exe.blockmap"
+    "Codex-Account-Switcher-${version}-Setup.exe.blockmap",
+    "Codex-Account-Switcher-${version}-x64-Setup.exe.blockmap",
+    "Codex-Account-Switcher-${version}-ia32-Setup.exe.blockmap"
 )
 foreach ($name in $requiredBlockMaps) {
     if (-not (Test-Path -LiteralPath (Join-Path $stageRelease $name))) {
@@ -176,14 +180,29 @@ $signatureResults = @($signedFiles | ForEach-Object {
     [pscustomobject]@{
         File = $_.Substring($releasePrefix.Length)
         Status = [string]$result.Status
+        Publisher = if ($result.SignerCertificate) { $result.SignerCertificate.GetNameInfo("SimpleName", $false) } else { $null }
     }
 })
-$invalidSignatures = @($signatureResults | Where-Object Status -ne "Valid")
+$invalidSignatures = @($signatureResults | Where-Object { $_.Status -ne "Valid" -or $_.Publisher -cne "SignPath Foundation" })
 if ($invalidSignatures.Count -gt 0 -and -not $AllowUnsigned) {
     $summary = ($invalidSignatures | ForEach-Object { "$($_.File): $($_.Status)" }) -join "; "
     throw "Production release requires valid Authenticode signatures: $summary"
 }
 
+$updateBuilder = Join-Path $PSScriptRoot "make-switcher-update.mjs"
+$assetJson = & node $updateBuilder $desktopStage $stageRelease $version maps
+if ($LASTEXITCODE -ne 0) { throw "Could not create update block maps." }
+$rangeMaps = @($assetJson | ConvertFrom-Json | Where-Object { $_.blockMap } | ForEach-Object { $_.blockMap.name })
+$verifiedManifest = @()
+if ($invalidSignatures.Count -eq 0) {
+    if (-not (Test-Path -LiteralPath $MetadataKey -PathType Leaf)) { throw "No DPAPI-protected release manifest key." }
+    $key = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($MetadataKey), $null, "CurrentUser")
+    try {
+        [Convert]::ToBase64String($key) | & node $updateBuilder $desktopStage $stageRelease $version sign | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not sign update metadata." }
+    } finally { [Array]::Clear($key) }
+    $verifiedManifest = @("switcher-updates.json")
+}
 $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $desktopSource "release" }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $knownReleasePatterns = @(
@@ -192,15 +211,17 @@ $knownReleasePatterns = @(
     "Codex-Account-Switcher-*-Setup.msi",
     "Codex-Account-Switcher-*-Portable.zip",
     "latest.yml",
+    "Codex-Account-Switcher-*.range.blockmap",
+    "switcher-updates.json",
     "SHA256SUMS.txt"
 )
 foreach ($pattern in $knownReleasePatterns) {
     Get-ChildItem -LiteralPath $output -Filter $pattern -File -ErrorAction SilentlyContinue | Remove-Item -Force
 }
 
-$releaseAssetNames = @($requiredPackages) + @($requiredBlockMaps) + @(
-    "Codex-Account-Switcher-3.0.0-x64-Portable.zip",
-    "Codex-Account-Switcher-3.0.0-ia32-Portable.zip",
+$releaseAssetNames = @($requiredPackages) + @($requiredBlockMaps) + $rangeMaps + $verifiedManifest + @(
+    "Codex-Account-Switcher-${version}-x64-Portable.zip",
+    "Codex-Account-Switcher-${version}-ia32-Portable.zip",
     "latest.yml"
 )
 $publishedAssets = @()

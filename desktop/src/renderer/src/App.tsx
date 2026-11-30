@@ -12,6 +12,7 @@ import { ErrorMessage, HelpPopover, Pending, readBridge, useBridgeActions, useBr
 
 import { NotificationStack, useNotifications } from './Notifications'
 import { useProfileSwitch } from './useProfileSwitch'
+import { useReleaseControls } from './release-controls'
 
 const navigation = [
   { id: 'accounts', label: 'nav.accounts', icon: UsersRound },
@@ -36,6 +37,7 @@ export default function App() {
   const theme = data?.settings.theme ?? 'system'
   const t = useMemo(() => createTranslator(language), [language])
   const notifications = useNotifications()
+  const release = useReleaseControls(notifications, t)
   const bridgeActions = useBridgeActions(t, notifications.notify)
 
   const refresh = useCallback(async () => {
@@ -178,7 +180,7 @@ export default function App() {
         {page === 'api' && <ApiPage actions={actions} t={t} language={language} diagnostics={data.diagnostics} />}
         {page === 'backups' && <BackupsPage actions={actions} t={t} language={language} logDays={data.settings.logDays ?? 7} refresh={refresh} />}
         {page === 'settings' && <SettingsPage data={data} runtime={runtime} t={t} actions={actions} refresh={refresh}
-          updateSettings={updateSettings} chooseCodexHome={chooseCodexHome} />}
+          updateSettings={updateSettings} chooseCodexHome={chooseCodexHome} release={release} />}
       </>}
     </main>
     <NotificationStack items={notifications.items} dismiss={notifications.dismiss} t={t} />

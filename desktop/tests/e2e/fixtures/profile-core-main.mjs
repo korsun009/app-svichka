@@ -13,7 +13,7 @@ if (!isAbsolute(root) || !basename(root).startsWith('profile-core-') ||
     process.env.CODEX_SWITCHER_DATA_DIR !== join(root, 'database') ||
     basename(process.env.CODEX_SWITCHER_BACKEND ?? '') !== 'ProfileCoreBackend.exe' ||
     !existsSync(process.env.CODEX_SWITCHER_BACKEND) ||
-    process.env.ELECTRON_RENDERER_URL || process.env.CODEX_SWITCHER_E2E_UPDATE_URL) {
+    process.env.ELECTRON_RENDERER_URL) {
   throw new Error('Core E2E requires isolated data paths and a local backend fixture.')
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "codex-account-switcher-desktop",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Secure Windows account switcher for Codex",
   "main": "out/main/index.js",
   "license": "MIT",
@@ -57,6 +57,7 @@
       }
     },
     "asar": true,
+    "msiProjectCreated": "./build/msi-autostart.cjs",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -114,6 +115,7 @@
       "artifactName": "Codex-Account-Switcher-${version}-${arch}-Setup.${ext}"
     },
     "nsis": {
+      "include": "build/installer.nsh",
       "guid": "46496e38-c773-566c-b0c4-a8505306ddae",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,

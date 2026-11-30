@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from 'react'
 import { Database, FolderOpen, MessagesSquare, Monitor, Settings2 } from 'lucide-react'
 import { build } from '../../../package.json'
-import type { BootstrapData, RuntimeSummary, UpdateState } from '../../shared/contracts'
+import type { BootstrapData, RuntimeSummary } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
 import { ProfileTransfer } from './ProfileTransfer'
 import { WindowPreferences } from './WindowPreferences'
+import { UpdateSettingsRow, type ReleaseControls } from './release-controls'
 import { PageHeader, SettingGroup, SettingRow, type Actions } from './ui'
 
 type Props = {
@@ -12,6 +13,7 @@ type Props = {
   refresh: () => Promise<BootstrapData | null>
   updateSettings: (values: Partial<BootstrapData['settings']>) => void
   chooseCodexHome: () => Promise<void>
+  release: ReleaseControls
 }
 
 const { author } = build.extraMetadata
@@ -23,7 +25,7 @@ const tabs = [
   { id: 'maintenance', label: 'preferences.maintenance', icon: Settings2 }
 ] as const
 
-export function SettingsPage({ data, runtime, t, actions, refresh, updateSettings, chooseCodexHome }: Props) {
+export function SettingsPage({ data, runtime, t, actions, refresh, updateSettings, chooseCodexHome, release }: Props) {
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>('interface')
   const settings = data.settings
 
@@ -84,7 +86,7 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
       </SettingGroup>
     </>}
     {tab === 'maintenance' && <>
-      <SettingGroup title={t('settings.updates')}><UpdatesRow t={t} disabled={actions.busy} /></SettingGroup>
+      <SettingGroup title={t('settings.updates')}><UpdateSettingsRow t={t} disabled={actions.busy} release={release} /></SettingGroup>
       <SettingGroup title={t('preferences.diagnostics')}>
         <SettingRow title={t('settings.fileAuth')} description={t('settings.fileAuthDescription')}>
           <button className="button" disabled={actions.busy || settings.pendingProfileLogin} onClick={() => void actions.run('ensureFileAuth')}>{t('settings.checkFileAuth')}</button>
@@ -150,74 +152,4 @@ function Retention({ settings, updateSettings, actions, t }: Pick<Props, 'update
     </SettingRow>
     <div className="settings-footer"><button type="submit" className="button button--primary" disabled={actions.busy || !changed || !validDays(backup) || !validDays(logs)}>{t('common.save')}</button></div>
   </form>
-}
-
-function UpdatesRow({ t, disabled }: { t: Translator; disabled: boolean }) {
-  const [state, setState] = useState<UpdateState | null>(null)
-  const [working, setWorking] = useState(false)
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    let alive = true
-    void window.codexSwitcher.updates.get().then(next => { if (alive) setState(next) }).catch(() => { if (alive) setFailed(true) })
-    return () => { alive = false }
-  }, [])
-
-  const inProgress = state?.phase === 'checking' || state?.phase === 'downloading'
-  useEffect(() => {
-    if (!inProgress) return
-    let alive = true
-    let checking = false
-    const timer = window.setInterval(async () => {
-      if (checking) return
-      checking = true
-      try {
-        const next = await window.codexSwitcher.updates.get()
-        if (alive) { setState(next); setFailed(false) }
-      } catch {
-        if (alive) setFailed(true)
-      } finally {
-        checking = false
-      }
-    }, 900)
-    return () => { alive = false; window.clearInterval(timer) }
-  }, [inProgress])
-
-  async function update(action: 'check' | 'download' | 'install' | 'openRelease') {
-    setWorking(true)
-    setFailed(false)
-    if (action === 'check' || action === 'download') {
-      setState(current => current ? { ...current, phase: action === 'check' ? 'checking' : 'downloading', downloadPercent: 0 } : current)
-    }
-    try {
-      const next = await window.codexSwitcher.updates[action]()
-      if (next) setState(next)
-    } catch {
-      setFailed(true)
-      setState(current => current ? { ...current, phase: 'error', downloadPercent: null } : current)
-    } finally {
-      setWorking(false)
-    }
-  }
-
-  function describe() {
-    if (failed || state?.phase === 'error') return t('settings.updateError')
-    if (!state) return t('common.loadingBackend')
-    switch (state.phase) {
-      case 'disabled': return t('settings.updateDisabled')
-      case 'checking': return t('settings.updateChecking')
-      case 'available': return t('settings.updateAvailable', { version: state.availableVersion ?? '' })
-      case 'downloading': return t('settings.updateDownloading', { percent: Math.round(state.downloadPercent ?? 0) })
-      case 'downloaded': return t('settings.updateDownloaded', { version: state.availableVersion ?? '' })
-      case 'up-to-date': return t('settings.updateCurrent', { version: state.currentVersion })
-      default: return t('settings.updateIdle', { version: state.currentVersion })
-    }
-  }
-
-  return <SettingRow title="Codex Account Switcher" description={describe()}>
-    <button className="button" disabled={disabled || !state?.supported || working || state.phase === 'checking' || state.phase === 'downloading'} onClick={() => void update('check')}>{t('settings.checkUpdates')}</button>
-    {state?.phase === 'available' && <button className="button button--primary" disabled={disabled || working} onClick={() => void update('download')}>{t('settings.downloadUpdate')}</button>}
-    {state?.phase === 'downloaded' && <button className="button button--primary" disabled={disabled || working} onClick={() => void update('install')}>{t('settings.installUpdate')}</button>}
-    {(state?.phase === 'available' || state?.phase === 'error') && <button className="button" disabled={working} onClick={() => void update('openRelease')}>{t('settings.openRelease')}</button>}
-  </SettingRow>
 }

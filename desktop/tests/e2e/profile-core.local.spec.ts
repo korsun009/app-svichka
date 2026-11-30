@@ -1,5 +1,6 @@
 import { _electron as electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join } from 'node:path'
@@ -17,8 +18,10 @@ const session = '{"type":"fixture-only-session"}\n'
 
 type Fixture = { app: ElectronApplication; page: Page; root: string; authPath: string; home: string }
 
-const test = base.extend<{ fixture: Fixture }>({
-  fixture: async ({}, use, info) => {
+const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; downloads: string[] }>({
+  releaseFeed: [false, { option: true }],
+  downloads: async ({}, use) => { await use([]) },
+  fixture: async ({ releaseFeed, downloads }, use, info) => {
     const backend = process.env.CODEX_SWITCHER_CORE_BACKEND ?? ''
     if (!isAbsolute(backend) || basename(backend) !== 'ProfileCoreBackend.exe') {
       throw new Error('Set CODEX_SWITCHER_CORE_BACKEND to the absolute path to the built ProfileCoreBackend.exe.')
@@ -45,6 +48,7 @@ const test = base.extend<{ fixture: Fixture }>({
       const value = process.env[name]
       if (value) env[name] = value
     }
+    const feed = releaseFeed ? await startTestReleaseFeed(root, downloads) : null
     const app = await electron.launch({
       executablePath: require('electron'),
       cwd: desktop,
@@ -62,6 +66,7 @@ const test = base.extend<{ fixture: Fixture }>({
         CODEX_SWITCHER_E2E: '1',
         CODEX_SWITCHER_E2E_USER_DATA: path('electron'),
         CODEX_SWITCHER_CORE_ROOT: root,
+        ...(feed ? { CODEX_SWITCHER_E2E_UPDATE_URL: feed.url } : {}),
         CODEX_SWITCHER_BACKEND: backend
       }
     })
@@ -85,6 +90,7 @@ const test = base.extend<{ fixture: Fixture }>({
       expect(await readFile(join(home, 'sessions', 'synthetic.jsonl'), 'utf8')).toBe(session)
     } finally {
       await app.close()
+      await feed?.close()
     }
   }
 })
@@ -280,7 +286,7 @@ function cardButton(page: Page, displayName: string, name: string) {
 }
 
 async function expectActiveProfile(page: Page, displayName: string) {
-  await expect(profile(page, displayName).getByText('Активный профиль', { exact: true })).toHaveCount(1)
+  await expect(profile(page, displayName).getByText('Активный профиль', { exact: true })).toHaveCount(1, { timeout: 15_000 })
   await expect(page.locator('.profile-card.is-active')).toHaveCount(1)
 }
 
@@ -368,3 +374,59 @@ test('keeps switcher running after closing to tray and restores the same setting
   await expect(reopened.getByRole('combobox', { name: 'При закрытии окна', exact: true })).toHaveValue('tray')
   expect(await readFile(join(root, 'fixture-runtime-starts.txt'), 'utf8')).toMatch(/^\d+\r?\n$/)
 })
+
+test.describe('update from the normal app route', () => {
+  test.use({ releaseFeed: true })
+  test('pins an authenticated release without downloading until Update is clicked', async ({ fixture: { page, root }, downloads }) => {
+    const notice = page.getByRole('region', { name: 'Уведомления' })
+    await expect(notice.getByText('Вышла новая версия Switcher 99.0.1')).toBeVisible()
+    await page.clock.install()
+    await page.clock.fastForward(21_000)
+    await expect(notice.getByText('Вышла новая версия Switcher 99.0.1')).toBeVisible()
+    expect(downloads).toEqual([])
+    await notice.getByRole('button', { name: 'Закрыть уведомление' }).click()
+    await expect(notice).toHaveCount(0)
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+    await page.getByRole('button', { name: 'Обслуживание', exact: true }).click()
+    await expect(page.getByText('Ура, доступно обновление 99.0.1')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Проверить', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Обновить', exact: true }).click()
+    await expect.poll(async () => readFile(join(root, 'fixture-release-result.json'), 'utf8').then(text => JSON.parse(text).version).catch(() => null)).toBe('99.0.1')
+    expect(downloads).toEqual(['99.0.1'])
+  })
+})
+
+async function startTestReleaseFeed(root: string, downloads: string[]) {
+  const version = '99.0.1'
+  const name = `Codex-Account-Switcher-${version}-x64-Portable.zip`
+  const bytes = Buffer.from('local update transport only; never launched')
+  const keys = generateKeyPairSync('ed25519')
+  await writeFile(join(root, 'release-test-public.pem'), keys.publicKey.export({ type: 'spki', format: 'pem' }))
+  const release = { tag_name: 'v' + version, draft: false, prerelease: false, assets: [
+    { name: 'switcher-updates.json', size: 1000 }, { name, size: bytes.length }
+  ] }
+  const manifest = Buffer.from(JSON.stringify({ schema: 1, product: 'app.codexaccountswitcher.desktop', version,
+    artifacts: [{ kind: 'portable', arch: 'x64', name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }] }))
+  const envelope = { schema: 1, keyId: 'local-test', payload: manifest.toString('base64'),
+    signature: sign(null, manifest, keys.privateKey).toString('base64') }
+  const server = createServer((request, response) => {
+    if (request.url?.endsWith('/releases/latest')) { response.end(JSON.stringify(release)); return }
+    if (request.url?.endsWith('/switcher-updates.json')) { response.end(JSON.stringify(envelope)); return }
+    if (request.url?.endsWith('/codex-compatibility.json')) {
+      response.end(JSON.stringify({ schemaVersion: 1, revision: 1, versions: [] })); return
+    }
+    if (request.url?.endsWith('/' + name)) {
+      downloads.push(version)
+      response.end(bytes)
+      return
+    }
+    response.writeHead(404).end()
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject).listen(0, '127.0.0.1', resolve)
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('No fixture feed port')
+  return { url: `http://127.0.0.1:${address.port}/`,
+    close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) }
+}

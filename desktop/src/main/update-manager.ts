@@ -1,176 +1,147 @@
+import { compareVersions, validVersion } from './update-manifest'
+import type { Candidate } from './release-download'
 import type { UpdateState } from '../shared/contracts'
 
-export const OFFICIAL_RELEASES_URL = 'https://github.com/korsun009/codex-account-switcher/releases'
-const UPDATE_CHANNEL = 'latest'
-
-export interface SafeAutoUpdater {
-  autoDownload: boolean
-  autoInstallOnAppQuit: boolean
-  allowPrerelease: boolean
-  channel: string | null
-  checkForUpdates(): Promise<unknown>
-  downloadUpdate(): Promise<unknown>
-  quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void
-  on(event: string, listener: (...args: any[]) => void): unknown
-}
-
 interface UpdateManagerOptions {
-  isPackaged: boolean
   currentVersion: string
-  updater: SafeAutoUpdater
-  openExternal(url: string): Promise<unknown>
-}
-
-function updateInfoValue(info: unknown, key: 'version' | 'releaseDate'): string | null {
-  if (!info || typeof info !== 'object') {
-    return null
-  }
-
-  const value = (info as Record<string, unknown>)[key]
-  return typeof value === 'string' && value.trim().length > 0 ? value : null
+  supported: boolean
+  discover: () => Promise<Candidate | null>
+  handoff: (candidate: Candidate) => Promise<boolean>
+  refreshCatalog: () => Promise<unknown>
+  loadOffer?: () => Promise<Candidate | null>
+  saveOffer?: (candidate: Candidate | null) => Promise<unknown>
+  stopNetwork?: () => void
+  loadDismissal: () => Promise<string | null>
+  saveDismissal: (version: string) => Promise<unknown>
+  pollIntervalMs?: number
 }
 
 export class UpdateManager {
-  private readonly isPackaged: boolean
-  private readonly currentVersion: string
-  private readonly updater: SafeAutoUpdater
-  private readonly openExternal: (url: string) => Promise<unknown>
   private state: UpdateState
-  private checkInFlight: Promise<UpdateState> | null = null
-  private downloadInFlight: Promise<UpdateState> | null = null
+  private listeners = new Set<() => void>()
+  private checking: Promise<UpdateState> | null = null
+  private handoff: Promise<UpdateState> | null = null
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private pollGeneration: symbol | null = null
+  private dismissed: string | null = null
+  private offerRestored = false
 
-  constructor(options: UpdateManagerOptions) {
-    this.isPackaged = options.isPackaged
-    this.currentVersion = options.currentVersion
-    this.updater = options.updater
-    this.openExternal = options.openExternal
-    this.state = this.createState(this.isPackaged ? 'idle' : 'disabled')
+  constructor(private options: UpdateManagerOptions) {
+    this.state = { supported: options.supported, currentVersion: options.currentVersion, availableVersion: null,
+      releaseDate: null, downloadPercent: null, announcement: null, phase: options.supported ? 'idle' : 'disabled' }
+  }
 
-    if (!this.isPackaged) {
+  get(): UpdateState { return { ...this.state } }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private publish(patch: Partial<UpdateState>) {
+    this.state = { ...this.state, ...patch }
+    for (const listener of this.listeners) listener()
+  }
+
+  private showCandidate(candidate: Candidate | null) {
+    if (!candidate) {
+      this.publish({ phase: 'up-to-date', availableVersion: null, releaseDate: null, announcement: null })
       return
     }
-
-    // Downloads and installation require separate explicit actions from the settings page.
-    this.updater.autoDownload = false
-    this.updater.autoInstallOnAppQuit = false
-    this.updater.allowPrerelease = false
-    this.updater.channel = UPDATE_CHANNEL
-    this.bindUpdaterEvents()
+    const version = candidate.version
+    this.publish({ phase: 'available', availableVersion: version, releaseDate: candidate.date,
+      announcement: !this.dismissed || compareVersions(version, this.dismissed) > 0 ? version : null })
   }
 
-  get(): UpdateState {
-    return { ...this.state }
+  private async acceptDismissal() {
+    const dismissed = await this.options.loadDismissal().catch(() => null)
+    if (validVersion(dismissed) && (!this.dismissed || compareVersions(dismissed, this.dismissed) > 0)) this.dismissed = dismissed
   }
 
-  async check(): Promise<UpdateState> {
-    if (!this.isPackaged) {
-      return this.get()
+  private async restoreOffer() {
+    if (this.offerRestored || !this.options.loadOffer) return
+    try {
+      const cached = await this.options.loadOffer()
+      this.offerRestored = true
+      if (cached) this.showCandidate(cached)
+    } catch {
+      // A temporarily unavailable store can be retried on the next poll.
     }
-    if (this.checkInFlight) {
-      return await this.checkInFlight
-    }
+  }
 
-    const check = async (): Promise<UpdateState> => {
-      this.state = this.createState('checking')
+  private async refreshOffer() {
+    const candidate = await this.options.discover()
+    this.offerRestored = true
+    this.showCandidate(candidate)
+    await this.options.saveOffer?.(candidate).catch(() => undefined)
+    return candidate
+  }
+
+  check(): Promise<UpdateState> {
+    if (this.handoff) return this.handoff
+    return this.checkRelease(true)
+  }
+
+  private checkRelease(interactive: boolean): Promise<UpdateState> {
+    if (!this.options.supported) return Promise.resolve(this.get())
+    if (this.checking) return this.checking
+    this.checking = (async () => {
+      if (interactive) this.publish({ phase: 'checking' })
       try {
-        await this.updater.checkForUpdates()
-        if (this.state.phase === 'checking') {
-          this.state = this.createState('up-to-date')
-        }
+        await this.acceptDismissal()
+        await this.restoreOffer()
+        await this.refreshOffer()
       } catch {
-        this.state = this.createState('error')
+        // The last authenticated offer survives a transient background error.
+        if (interactive || !this.state.availableVersion) this.publish({ phase: 'error' })
       }
       return this.get()
-    }
-
-    this.checkInFlight = check().finally(() => {
-      this.checkInFlight = null
-    })
-    return await this.checkInFlight
+    })().finally(() => { this.checking = null })
+    return this.checking
   }
 
-  async openRelease(): Promise<void> {
-    await this.openExternal(OFFICIAL_RELEASES_URL)
-  }
-
-  async download(): Promise<UpdateState> {
-    if (!this.isPackaged || this.state.phase !== 'available') {
-      return this.get()
-    }
-    if (this.downloadInFlight) {
-      return await this.downloadInFlight
-    }
-
-    const download = async (): Promise<UpdateState> => {
-      this.state = { ...this.state, phase: 'downloading', downloadPercent: 0 }
+  start(): Promise<UpdateState> {
+    if (!this.options.supported) return Promise.resolve(this.get())
+    if (this.handoff) return this.handoff
+    this.handoff = (async () => {
+      await this.checking
+      this.publish({ phase: 'checking' })
       try {
-        await this.updater.downloadUpdate()
-        if (this.state.phase === 'downloading') {
-          this.state = { ...this.state, phase: 'downloaded', downloadPercent: 100 }
-        }
+        const candidate = await this.refreshOffer()
+        if (!candidate) return this.get()
+        this.publish({ phase: 'handing-off' })
+        if (!await this.options.handoff(candidate)) this.publish({ phase: 'error' })
       } catch {
-        this.state = this.createState('error')
+        this.publish({ phase: 'error' })
       }
       return this.get()
-    }
-
-    this.downloadInFlight = download().finally(() => {
-      this.downloadInFlight = null
-    })
-    return await this.downloadInFlight
+    })().finally(() => { this.handoff = null })
+    return this.handoff
   }
 
-  async install(): Promise<void> {
-    if (!this.isPackaged || this.state.phase !== 'downloaded') {
-      return
+  async dismiss(version: unknown): Promise<UpdateState> {
+    if (validVersion(version) && this.state.announcement === version) {
+      await this.options.saveDismissal(version)
+      if (!this.dismissed || compareVersions(version, this.dismissed) > 0) this.dismissed = version
+      if (this.state.announcement === version) this.publish({ announcement: null })
     }
-    this.updater.quitAndInstall(false, true)
+    return this.get()
   }
 
-  private bindUpdaterEvents(): void {
-    this.updater.on('checking-for-update', () => {
-      this.state = this.createState('checking')
-    })
-    this.updater.on('update-available', (info: unknown) => {
-      this.state = {
-        ...this.createState('available'),
-        availableVersion: updateInfoValue(info, 'version'),
-        releaseDate: updateInfoValue(info, 'releaseDate')
-      }
-    })
-    this.updater.on('update-not-available', () => {
-      this.state = this.createState('up-to-date')
-    })
-    this.updater.on('download-progress', (progress: unknown) => {
-      const raw = progress && typeof progress === 'object'
-        ? (progress as Record<string, unknown>).percent
-        : null
-      const percent = typeof raw === 'number' && Number.isFinite(raw)
-        ? Math.max(0, Math.min(100, raw))
-        : null
-      this.state = { ...this.state, phase: 'downloading', downloadPercent: percent }
-    })
-    this.updater.on('update-downloaded', (info: unknown) => {
-      this.state = {
-        ...this.state,
-        phase: 'downloaded',
-        availableVersion: updateInfoValue(info, 'version') ?? this.state.availableVersion,
-        downloadPercent: 100
-      }
-    })
-    this.updater.on('error', () => {
-      this.state = this.createState('error')
-    })
+  beginPolling(): void {
+    if (this.pollGeneration || !this.options.supported) return
+    const generation = Symbol()
+    this.pollGeneration = generation
+    const poll = async () => {
+      await Promise.allSettled([this.options.refreshCatalog(), this.handoff ?? this.checkRelease(false)])
+      if (this.pollGeneration === generation) this.timer = setTimeout(() => void poll(), this.options.pollIntervalMs ?? 30 * 60_000)
+    }
+    void poll()
   }
 
-  private createState(phase: UpdateState['phase']): UpdateState {
-    return {
-      supported: this.isPackaged,
-      phase,
-      currentVersion: this.currentVersion,
-      availableVersion: null,
-      releaseDate: null,
-      downloadPercent: null
-    }
+  stopPolling(): void {
+    this.pollGeneration = null
+    clearTimeout(this.timer)
+    this.options.stopNetwork?.()
   }
 }

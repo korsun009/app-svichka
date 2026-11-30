@@ -9,10 +9,9 @@ import {
   IPC_INVOKE,
   IPC_SELECT_CODEX_HOME,
   IPC_UPDATE_CHECK,
-  IPC_UPDATE_DOWNLOAD,
+  IPC_UPDATE_START,
   IPC_UPDATE_GET,
-  IPC_UPDATE_INSTALL,
-  IPC_UPDATE_OPEN_RELEASE
+  IPC_UPDATE_DISMISS,
 } from '../shared/ipc'
 import { BackendClient } from './backend-client'
 import type { UpdateManager } from './update-manager'
@@ -107,19 +106,14 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
     return await updates.check()
   })
 
-  ipcMain.handle(IPC_UPDATE_DOWNLOAD, async (event) => {
+  ipcMain.handle(IPC_UPDATE_START, async (event) => {
     assertTrusted(event, trustedEntryUrl)
-    return await updates.download()
+    return await updates.start()
   })
 
-  ipcMain.handle(IPC_UPDATE_INSTALL, async (event) => {
+  ipcMain.handle(IPC_UPDATE_DISMISS, async (event, version: unknown) => {
     assertTrusted(event, trustedEntryUrl)
-    await updates.install()
-  })
-
-  ipcMain.handle(IPC_UPDATE_OPEN_RELEASE, async (event) => {
-    assertTrusted(event, trustedEntryUrl)
-    await updates.openRelease()
+    return await updates.dismiss(version)
   })
 }
 
@@ -139,10 +133,9 @@ export {
   IPC_INVOKE,
   IPC_SELECT_CODEX_HOME,
   IPC_UPDATE_CHECK,
-  IPC_UPDATE_DOWNLOAD,
+  IPC_UPDATE_START,
   IPC_UPDATE_GET,
-  IPC_UPDATE_INSTALL,
-  IPC_UPDATE_OPEN_RELEASE
+  IPC_UPDATE_DISMISS,
 }
 
 function validateTransferPassword(value: unknown): asserts value is string {

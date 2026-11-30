@@ -1,0 +1,16 @@
+diff --git a/templates/nsis/installSection.nsh b/templates/nsis/installSection.nsh
+index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..0d8e7bbc36cb897a6c0236c711c5f8c57327bf2f 100644
+--- a/templates/nsis/installSection.nsh
++++ b/templates/nsis/installSection.nsh
+@@ -52,10 +52,7 @@ ${endif}
+ !insertmacro uninstallOldVersion SHELL_CONTEXT
+ !insertmacro handleUninstallResult SHELL_CONTEXT
+ 
+-${if} $installMode == "all"
+-  !insertmacro uninstallOldVersion HKEY_CURRENT_USER
+-  !insertmacro handleUninstallResult HKEY_CURRENT_USER
+-${endIf}
++; Upgrade only the selected scope. A machine installer must not invoke an HKCU uninstall command.
+ 
+ SetOutPath $INSTDIR
+ 

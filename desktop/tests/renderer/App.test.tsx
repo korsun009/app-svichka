@@ -18,7 +18,7 @@ const bootstrap: BootstrapData = {
   settings: { language: 'ru', theme: 'dark' }
 }
 
-const update: UpdateState = { supported: false, phase: 'disabled', currentVersion: '3.0.0', availableVersion: null, releaseDate: null, downloadPercent: null }
+const update: UpdateState = { supported: false, phase: 'disabled', currentVersion: '3.1.0', availableVersion: null, releaseDate: null, downloadPercent: null, announcement: null }
 function setup(getData?: (command: BackendCommand, payload: unknown) => unknown, initial: BootstrapData = bootstrap) {
   const invoke = vi.fn(async (command: BackendCommand, payload?: unknown) => ({
     id: 'test', ok: true, error: null,
@@ -32,8 +32,8 @@ function setup(getData?: (command: BackendCommand, payload: unknown) => unknown,
     saveLogs: vi.fn(async () => ({ canceled: false })),
     selectCodexHome: vi.fn(async () => null),
     updates: {
-      get: vi.fn(async () => update), check: vi.fn(async () => update), download: vi.fn(async () => update),
-      install: vi.fn(async () => {}), openRelease: vi.fn(async () => {})
+      get: vi.fn(async () => update), check: vi.fn(async () => update), start: vi.fn(async () => update),
+      dismiss: vi.fn(async () => update)
     }
   }
   window.codexSwitcher = api

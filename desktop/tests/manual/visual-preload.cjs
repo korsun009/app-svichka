@@ -47,7 +47,7 @@ const keys = [
   { id: 'second', label: 'Локальная автоматизация', access: 'control', createdAt: at }
 ]
 const connections = [{ id: 'integration', displayName: 'Внутренний шлюз', endpoint: 'https://gateway.example/health', type: 'webhook', hasToken: true, createdUtc: at }]
-const update = { supported: true, phase: 'available', currentVersion: '3.0.0', availableVersion: '3.0.1', releaseDate: null, downloadPercent: null }
+const update = { supported: true, phase: 'available', currentVersion: '3.0.0', availableVersion: '3.0.1', releaseDate: null, downloadPercent: null, announcement: null }
 
 let pending
 const switchTickets = new Map()
@@ -108,8 +108,7 @@ contextBridge.exposeInMainWorld('codexSwitcher', {
   updates: {
     get: async () => update,
     check: async () => update,
-    download: async () => update,
-    install: async () => {},
-    openRelease: async () => {}
+    start: async () => update,
+    dismiss: async () => update
   }
 })
