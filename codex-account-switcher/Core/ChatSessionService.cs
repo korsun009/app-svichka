@@ -12,7 +12,7 @@ public sealed record ChatMonitorStamp(int ProcessId, long ProcessStartedTicks, s
 public sealed record ChatSessionSnapshot(string OperationId, DateTimeOffset CapturedAt, ChatState[] Chats,
     ChatMonitorStamp? MonitorStamp = null);
 
-public sealed record ChatContinuationOutcome(string Message, bool RequiresReview);
+public sealed record ChatContinuationOutcome(string Message, bool RequiresReview, int Sent = 0, int Resumed = 0, int Unconfirmed = 0);
 
 public interface IChatSessionService
 {
@@ -343,7 +343,7 @@ public sealed class ChatSessionService : IChatSessionService
         var sent = current.Chats.Count(chat => chat.Continuation == "sent");
         var running = current.Chats.Count(chat => chat.Continuation == "alreadyStarted");
         var uncertain = current.Chats.Count(chat => chat.Continuation is "unavailable" or "uncertain" or "attempted");
-        return new($"Команды отправлены: {sent}. Чаты уже продолжились: {running}. Требуют проверки: {uncertain}.", uncertain > 0);
+        return new($"Команды отправлены: {sent}. Чаты уже продолжились: {running}. Требуют проверки: {uncertain}.", uncertain > 0, sent, running, uncertain);
     }
 
     private async Task<string> ObserveContinuation(ChatState chat, CancellationToken token)

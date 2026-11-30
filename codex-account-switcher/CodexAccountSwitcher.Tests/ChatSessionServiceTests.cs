@@ -275,6 +275,9 @@ public sealed class ChatSessionServiceTests
             });
             Assert.Equal(1, barrierCalls);
             Assert.Equal(allRecovered ? 0 : 1, sends);
+            Assert.Equal(sends, result.Sent);
+            Assert.Equal(allRecovered ? 2 : 1, result.Resumed);
+            Assert.Equal(0, result.Unconfirmed);
             Assert.False(result.RequiresReview);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
@@ -387,7 +390,10 @@ public sealed class ChatSessionServiceTests
             });
             var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
             var snapshot = ActiveSnapshot("chat");
-            Assert.True((await service.ContinueAsync(snapshot, default)).RequiresReview);
+            var result = await service.ContinueAsync(snapshot, default);
+            Assert.True(result.RequiresReview);
+            Assert.Equal(0, result.Sent);
+            Assert.Equal(1, result.Unconfirmed);
             Assert.Equal("uncertain", Assert.Single(service.ReadSnapshot()!.Chats).Continuation);
             Assert.True((await service.ContinueAsync(snapshot, default)).RequiresReview);
             Assert.Equal(1, sends);
