@@ -15,12 +15,9 @@ public sealed class CodexAppToolsClient : ICodexAppToolsClient
 {
     public async Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken)
     {
-        var pipes = Directory.GetFiles(@"\\.\pipe\", "codex-app-tools-*");
-        if (pipes.Length != 1) throw new IOException("Не удалось однозначно найти локальный Codex App Tools.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        await using var pipe = new NamedPipeClientStream(".", Path.GetFileName(pipes[0]), PipeDirection.InOut, PipeOptions.Asynchronous);
-        await pipe.ConnectAsync(timeout.Token);
+        await using var pipe = await ConnectAsync(timeout.Token);
         var request = new JsonObject
         {
             ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call",
@@ -35,7 +32,12 @@ public sealed class CodexAppToolsClient : ICodexAppToolsClient
         var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(request);
         var header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, bytes.Length);
-        await pipe.WriteAsync(header, timeout.Token);
+        try { await pipe.WriteAsync(header, timeout.Token); }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException)
+        {
+            // A length prefix without the request body cannot run a tool.
+            throw new CodexRequestNotSentException("Не удалось передать запрос Codex App Tools.", ex);
+        }
         await pipe.WriteAsync(bytes, timeout.Token);
         await pipe.FlushAsync(timeout.Token);
         await pipe.ReadExactlyAsync(header, timeout.Token);
@@ -54,8 +56,37 @@ public sealed class CodexAppToolsClient : ICodexAppToolsClient
         throw new IOException("Codex App Tools вернул неподдерживаемый ответ.");
     }
 
+    private static async Task<NamedPipeClientStream> ConnectAsync(CancellationToken token)
+    {
+        NamedPipeClientStream? pipe = null;
+        try
+        {
+            var pipes = Directory.GetFiles(@"\\.\pipe\", "codex-app-tools-*");
+            if (pipes.Length != 1) throw new IOException("Не удалось однозначно найти локальный Codex App Tools.");
+            pipe = new NamedPipeClientStream(".", Path.GetFileName(pipes[0]), PipeDirection.InOut, PipeOptions.Asynchronous);
+            await pipe.ConnectAsync(token);
+            return pipe;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            pipe?.Dispose();
+            throw new CodexRequestNotSentException("Не удалось подключиться к Codex App Tools.", ex);
+        }
+    }
+
     internal static IOException RejectedCall(string tool, JsonNode? envelope)
     {
+        // These JSON-RPC errors are returned before the tool handler is entered.
+        // Other failures may have happened after the desktop accepted the turn.
+        if (envelope?["error"]?["code"] is JsonValue code && code.TryGetValue<int>(out var number) &&
+            number is -32600 or -32601 or -32602)
+            return new CodexRequestNotSentException("Codex App Tools отклонил вызов до выполнения.");
+
+        if (tool == "send_message_to_thread" && envelope?["result"]?["contentItems"] is JsonArray errors &&
+            errors.OfType<JsonObject>().Any(item => item["text"] is JsonValue text &&
+                text.TryGetValue<string>(out var message) && message == "send_message_to_thread received invalid arguments."))
+            return new CodexRequestNotSentException("Codex App Tools отклонил параметры отправки.");
+
         if (tool == "read_thread" && envelope?["result"]?["contentItems"] is JsonArray items &&
             items.OfType<JsonObject>().Any(item =>
                 item["text"] is JsonValue json && json.TryGetValue<string>(out var message) &&
@@ -66,6 +97,8 @@ public sealed class CodexAppToolsClient : ICodexAppToolsClient
     }
 }
 
+
+internal sealed class CodexRequestNotSentException(string message, Exception? inner = null) : IOException(message, inner);
 
 internal sealed class CodexHistoryEncodingException()
     : IOException("Codex не может прочитать одну из записей истории из-за повреждённой кодировки UTF-8.");

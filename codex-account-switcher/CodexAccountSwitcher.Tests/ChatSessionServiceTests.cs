@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using CodexAccountSwitcher.Core;
 
@@ -235,11 +236,197 @@ public sealed class ChatSessionServiceTests
             });
             var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
 
-            var result = await service.ContinueAsync(ActiveSnapshot("chat"), TimeSpan.FromSeconds(24), default);
+            var result = await service.ContinueAsync(ActiveSnapshot("chat"), TimeSpan.FromMilliseconds(100), default);
 
             Assert.False(result.RequiresReview);
             Assert.Equal("alreadyStarted", Assert.Single(service.ReadSnapshot()!.Chats).Continuation);
             Assert.Equal(appearsDuringRead ? 1 : 0, reads);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EveryInitiallyEligibleChatSharesTheFullWindowReadyDeadline(bool allRecovered)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        var ready = Stopwatch.GetTimestamp();
+        var grace = TimeSpan.FromMilliseconds(260);
+        var barrierCalls = 0;
+        var sends = 0;
+        var client = new ContinuationClient((id, tool, _) =>
+        {
+            if (tool == "read_thread")
+                return Task.FromResult(ThreadState(allRecovered || id == "native" ? "new" : "old", "interrupted"));
+            Assert.Equal(1, barrierCalls);
+            Assert.True(Stopwatch.GetElapsedTime(ready) >= grace);
+            Assert.Equal("needs-help", id);
+            Interlocked.Increment(ref sends);
+            return Task.FromResult(new JsonObject { ["threadId"] = id });
+        });
+        try
+        {
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+            var result = await service.ContinueAsync(ActiveSnapshot("native", "needs-help"), grace, default, ready, () =>
+            {
+                Assert.True(Stopwatch.GetElapsedTime(ready) >= grace);
+                barrierCalls++;
+            });
+            Assert.Equal(1, barrierCalls);
+            Assert.Equal(allRecovered ? 0 : 1, sends);
+            Assert.False(result.RequiresReview);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task DeadlineStartsWhenTheWindowResponds()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try
+        {
+            var client = new FakeClient("interrupted", "old", "idle");
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+            var ready = Stopwatch.GetTimestamp() - 25 * Stopwatch.Frequency;
+            var result = await service.ContinueAsync(ActiveSnapshot("chat"), TimeSpan.FromSeconds(24), timeout.Token, ready);
+            Assert.False(result.RequiresReview);
+            Assert.Equal(1, client.Sends);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task NoInitialCandidateSkipsTheCountdown()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try
+        {
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root),
+                new ContinuationClient((_, _, _) => throw new InvalidOperationException("unexpected read")));
+            var snapshot = ActiveSnapshot("idle");
+            snapshot.Chats[0] = snapshot.Chats[0] with { Status = "idle" };
+            var result = await service.ContinueAsync(snapshot, TimeSpan.FromMinutes(1), timeout.Token,
+                onGraceElapsed: () => Assert.Fail("unexpected dispatch phase"));
+            Assert.False(result.RequiresReview);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("resumed", "alreadyStarted")]
+    [InlineData("waiting", "skipped")]
+    [InlineData("completed", "skipped")]
+    public async Task NativeProgressDuringGraceExcludesEvenTheSameTurn(string observation, string expected)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        var reads = 0;
+        var graceElapsed = false;
+        try
+        {
+            var client = new ContinuationClient((_, tool, _) =>
+            {
+                Assert.Equal("read_thread", tool);
+                if (++reads != 2 || graceElapsed) return Task.FromResult(ThreadState("old", "interrupted"));
+                var detail = ThreadState("old", observation == "completed" ? "completed" : "inProgress");
+                detail["thread"]!["status"]!["type"] = observation == "completed" ? "idle" : "active";
+                if (observation == "waiting") detail["thread"]!["status"]!["activeFlags"] = new JsonArray("waitingOnUserInput");
+                return Task.FromResult(detail);
+            });
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+            var result = await service.ContinueAsync(ActiveSnapshot("chat"), TimeSpan.FromMilliseconds(1800),
+                default, onGraceElapsed: () => graceElapsed = true);
+            Assert.True(graceElapsed);
+            Assert.False(result.RequiresReview);
+            Assert.Equal(expected, Assert.Single(service.ReadSnapshot()!.Chats).Continuation);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task InterruptedObservationAtDeadlineGetsAFreshCancellableCheck()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        var reads = 0;
+        var dispatchPhase = false;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            var client = new ContinuationClient(async (_, tool, token) =>
+            {
+                Assert.Equal("read_thread", tool);
+                if (++reads == 1) await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                Assert.True(dispatchPhase);
+                return ThreadState("new", "completed");
+            });
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+            var result = await service.ContinueAsync(ActiveSnapshot("chat"), TimeSpan.FromMilliseconds(180),
+                timeout.Token, onGraceElapsed: () => dispatchPhase = true);
+            Assert.Equal(2, reads);
+            Assert.False(result.RequiresReview);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other")]
+    public async Task UnrecognizedSendReceiptIsUncertainAndNeverRetried(string? receiptThread)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        var sends = 0;
+        try
+        {
+            var client = new ContinuationClient((_, tool, _) =>
+            {
+                if (tool == "read_thread") return Task.FromResult(ThreadState("old", "interrupted"));
+                sends++;
+                return Task.FromResult(receiptThread is null ? new JsonObject() : new JsonObject { ["threadId"] = receiptThread });
+            });
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+            var snapshot = ActiveSnapshot("chat");
+            Assert.True((await service.ContinueAsync(snapshot, default)).RequiresReview);
+            Assert.Equal("uncertain", Assert.Single(service.ReadSnapshot()!.Chats).Continuation);
+            Assert.True((await service.ContinueAsync(snapshot, default)).RequiresReview);
+            Assert.Equal(1, sends);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KnownPreDispatchFailureReleasesTheClaim(bool cancel)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            var database = new SqliteAppDatabase(Path.Combine(root, "switcher.sqlite"));
+            var client = new ContinuationClient((_, tool, _) =>
+            {
+                if (tool == "read_thread") return Task.FromResult(ThreadState("old", "interrupted"));
+                if (cancel) cancellation.Cancel();
+                var rejection = cancel ? """{"error":{"code":-32602}}""" :
+                    """{"result":{"success":false,"contentItems":[{"type":"inputText","text":"send_message_to_thread received invalid arguments."}]}}""";
+                throw CodexAppToolsClient.RejectedCall(tool, JsonNode.Parse(rejection));
+            });
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client, database: database);
+            var snapshot = ActiveSnapshot("chat");
+            service.SaveTransitionSnapshot(snapshot);
+            if (cancel)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.ContinueAsync(snapshot, cancellation.Token));
+            else
+                Assert.True((await service.ContinueAsync(snapshot, default)).RequiresReview);
+            Assert.Equal("unavailable", Assert.Single(service.ReadSnapshot()!.Chats).Continuation);
+
+            var retry = new FakeClient("interrupted", "old", "idle");
+            service = new ChatSessionService(CodexHomeLayout.FromHome(root), retry, database: database);
+            Assert.False((await service.ContinueAsync(snapshot, default)).RequiresReview);
+            Assert.Equal(1, retry.Sends);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -414,7 +601,7 @@ public sealed class ChatSessionServiceTests
         public Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken)
         {
             FirstTool ??= tool;
-            if (tool == "send_message_to_thread") { Sends++; if (FailSend) throw new IOException("Lost response"); return Task.FromResult(new JsonObject()); }
+            if (tool == "send_message_to_thread") { Sends++; if (FailSend) throw new IOException("Lost response"); return Task.FromResult(new JsonObject { ["threadId"] = callerThread }); }
             return Task.FromResult(new JsonObject
             {
                 ["thread"] = new JsonObject { ["status"] = new JsonObject { ["type"] = status, ["activeFlags"] = new JsonArray() } },

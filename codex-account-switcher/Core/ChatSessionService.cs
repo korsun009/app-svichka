@@ -196,119 +196,190 @@ public sealed class ChatSessionService : IChatSessionService
             ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(24);
     }
 
+    internal static bool IsContinuationCandidate(ChatState chat) =>
+        chat is { Status: "active", TurnStatus: "inProgress", TurnId: { Length: > 0 },
+            ActiveFlags.Length: 0, Continuation: "" or "unavailable" };
+
     internal async Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, TimeSpan recoveryGrace,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, long? windowReadyTimestamp = null, Action? onGraceElapsed = null)
     {
+        var started = windowReadyTimestamp ?? Stopwatch.GetTimestamp();
+        cancellationToken.ThrowIfCancellationRequested();
         var saved = ReadSnapshot();
         if (saved is not null && saved.OperationId != snapshot.OperationId || _database is not null && saved is null)
             return new("Снимок чатов уже обновлён.", snapshot.Chats.Any(chat => chat.Status == "active"));
-        var current = saved ?? snapshot;
+        var original = saved ?? snapshot;
+        var current = original with { Chats = original.Chats.ToArray() };
         if (_database is null) Save(current);
         var candidates = current.Chats.Select((chat, index) => (Chat: chat, Index: index))
-            .Where(item => item.Chat is { Status: "active", TurnStatus: "inProgress", TurnId: not null,
-                ActiveFlags.Length: 0, Continuation.Length: 0 }).ToArray();
-        var started = Stopwatch.GetTimestamp();
-        var results = new object();
-        var updated = new string?[candidates.Length];
-        await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Length),
-            new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 6 },
-            async (position, token) =>
+            .Where(item => IsContinuationCandidate(item.Chat)).ToArray();
+        var parallel = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 6 };
+        var journalLock = new object();
+        var excluded = new string?[candidates.Length];
+
+        bool SaveResult(int position, string outcome)
         {
             var (chat, index) = candidates[position];
-            var attempted = false;
-
-            bool SaveResult(string outcome)
+            lock (journalLock)
             {
-                lock (results)
+                current.Chats[index] = chat with { Continuation = outcome };
+                return UpdateContinuation(current);
+            }
+        }
+
+        async Task ObserveOnce(CancellationToken observeToken)
+        {
+            var options = new ParallelOptions { CancellationToken = observeToken, MaxDegreeOfParallelism = 6 };
+            await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Length), options, async (position, token) =>
+            {
+                if (excluded[position] is not null) return;
+                var state = await ObserveContinuation(candidates[position].Chat, token);
+                if (state is "alreadyStarted" or "skipped") excluded[position] = state;
+            });
+        }
+
+        if (candidates.Length != 0)
+        {
+            // The deadline also bounds any in-flight observation. If native
+            // recovery accounts for every chat, keep the countdown until expiry.
+            var remaining = recoveryGrace - Stopwatch.GetElapsedTime(started);
+            if (remaining > TimeSpan.Zero)
+            {
+                using var observation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                observation.CancelAfter(TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds)));
+                try
                 {
-                    current.Chats[index] = chat with { Continuation = outcome };
-                    var persisted = UpdateContinuation(current);
-                    updated[position] = persisted ? outcome : "unavailable";
-                    return persisted;
+                    while (true)
+                    {
+                        await ObserveOnce(observation.Token);
+                        await Task.Delay(excluded.All(state => state is not null)
+                            ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(1), observation.Token);
+                    }
                 }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && observation.IsCancellationRequested) { }
+                while ((remaining = recoveryGrace - Stopwatch.GetElapsedTime(started)) > TimeSpan.Zero)
+                    await Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds)), cancellationToken);
+            }
+            else if (recoveryGrace == TimeSpan.Zero)
+            {
+                await ObserveOnce(cancellationToken);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            onGraceElapsed?.Invoke();
+        }
+
+        var superseded = 0;
+        await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Length), parallel, async (position, token) =>
+        {
+            var chat = candidates[position].Chat;
+            var claimed = false;
+            var mayHaveDispatched = false;
+
+            void Record(string outcome)
+            {
+                if (!SaveResult(position, outcome)) Interlocked.Exchange(ref superseded, 1);
             }
 
             try
             {
-                var state = await WaitForContinuationState(chat, token);
-                if (state is "interrupted" or "pending")
-                {
-                    while (recoveryGrace - Stopwatch.GetElapsedTime(started) is { Ticks: > 0 } remaining)
-                    {
-                        await Task.Delay(remaining < TimeSpan.FromMilliseconds(500)
-                            ? remaining : TimeSpan.FromMilliseconds(500), token);
-                        if (!HasNewerIndexedTurn(chat)) continue;
-                        state = "alreadyStarted";
-                        break;
-                    }
-                    if (state != "alreadyStarted")
-                        state = await WaitForContinuationState(chat, token);
-                }
-
+                var state = excluded[position] ?? await WaitForContinuationState(chat, token);
+                if (state == "interrupted") state = IndexedContinuationState(chat) ?? state;
                 token.ThrowIfCancellationRequested();
-                if (state == "interrupted" && HasNewerIndexedTurn(chat)) state = "alreadyStarted";
                 if (state != "interrupted")
                 {
-                    SaveResult(state == "pending" ? "unavailable" : state);
+                    Record(state == "pending" ? "unavailable" : state);
                     return;
                 }
 
-                // Persist before sending. An ambiguous transport failure must
-                // never cause the same continuation to be sent a second time.
-                if (_database is not null &&
-                    !_database.TryRecordChatContinuation(_layout.CodexHome, current.OperationId, chat.Id, chat.TurnId!))
+                if (_database is not null)
                 {
-                    SaveResult("skipped");
+                    claimed = _database.TryRecordChatContinuation(_layout.CodexHome, current.OperationId, chat.Id, chat.TurnId!);
+                    if (!claimed)
+                    {
+                        // An earlier delivery may have lost its reply.
+                        Record("uncertain");
+                        return;
+                    }
+                }
+                if (!SaveResult(position, "attempted"))
+                {
+                    Interlocked.Exchange(ref superseded, 1);
                     return;
                 }
-                if (!SaveResult("attempted")) return;
-                if (HasNewerIndexedTurn(chat))
+                var indexed = IndexedContinuationState(chat);
+                if (indexed is not null)
                 {
-                    SaveResult("alreadyStarted");
+                    Record(indexed);
                     return;
                 }
                 token.ThrowIfCancellationRequested();
-                attempted = true;
-                await _client.CallAsync(chat.Id, "send_message_to_thread", new JsonObject
+                mayHaveDispatched = true;
+                var receipt = await _client.CallAsync(chat.Id, "send_message_to_thread", new JsonObject
                 {
                     ["threadId"] = chat.Id, ["hostId"] = "local",
                     ["prompt"] = "Продолжи предыдущую задачу с места остановки после переключения аккаунта Codex. Сначала проверь, что уже выполнено, и продолжай оставшуюся работу в рамках прежних указаний пользователя."
                 }, token);
-                SaveResult("sent");
+                // The verified desktop replies with the actual target thread ID.
+                Record(Text(receipt["threadId"]) == chat.Id ? "sent" : "uncertain");
+            }
+            catch (CodexRequestNotSentException)
+            {
+                mayHaveDispatched = false;
+                Record("unavailable");
+                token.ThrowIfCancellationRequested();
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException or InvalidOperationException)
             {
-                SaveResult(!attempted && HasNewerIndexedTurn(chat) ? "alreadyStarted"
-                    : attempted ? "uncertain" : "unavailable");
+                Record(mayHaveDispatched ? "uncertain" : IndexedContinuationState(chat) ?? "unavailable");
+                token.ThrowIfCancellationRequested();
+            }
+            finally
+            {
+                if (claimed && !mayHaveDispatched)
+                    _database!.ReleaseChatContinuation(_layout.CodexHome, current.OperationId, chat.Id, chat.TurnId!);
             }
         });
-        var sent = updated.Count(outcome => outcome == "sent");
-        var running = updated.Count(outcome => outcome == "alreadyStarted");
-        var uncertain = updated.Count(outcome => outcome is "unavailable" or "uncertain");
-        return new($"Команды отправлены: {sent}. Новый ход уже запущен: {running}. Требуют проверки: {uncertain}.", uncertain > 0);
+        if (superseded != 0) return new("Снимок чатов уже обновлён.", true);
+        var sent = current.Chats.Count(chat => chat.Continuation == "sent");
+        var running = current.Chats.Count(chat => chat.Continuation == "alreadyStarted");
+        var uncertain = current.Chats.Count(chat => chat.Continuation is "unavailable" or "uncertain" or "attempted");
+        return new($"Команды отправлены: {sent}. Чаты уже продолжились: {running}. Требуют проверки: {uncertain}.", uncertain > 0);
+    }
+
+    private async Task<string> ObserveContinuation(ChatState chat, CancellationToken token)
+    {
+        var indexed = IndexedContinuationState(chat);
+        if (indexed is not null) return indexed;
+        try { return GetContinuationState(chat, await ReadThread(chat.Id, token)); }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException or InvalidOperationException)
+        {
+            token.ThrowIfCancellationRequested();
+            return IndexedContinuationState(chat) ?? "unavailable";
+        }
     }
 
     private static string GetContinuationState(ChatState chat, JsonObject detail)
     {
         var turn = detail["turns"]?.AsArray().FirstOrDefault();
         var latestId = Text(turn?["id"]);
+        if (Flags(detail).Length != 0) return "skipped";
         if (latestId is null) return "pending";
         if (latestId != chat.TurnId) return "alreadyStarted";
-        if (Flags(detail).Length != 0) return "skipped";
         var status = Text(detail["thread"]?["status"]?["type"]);
         return Text(turn?["status"]) switch
         {
             "interrupted" when status is "idle" or "notLoaded" => "interrupted",
+            "inProgress" when status == "active" => "alreadyStarted",
             "inProgress" or "interrupted" => "pending",
             "completed" or "failed" => "skipped",
             _ => "unavailable"
         };
     }
 
-    private bool HasNewerIndexedTurn(ChatState chat)
+    private string? IndexedContinuationState(ChatState chat)
     {
         var path = Path.Combine(_layout.CodexHome, "thread_history_1.sqlite");
-        if (!_files.FileExists(path)) return false;
+        if (!_files.FileExists(path)) return null;
         try
         {
             using var database = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -318,22 +389,21 @@ public sealed class ChatSessionService : IChatSessionService
             database.Open();
             using var command = database.CreateCommand();
             command.CommandText = """
-                SELECT EXISTS (
-                    SELECT 1 FROM thread_turns newer
-                    WHERE newer.thread_id = $chat AND newer.rollout_ordinal > (
-                        SELECT previous.rollout_ordinal FROM thread_turns previous
-                        WHERE previous.thread_id = $chat AND previous.turn_id = $turn
-                    )
-                );
+                SELECT CASE
+                    WHEN EXISTS (SELECT 1 FROM thread_turns newer WHERE newer.thread_id = captured.thread_id
+                        AND newer.rollout_ordinal > captured.rollout_ordinal) THEN 'alreadyStarted'
+                    WHEN captured.status IN ('completed', 'failed') THEN 'skipped'
+                END
+                FROM thread_turns captured WHERE captured.thread_id = $chat AND captured.turn_id = $turn;
                 """;
             command.Parameters.AddWithValue("$chat", chat.Id);
             command.Parameters.AddWithValue("$turn", chat.TurnId!);
-            return (long)command.ExecuteScalar()! != 0;
+            return command.ExecuteScalar() as string;
         }
         catch (SqliteException)
         {
             // Releases without the history projection are checked through App Tools.
-            return false;
+            return null;
         }
     }
 
@@ -443,7 +513,7 @@ public sealed class ChatSessionService : IChatSessionService
         var started = Stopwatch.GetTimestamp();
         while (true)
         {
-            if (HasNewerIndexedTurn(chat)) return "alreadyStarted";
+            if (IndexedContinuationState(chat) is { } indexed) return indexed;
             try { return GetContinuationState(chat, await ReadThread(chat.Id, cancellationToken)); }
             catch (Exception ex) when (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30) &&
                 !cancellationToken.IsCancellationRequested &&
