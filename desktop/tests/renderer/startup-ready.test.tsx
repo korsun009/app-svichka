@@ -30,7 +30,7 @@ it('confirms renderer readiness only after a working Bootstrap and never on an e
   render(<App />)
   expect(await screen.findByText('Synthetic startup error')).toBeVisible()
   expect(confirmed).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: 'Повторить', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
   await screen.findByText('Профилей пока нет')
   await waitFor(() => expect(confirmed).toHaveBeenCalledOnce())
 })
