@@ -4,6 +4,8 @@
 
 Из корня репозитория запускай `pwsh -NoProfile -File .\scripts\test-local.ps1`. Нужны Windows, PowerShell 7.4+, .NET SDK 8, Node.js 22.12+ и зафиксированная версия pnpm. Для первой установки зависимостей выполни `pnpm --dir desktop install --frozen-lockfile`. Playwright использует Electron проекта.
 
+Если в рабочей копии уже используется junction `desktop/node_modules` к установленным зависимостям и pnpm останавливается с `ERR_PNPM_UNSAFE_MODULES_DIR`, выполни `$env:pnpm_config_verify_deps_before_run = 'warn'` в текущем сеансе PowerShell перед запуском тестов. Для чистой сборки скрипт сам устанавливает зависимости из lockfile в отдельный каталог.
+
 | Проверки | Где лежат | Как запустить отдельно |
 | --- | --- | --- |
 | .NET unit, интеграционные и регрессионные | `codex-account-switcher/CodexAccountSwitcher.Tests/` | Из корня `dotnet test .\codex-account-switcher\CodexAccountSwitcher.Tests\CodexAccountSwitcher.Tests.csproj -c Release` |
