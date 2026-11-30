@@ -11,20 +11,18 @@ Codex Account Switcher is an open-source Windows desktop app for safely switchin
 
 Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
 
-![Codex Account Switcher 2.0 settings screen](docs/images/codex-account-switcher-v2-settings.png)
-
-## Download v2.3.2
+## Download v3.1.0
 
 Download assets from [GitHub Releases](https://github.com/korsun009/codex-account-switcher/releases/latest) and verify them with `SHA256SUMS.txt`.
 
-| Windows | Recommended auto-update installer | Architecture installer | MSI | Portable |
+| Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Codex-Account-Switcher-2.3.2-Setup.exe` | `Codex-Account-Switcher-2.3.2-x64-Setup.exe` | `Codex-Account-Switcher-2.3.2-x64-Setup.msi` | `Codex-Account-Switcher-2.3.2-x64-Portable.zip` |
-| 10/11 x86 | `Codex-Account-Switcher-2.3.2-Setup.exe` | `Codex-Account-Switcher-2.3.2-ia32-Setup.exe` | `Codex-Account-Switcher-2.3.2-ia32-Setup.msi` | `Codex-Account-Switcher-2.3.2-ia32-Portable.zip` |
+| 10/11 x64 | `Codex-Account-Switcher-3.1.0-Setup.exe` | `Codex-Account-Switcher-3.1.0-x64-Setup.exe` | `Codex-Account-Switcher-3.1.0-x64-Setup.msi` | `Codex-Account-Switcher-3.1.0-x64-Portable.zip` |
+| 10 x86 | `Codex-Account-Switcher-3.1.0-Setup.exe` | `Codex-Account-Switcher-3.1.0-ia32-Setup.exe` | `Codex-Account-Switcher-3.1.0-ia32-Setup.msi` | `Codex-Account-Switcher-3.1.0-ia32-Portable.zip` |
 
 `ia32` is the Electron name for 32-bit x86 Windows. The self-contained builds do not require a separate .NET installation. macOS, Linux, Windows 8, and Windows 8.1 are not supported.
 
-> **Unsigned release:** v2.3.2 does not yet have an Authenticode Code Signing certificate. Windows may show an unknown-publisher or SmartScreen warning. SHA-256 checksums prove download integrity but do not replace a trusted publisher signature. This limitation is stated in the release notes and will be removed only after a trusted certificate is configured.
+> Version 3.1.0 uses the developer's self-signed Authenticode certificate. Windows can show a trust or SmartScreen warning. Download the package matching your current installation type to upgrade manually.
 
 ## Features
 
@@ -35,7 +33,7 @@ Download assets from [GitHub Releases](https://github.com/korsun009/codex-accoun
 - Show 5-hour and weekly Codex limits for all saved profiles without displaying bearer tokens.
 - Find and start Codex desktop processes from installed and packaged Windows locations.
 - Store app settings and profile metadata in a local SQLite database.
-- Check, download, and install stable updates through three separate user actions.
+- Keep limits and Codex monitoring active from the Windows tray, and export diagnostics from the backups and logs page.
 - Provide an optional authenticated Remote API and a button-first Telegram control plane.
 - Support automatic, dark, gray, and light themes.
 
@@ -70,7 +68,7 @@ Use [the GUI and Telegram setup guide](docs/TELEGRAM_GUI_SETUP.md) and [Remote A
 
 ## Updates
 
-The app checks the stable GitHub `latest` channel only after the user presses **Check for updates**. A found update is downloaded only after a second action and installed only after a third action. Publishing `latest.yml`, both NSIS blockmaps, and the matching installers is part of every release gate.
+To upgrade from 2.3.1 or 2.3.2 to 3.1.0, use the download that matches your current installation type. See the [upgrade instructions](docs/UPDATES_3.1.md) for the package choice, data migration, and updates in 3.1.
 
 ## Community Translations
 
@@ -92,7 +90,7 @@ pwsh -File .\scripts\build-release.ps1
 
 The production build rejects unsigned executables by default. `-AllowUnsigned` is reserved for explicit local candidates and does not make them signed.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [v2.3.2 release notes](docs/RELEASE_NOTES_2.3.2.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [v3.1.0 release notes](docs/RELEASE_NOTES_3.1.0.md).
 
 ## License
 
