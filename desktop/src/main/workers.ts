@@ -2,15 +2,18 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { BackendClient } from './backend-client'
 
-type WorkerMode = 'runtime' | 'chat' | 'usage' | 'logs' | 'managed-api'
+type WorkerMode = 'runtime' | 'chat' | 'usage' | 'managed-api'
 interface WorkerConfiguration { realtimeChats: boolean; hasApiKeys: boolean }
+interface WorkerChild { process: ChildProcess; done: Promise<void>; stopping: boolean }
 
 export class Workers {
-  private readonly children = new Map<WorkerMode, ChildProcess>()
-  private readonly recentExit = new Map<WorkerMode, number>()
+  private readonly children = new Map<WorkerMode, WorkerChild>()
+  private readonly nextAttempt = new Map<WorkerMode, number>()
+  private readonly failures = new Map<WorkerMode, number>()
   private timer: NodeJS.Timeout | undefined
-  private refreshing = false
-  private disposed = false
+  private reconciliation: Promise<void> | undefined
+  private reconcileAgain = false
+  private paused = false
 
   constructor(private readonly backend: BackendClient, private readonly fixtures: boolean) {}
 
@@ -33,57 +36,99 @@ export class Workers {
   }
 
   start(): void {
+    if (this.timer) return
+    this.paused = false
     this.timer = setInterval(() => void this.reconcile(), 4_000)
     void this.reconcile()
   }
 
-  async reconcile(): Promise<void> {
-    if (this.disposed || this.refreshing) return
-    this.refreshing = true
+  reconcile(): Promise<void> {
+    if (this.paused) return Promise.resolve()
+    if (this.reconciliation) {
+      this.reconcileAgain = true
+      return this.reconciliation
+    }
+    this.reconciliation = this.refresh().finally(() => {
+      this.reconciliation = undefined
+      if (!this.paused && this.reconcileAgain) {
+        this.reconcileAgain = false
+        void this.reconcile()
+      }
+    })
+    return this.reconciliation
+  }
+
+  private async refresh(): Promise<void> {
     try {
       this.ensure('runtime')
-      this.ensure('logs')
       // The E2E test installation uses synthetic credentials and no actual network.
       if (!this.fixtures) this.ensure('usage')
       const response = await this.backend.invoke<WorkerConfiguration>('getWorkerConfiguration')
-      if (this.disposed || !response.ok || !response.data) return
+      if (this.paused || !response.ok || !response.data) return
       if (response.data.realtimeChats && !this.fixtures) this.ensure('chat')
-      else this.stop('chat')
+      else this.stopChild('chat')
       if (response.data.hasApiKeys) this.ensure('managed-api')
-      else this.stop('managed-api')
+      else this.stopChild('managed-api')
     } catch {
       // Retry after a transient backend/startup failure.
-    } finally {
-      this.refreshing = false
     }
   }
 
+  async stop(timeout = 120_000): Promise<boolean> {
+    this.dispose()
+    const pending = [...this.children.values()].map(child => child.done)
+    if (pending.length === 0) return true
+    return new Promise(resolve => {
+      const timer = setTimeout(() => resolve(false), timeout)
+      void Promise.all(pending).then(() => { clearTimeout(timer); resolve(true) })
+    })
+  }
+
   dispose(): void {
-    this.disposed = true
+    this.paused = true
+    this.reconcileAgain = false
     clearInterval(this.timer)
-    for (const mode of this.children.keys()) this.stop(mode)
+    this.timer = undefined
+    for (const mode of this.children.keys()) this.stopChild(mode)
   }
 
   private ensure(mode: WorkerMode): void {
-    if (this.children.has(mode) || Date.now() - (this.recentExit.get(mode) ?? 0) < 8_000) return
+    if (this.children.has(mode) || Date.now() < (this.nextAttempt.get(mode) ?? 0)) return
     const child = spawn(this.backend.executable(), ['--worker', mode], {
       windowsHide: true,
       stdio: ['pipe', 'ignore', 'ignore']
     })
-    this.children.set(mode, child)
+    const started = Date.now()
+    let exit!: () => void
+    const worker: WorkerChild = {
+      process: child,
+      done: new Promise(resolve => { exit = resolve }),
+      stopping: false
+    }
+    this.children.set(mode, worker)
     child.stdin?.on('error', () => {})
     const exited = (): void => {
-      if (this.children.get(mode) !== child) return
-      const expected = child.stdin?.writableEnded
+      if (this.children.get(mode) !== worker) return
       this.children.delete(mode)
-      if (expected) this.recentExit.delete(mode)
-      else this.recentExit.set(mode, Date.now())
+      if (worker.stopping) {
+        this.failures.delete(mode)
+        this.nextAttempt.delete(mode)
+      } else {
+        const failures = Date.now() - started >= 60_000 ? 1 : (this.failures.get(mode) ?? 0) + 1
+        this.failures.set(mode, failures)
+        this.nextAttempt.set(mode, Date.now() + Math.min(8_000 * 2 ** (failures - 1), 60_000))
+      }
+      exit()
     }
     child.once('error', exited)
     child.once('exit', exited)
   }
 
-  private stop(mode: WorkerMode): void {
-    this.children.get(mode)?.stdin?.end()
+  private stopChild(mode: WorkerMode): void {
+    const worker = this.children.get(mode)
+    if (!worker || worker.stopping) return
+    worker.stopping = true
+    // EOF requests cooperative cancellation. Keep ownership until actual exit.
+    worker.process.stdin?.end()
   }
 }

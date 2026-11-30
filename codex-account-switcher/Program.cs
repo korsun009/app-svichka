@@ -75,7 +75,21 @@ internal static class Program
             eventArgs.Cancel = true;
             shutdown.Cancel();
         };
-        await server.RunAsync(input, output, shutdown.Token);
+        var logCleanup = Task.Run(() => DiagnosticLogWorker.RunAsync(database, shutdown.Token));
+        try
+        {
+            await server.RunAsync(input, output, shutdown.Token);
+        }
+        finally
+        {
+            await shutdown.CancelAsync();
+            try { await logCleanup; }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Debug.WriteLine("Unable to complete scheduled cleanup of Switcher logs.");
+            }
+        }
     }
 
     private static async Task RunRemoteApiAsync()

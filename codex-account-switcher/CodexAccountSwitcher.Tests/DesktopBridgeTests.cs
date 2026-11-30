@@ -19,6 +19,69 @@ public sealed class DesktopBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task ScheduledLogCleanupPrunesOnStartupAndRepeatedlyUntilCancelled()
+    {
+        var database = new SqliteAppDatabase(_databasePath);
+        var old = DateTimeOffset.UtcNow.AddDays(-14);
+        database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
+        database.RecordOperation(OperationEvent.LimitsRefresh, OperationResult.Success);
+        using var sql = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_databasePath};Pooling=False");
+        sql.Open();
+        using var count = sql.CreateCommand();
+        count.CommandText = "select count(*) from OperationLogs";
+        Assert.Equal(2L, count.ExecuteScalar());
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var worker = DiagnosticLogWorker.RunAsync(database, lifetime.Token, TimeSpan.FromMilliseconds(25));
+        Assert.Equal(1L, count.ExecuteScalar());
+        database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
+        while ((long)count.ExecuteScalar()! != 1) await Task.Delay(20, lifetime.Token);
+        await lifetime.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker);
+        database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
+        Assert.Equal(2L, count.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task WindowPreferencesDefaultToNormalExitAndInvalidRecordDoesNotOverwriteThem()
+    {
+        var server = CreateServer();
+        var initial = await server.HandleLineAsync("""{"id":"read","command":"getSettings"}""", default);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var initialWindow = JsonSerializer.SerializeToElement(initial.Data, options).GetProperty("windowBehavior");
+        Assert.False(initialWindow.GetProperty("startAtLogin").GetBoolean());
+        Assert.Equal("window", initialWindow.GetProperty("loginMode").GetString());
+        Assert.Equal("quit", initialWindow.GetProperty("closeAction").GetString());
+
+        var enabled = await server.HandleLineAsync("""
+            {"id":"write","command":"setWindowBehavior","payload":{"startAtLogin":true,"loginMode":"tray","closeAction":"tray"}}
+            """, default);
+        var invalid = await server.HandleLineAsync("""
+            {"id":"write","command":"setWindowBehavior","payload":{"startAtLogin":false,"loginMode":"tray","closeAction":"hiddenForever"}}
+            """, default);
+        var reloaded = await CreateServer().HandleLineAsync("""{"id":"read","command":"getSettings"}""", default);
+        Assert.True(enabled.Ok, enabled.Error);
+        Assert.False(invalid.Ok);
+        Assert.Equal(JsonSerializer.Serialize(enabled.Data, options),
+            JsonSerializer.SerializeToElement(reloaded.Data, options).GetProperty("windowBehavior").GetRawText());
+    }
+
+    [Fact]
+    public async Task ShutdownPreparationWaitsForTheAccountTransaction()
+    {
+        var database = new SqliteAppDatabase(_databasePath);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task<DesktopBridgeResponse> request;
+        await using (var transaction = await ApplicationOperationGate.AcquireAsync(database, timeout.Token))
+        {
+            request = CreateServer().HandleLineAsync("""{"id":"prepare","command":"prepareDesktopShutdown"}""", timeout.Token);
+            Assert.False(request.IsCompleted);
+        }
+        var prepared = await request;
+        Assert.True(prepared.Ok, prepared.Error);
+        Assert.False(JsonSerializer.SerializeToElement(prepared.Data).GetProperty("pendingProfileLogin").GetBoolean());
+    }
+
+    [Fact]
     public async Task NewSwitchCancelsOnlyThePreviousRecoveryAndWaitsForTheAccountLock()
     {
         var database = new SqliteAppDatabase(_databasePath);

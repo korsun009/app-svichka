@@ -4,9 +4,9 @@ namespace CodexAccountSwitcher.Core;
 
 internal static class DiagnosticLogWorker
 {
-    public static async Task RunAsync(SqliteAppDatabase database, CancellationToken cancellationToken)
+    public static async Task RunAsync(SqliteAppDatabase database, CancellationToken cancellationToken, TimeSpan? interval = null)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(30));
+        using var timer = new PeriodicTimer(interval ?? TimeSpan.FromMinutes(30));
         do
         {
             try { database.PruneLogs(database.GetLogDays(), DateTimeOffset.UtcNow); }

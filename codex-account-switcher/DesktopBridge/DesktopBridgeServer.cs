@@ -46,7 +46,7 @@ public sealed partial class DesktopBridgeServer
         "getRuntime", "deleteBackup", "listLogs", "exportLogs",
         "importCodexCompatibility", "getDismissedRelease", "dismissRelease",
         "setRealtimeChats", "setRetention", "getApiStatus", "listApiKeys", "createApiKey", "deleteApiKey",
-        "getWorkerConfiguration"
+        "getDesktopState", "setWindowBehavior", "prepareDesktopShutdown", "getWorkerConfiguration"
     };
 
     private readonly SqliteAppDatabase _database;
@@ -96,8 +96,17 @@ public sealed partial class DesktopBridgeServer
                 response = await HandleLineAsync(line, cancellationToken);
             }
 
-            await output.WriteLineAsync(JsonSerializer.Serialize(response, JsonOptions));
-            await output.FlushAsync(cancellationToken);
+            try
+            {
+                await output.WriteLineAsync(JsonSerializer.Serialize(response, JsonOptions));
+                await output.FlushAsync(cancellationToken);
+            }
+            catch (IOException)
+            {
+                // An already-admitted switch owns its transaction even if Electron exits.
+                await DrainSwitchesAsync();
+                return;
+            }
         }
     }
 
@@ -171,6 +180,9 @@ public sealed partial class DesktopBridgeServer
             case "deleteApiKey": return new { deleted = _database.DeleteApiKey(RequiredString(payload, "id")) };
             case "listLogs": return _database.ListLogs();
             case "exportLogs": return ExportLogs(RequiredString(payload, "path"));
+            case "getDesktopState": return GetDesktopState();
+            case "setWindowBehavior": return SaveWindowBehavior(payload);
+            case "prepareDesktopShutdown": return await PrepareDesktopShutdownAsync(cancellationToken);
             case "getWorkerConfiguration": return new
             {
                 realtimeChats = _database.GetSetting("realtimeChats") != "false",
@@ -416,6 +428,7 @@ public sealed partial class DesktopBridgeServer
         {
             language = language is "en" or "zh" ? language : "ru",
             theme = theme is "dark" or "light" ? theme : "system",
+            windowBehavior = ReadWindowBehavior(),
             continueActiveChats = _database.GetSetting("continueActiveChats") == "true",
             realtimeChats = _database.GetSetting("realtimeChats") != "false",
             pendingProfileLogin = layout is not null && new AccountSwitcherService(layout, _fileSystem, _processService, _database).HasPendingProfileLogin(),

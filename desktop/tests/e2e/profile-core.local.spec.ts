@@ -338,3 +338,33 @@ function hash(auth: typeof firstAuth): string {
 async function authHash(path: string): Promise<string> {
   return createHash('sha256').update(await readFile(path)).digest('hex')
 }
+
+test('keeps switcher running after closing to tray and restores the same settings on reopen', async ({ fixture }) => {
+  const { page, app, root } = fixture
+  await button(page, 'Настройки').click()
+  const startup = page.getByRole('switch', { name: 'Запускать при входе в Windows', exact: true })
+  const loginMode = page.getByRole('combobox', { name: 'При входе в Windows', exact: true })
+  const closeAction = page.getByRole('combobox', { name: 'При закрытии окна', exact: true })
+  await expect(startup).not.toBeChecked()
+  await expect(loginMode).toBeDisabled()
+  await expect(closeAction).toHaveValue('quit')
+  await startup.click()
+  await expect(startup).toBeChecked()
+  await expect(loginMode).toBeEnabled()
+  await loginMode.selectOption('tray')
+  await expect(loginMode).toHaveValue('tray')
+  await closeAction.selectOption('tray')
+  await expect(closeAction).toHaveValue('tray')
+  await expect.poll(() => readFile(join(root, 'fixture-runtime-starts.txt'), 'utf8')).toMatch(/^\d+\r?\n$/)
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  await expect.poll(() => app.windows().length).toBe(0)
+  await app.evaluate(({ app }) => { app.emit('second-instance', {}, ['Codex Account Switcher.exe'], '', {}) })
+  const reopened = await app.firstWindow()
+  await expect(button(reopened, 'Настройки')).toBeVisible()
+  await button(reopened, 'Настройки').click()
+  await expect(reopened.getByRole('switch', { name: 'Запускать при входе в Windows', exact: true })).toBeChecked()
+  await expect(reopened.getByRole('combobox', { name: 'При входе в Windows', exact: true })).toHaveValue('tray')
+  await expect(reopened.getByRole('combobox', { name: 'При закрытии окна', exact: true })).toHaveValue('tray')
+  expect(await readFile(join(root, 'fixture-runtime-starts.txt'), 'utf8')).toMatch(/^\d+\r?\n$/)
+})

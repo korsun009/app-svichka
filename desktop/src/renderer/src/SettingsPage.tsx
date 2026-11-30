@@ -4,6 +4,7 @@ import { build } from '../../../package.json'
 import type { BootstrapData, RuntimeSummary, UpdateState } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
 import { ProfileTransfer } from './ProfileTransfer'
+import { WindowPreferences } from './WindowPreferences'
 import { PageHeader, SettingGroup, SettingRow, type Actions } from './ui'
 
 type Props = {
@@ -47,6 +48,7 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
           }}><option value="system">{t('themes.system')}</option><option value="dark">{t('themes.dark')}</option><option value="light">{t('themes.light')}</option></select>
         </SettingRow>
       </SettingGroup>
+      <WindowPreferences settings={settings} updateSettings={updateSettings} actions={actions} t={t} />
       <SettingGroup title={t('settings.about')}>
         <SettingRow title={t('settings.developer')} description={new URL(author.url).hostname}>
           <strong>{author.name}</strong>

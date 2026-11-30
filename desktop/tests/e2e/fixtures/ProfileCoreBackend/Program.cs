@@ -40,6 +40,7 @@ switch (args)
         await bridge.RunAsync(Console.In, Console.Out, CancellationToken.None);
         break;
     case ["--worker", "runtime"]:
+        File.AppendAllText(Path.Combine(root, "fixture-runtime-starts.txt"), Environment.ProcessId + Environment.NewLine);
         var parentExit = Task.Run(() => Console.In.ReadToEnd());
         while (!parentExit.IsCompleted)
         {

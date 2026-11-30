@@ -28,6 +28,7 @@ export const backendCommands = [
   'setCodexHome',
   'setLanguage',
   'setTheme',
+  'setWindowBehavior',
   'setContinueActiveChats',
   'setRealtimeChats',
   'setRetention',
@@ -132,6 +133,23 @@ export interface DiagnosticsSummary {
   warnings: string[]
 }
 
+export interface WindowBehavior {
+  startAtLogin: boolean
+  loginMode: 'window' | 'tray'
+  closeAction: 'quit' | 'tray'
+}
+
+export const defaultWindowBehavior: Readonly<WindowBehavior> = {
+  startAtLogin: false, loginMode: 'window', closeAction: 'quit'
+}
+
+export function isWindowBehavior(value: unknown): value is WindowBehavior {
+  return value !== null && typeof value === 'object' &&
+    'startAtLogin' in value && typeof value.startAtLogin === 'boolean' &&
+    'loginMode' in value && (value.loginMode === 'window' || value.loginMode === 'tray') &&
+    'closeAction' in value && (value.closeAction === 'quit' || value.closeAction === 'tray')
+}
+
 export interface BootstrapData {
   profiles: ProfileSummary[]
   limits: ProfileLimits[]
@@ -140,6 +158,7 @@ export interface BootstrapData {
   settings: {
     language: 'ru' | 'en' | 'zh'
     theme: 'system' | 'dark' | 'light'
+    windowBehavior?: WindowBehavior
     continueActiveChats?: boolean
     realtimeChats?: boolean
     pendingProfileLogin?: boolean

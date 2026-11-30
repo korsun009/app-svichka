@@ -1,5 +1,5 @@
 import { dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron'
-import { isBackendCommand, type DesktopApi } from '../shared/contracts'
+import { isBackendCommand, type BridgeResponse, type DesktopApi, type WindowBehavior } from '../shared/contracts'
 import {
   allowedIpcChannels,
   IPC_SAVE_LOGS,
@@ -24,7 +24,8 @@ function assertTrusted(event: IpcMainInvokeEvent, trustedEntryUrl: string): void
   }
 }
 
-export function registerIpc(backend: BackendClient, updates: UpdateManager, trustedEntryUrl: string, reconcileWorkers: () => void): void {
+export function registerIpc(backend: BackendClient, updates: UpdateManager, trustedEntryUrl: string, reconcileWorkers: () => void,
+  setWindowBehavior?: (value: unknown) => Promise<BridgeResponse<WindowBehavior>>): void {
   ipcMain.handle(IPC_EXPORT_PROFILES, async (event, names: unknown, password: unknown) => {
     assertTrusted(event, trustedEntryUrl)
     validateTransferPassword(password)
@@ -49,8 +50,10 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
     if (!isBackendCommand(command)) {
       throw new Error('Unsupported desktop command.')
     }
+    if (command === 'setWindowBehavior' && setWindowBehavior) return setWindowBehavior(payload)
     const response = await backend.invoke(command, payload)
-    if (response.ok && (command === 'createApiKey' || command === 'deleteApiKey' || command === 'setRealtimeChats')) reconcileWorkers()
+    if (response.ok && (command === 'createApiKey' || command === 'deleteApiKey' || command === 'setRealtimeChats' ||
+        command === 'setLanguage' || command === 'startProfileSwitch')) reconcileWorkers()
     if (command === 'setTheme' && response.ok && payload && typeof payload === 'object' && 'theme' in payload) {
       const theme = (payload as { theme?: unknown }).theme
       if (theme === 'system' || theme === 'dark' || theme === 'light') {

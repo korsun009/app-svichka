@@ -37,13 +37,13 @@ it('restarts a crashed worker after its backoff without duplicating other worker
   workers.start()
   try {
     await vi.advanceTimersByTimeAsync(0)
-    expect(spawnedModes()).toEqual(['runtime', 'logs', 'usage', 'chat', 'managed-api'])
+    expect(spawnedModes()).toEqual(['runtime', 'usage', 'chat', 'managed-api'])
 
     children.get('chat')!.child.emit('error', new Error('fixture crash'))
     await vi.advanceTimersByTimeAsync(4_000)
-    expect(spawnedModes()).toHaveLength(5)
+    expect(spawnedModes()).toHaveLength(4)
     await vi.advanceTimersByTimeAsync(4_000)
-    expect(spawnedModes()).toEqual(['runtime', 'logs', 'usage', 'chat', 'managed-api', 'chat'])
+    expect(spawnedModes()).toEqual(['runtime', 'usage', 'chat', 'managed-api', 'chat'])
   } finally {
     workers.dispose()
   }
@@ -65,7 +65,7 @@ it('stops optional workers on configuration changes and can re-enable them immed
   configuration.realtimeChats = true
   configuration.hasApiKeys = true
   await workers.reconcile()
-  expect(spawnedModes()).toEqual(['runtime', 'logs', 'usage', 'chat', 'managed-api', 'chat', 'managed-api'])
+  expect(spawnedModes()).toEqual(['runtime', 'usage', 'chat', 'managed-api', 'chat', 'managed-api'])
   workers.dispose()
 })
 
@@ -76,12 +76,12 @@ it('suppresses network workers in fixtures and ignores configuration received af
     deliverConfiguration = () => resolve({ ok: true, data: { realtimeChats: true, hasApiKeys: true } })
   }))
   workers.start()
-  expect(spawnedModes()).toEqual(['runtime', 'logs'])
+  expect(spawnedModes()).toEqual(['runtime'])
 
   workers.dispose()
   deliverConfiguration()
   await vi.advanceTimersByTimeAsync(20_000)
-  expect(spawnedModes()).toEqual(['runtime', 'logs'])
+  expect(spawnedModes()).toEqual(['runtime'])
   expect(invoke).toHaveBeenCalledTimes(1)
   expect([...children.values()].every(({ stdin }) => stdin.writableEnded)).toBe(true)
 })
@@ -89,6 +89,27 @@ it('suppresses network workers in fixtures and ignores configuration received af
 it('does not start usage or chat workers even when fixture configuration enables them', async () => {
   const { workers } = setup(true)
   await workers.reconcile()
-  expect(spawnedModes()).toEqual(['runtime', 'logs', 'managed-api'])
+  expect(spawnedModes()).toEqual(['runtime', 'managed-api'])
   workers.dispose()
+})
+
+it('keeps one schedule and awaits the real worker exits at shutdown', async () => {
+  const { workers, children, invoke } = setup()
+  workers.start()
+  workers.start()
+  await vi.advanceTimersByTimeAsync(8_000)
+  expect(invoke).toHaveBeenCalledTimes(3)
+  expect(spawnedModes()).toEqual(['runtime', 'usage', 'chat', 'managed-api'])
+  const stopped = workers.stop(1000)
+  const completed = vi.fn()
+  void stopped.then(completed)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(completed).not.toHaveBeenCalled()
+  for (const { child, stdin } of children.values()) {
+    expect(stdin.writableEnded).toBe(true)
+    child.emit('exit', 0)
+  }
+  await expect(stopped).resolves.toBe(true)
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(invoke).toHaveBeenCalledTimes(3)
 })

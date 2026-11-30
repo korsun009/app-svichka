@@ -1,110 +1,218 @@
-import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
-import electronUpdater from 'electron-updater'
-import { fileURLToPath } from 'node:url'
+import { app, BrowserWindow, dialog, nativeImage, nativeTheme } from 'electron'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import trayIcon from '../../build/icon.ico?asset'
+import { defaultWindowBehavior, isWindowBehavior, type BridgeResponse, type WindowBehavior } from '../shared/contracts'
+import { autostartArgument, clearAutostartArgument, autostartMatches, clearAutostart, syncAutostart } from './autostart'
 import { BackendClient } from './backend-client'
 import { registerIpc, unregisterIpc } from './ipc'
-import { UpdateManager } from './update-manager'
-import { configureE2EUpdateFeed } from './update-feed'
+import { acknowledgeUpdatedLaunch, createReleaseManager, launchUpdateHelperIfRequested } from './release-service'
+import { DesktopTray, type DesktopState } from './tray'
 import { createWindowOptions } from './window-security'
 import { Workers } from './workers'
 
-const currentDirectory = dirname(fileURLToPath(import.meta.url))
-const { autoUpdater } = electronUpdater
-const isE2E = process.env.CODEX_SWITCHER_E2E === '1'
-configureE2EUpdateFeed(autoUpdater, isE2E, process.env.CODEX_SWITCHER_E2E_UPDATE_URL)
-let mainWindow: BrowserWindow | null = null
-const backend = new BackendClient()
-const workers = new Workers(backend, isE2E)
-const updates = new UpdateManager({
-  isPackaged: app.isPackaged,
-  currentVersion: app.getVersion(),
-  updater: autoUpdater,
-  openExternal: (url) => shell.openExternal(url)
-})
-
-if (isE2E && process.env.CODEX_SWITCHER_E2E_USER_DATA) {
-  app.setPath('userData', join(process.env.CODEX_SWITCHER_E2E_USER_DATA))
-}
-
-function rendererEntry(): string {
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    return process.env.ELECTRON_RENDERER_URL
-  }
-  return pathToFileURL(join(currentDirectory, '../renderer/index.html')).toString()
-}
-
-async function createMainWindow(): Promise<void> {
-  const entry = rendererEntry()
-  const preload = join(currentDirectory, '../preload/index.cjs')
-  nativeTheme.themeSource = 'system'
-  mainWindow = new BrowserWindow(createWindowOptions(preload, nativeTheme.shouldUseDarkColors ? '#0d0f0e' : '#f3f5f2'))
-
-  mainWindow.webContents.setWindowOpenHandler(() => {
-    return { action: 'deny' }
-  })
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url !== entry) {
-      event.preventDefault()
-    }
-  })
-  mainWindow.once('ready-to-show', () => mainWindow?.show())
-  mainWindow.on('closed', () => {
-    mainWindow = null
-  })
-
-  registerIpc(backend, updates, entry, () => void workers.reconcile())
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
-    await mainWindow.loadURL(entry)
+if (!launchUpdateHelperIfRequested()) {
+  if (app.isPackaged && process.platform === 'win32' && process.argv.includes(clearAutostartArgument)) {
+    void app.whenReady().then(() => {
+      clearAutostart(app, process.execPath)
+      app.quit()
+    }).catch(() => app.exit(1))
   } else {
-    await mainWindow.loadFile(join(currentDirectory, '../renderer/index.html'))
+    runDesktop()
   }
-
-  void backend.invoke<{ theme?: 'system' | 'dark' | 'light' }>('getSettings').then((response) => {
-    const theme = response.ok ? response.data?.theme : undefined
-    nativeTheme.themeSource = theme === 'dark' || theme === 'light' ? theme : 'system'
-  }).catch(() => {
-    nativeTheme.themeSource = 'system'
-  })
 }
 
-const hasLock = isE2E || app.requestSingleInstanceLock()
-if (!hasLock) {
-  app.quit()
-} else {
-  app.on('second-instance', () => {
-    if (!mainWindow) {
+function runDesktop(): void {
+  const currentDirectory = dirname(fileURLToPath(import.meta.url))
+  const isE2E = process.env.CODEX_SWITCHER_E2E === '1'
+  const ownsAutostart = process.platform === 'win32' && app.isPackaged && !isE2E
+  const hasLock = isE2E || app.requestSingleInstanceLock()
+  if (!hasLock) {
+    app.quit()
+    return
+  }
+
+  if (isE2E && process.env.CODEX_SWITCHER_E2E_USER_DATA) {
+    app.setPath('userData', join(process.env.CODEX_SWITCHER_E2E_USER_DATA))
+  }
+
+  let mainWindow: BrowserWindow | null = null
+  let tray: DesktopTray | undefined
+  let stopUpdatesListener: (() => void) | undefined
+  let desktopState: DesktopState
+  let stopPromise: Promise<boolean> | undefined
+  let allowQuit = false
+  let initialized = false
+  let savingSettings = false
+  let showOnReady = !process.argv.includes(autostartArgument)
+  const backend = new BackendClient()
+  const workers = new Workers(backend, isE2E)
+  const updates = createReleaseManager({ bridge: backend, stopForUpdate: () => stopDesktop(true) })
+  const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
+  const entry = developmentUrl ?? pathToFileURL(join(currentDirectory, '../renderer/index.html')).toString()
+
+  async function createMainWindow(): Promise<void> {
+    if (mainWindow || stopPromise || allowQuit) return
+    nativeTheme.themeSource = desktopState.theme
+    const preload = join(currentDirectory, '../preload/index.cjs')
+    const window = new BrowserWindow(createWindowOptions(preload, nativeTheme.shouldUseDarkColors ? '#0d0f0e' : '#f3f5f2'))
+    mainWindow = window
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', (event, url) => {
+      if (url !== entry) event.preventDefault()
+    })
+    window.once('ready-to-show', () => {
+      if (window === mainWindow && !stopPromise) window.show()
+    })
+    window.on('closed', () => {
+      if (window === mainWindow) mainWindow = null
+    })
+    if (developmentUrl) await window.loadURL(entry)
+    else await window.loadFile(join(currentDirectory, '../renderer/index.html'))
+  }
+
+  async function showMainWindow(): Promise<void> {
+    if (stopPromise || allowQuit) return
+    if (!initialized) {
+      showOnReady = true
       return
     }
-    if (mainWindow.isMinimized()) {
-      mainWindow.restore()
+    if (!mainWindow) {
+      await createMainWindow()
+      return
     }
+    if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
+  }
+
+  async function saveWindowBehavior(value: unknown): Promise<BridgeResponse<WindowBehavior>> {
+    if (!isWindowBehavior(value) || savingSettings || !backend.canAdmitRequests) {
+      return { id: '', ok: false, data: null, error: null }
+    }
+    const previous = desktopState.windowBehavior
+    savingSettings = true
+    try {
+      if (ownsAutostart && previous.startAtLogin !== value.startAtLogin) {
+        syncAutostart(app, process.execPath, value.startAtLogin, true)
+        if (!autostartMatches(app, process.execPath, value.startAtLogin)) throw new Error()
+      }
+      const result = await backend.invoke<WindowBehavior>('setWindowBehavior', value)
+      if (!result.ok || !result.data) throw new Error()
+      desktopState.windowBehavior = result.data
+      tray?.update(desktopState)
+      return result
+    } catch {
+      if (ownsAutostart && previous.startAtLogin !== value.startAtLogin) {
+        try { syncAutostart(app, process.execPath, previous.startAtLogin) } catch { /* Reconciled on next launch. */ }
+      }
+      return { id: '', ok: false, data: null, error: null }
+    } finally {
+      savingSettings = false
+    }
+  }
+
+  function stopDesktop(forUpdate: boolean): Promise<boolean> {
+    if (stopPromise) return forUpdate ? Promise.resolve(false) : stopPromise
+    if (forUpdate && savingSettings) return Promise.resolve(false)
+    stopPromise = drainDesktop(forUpdate).finally(() => { stopPromise = undefined })
+    return stopPromise
+  }
+
+  async function drainDesktop(forUpdate: boolean): Promise<boolean> {
+    backend.pause()
+    updates.stopPolling()
+    tray?.stop()
+    try {
+      // Stop optional API admission first. The workers finish already authorized
+      // mutations before exiting, and the bridge drains its own switch tickets.
+      if (!await workers.stop()) return false
+      if (forUpdate) {
+        const ready = await backend.prepareShutdown()
+        if (!ready.ok || ready.data?.pendingProfileLogin !== false) return false
+      }
+      if (!await backend.shutdown()) return false
+      allowQuit = true
+      unregisterIpc()
+      stopUpdatesListener?.()
+      backend.dispose()
+      tray?.dispose()
+      tray = undefined
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy()
+      return true
+    } catch {
+      return false
+    } finally {
+      if (!allowQuit) {
+        backend.resume()
+        workers.start()
+        updates.beginPolling()
+        tray?.start()
+      }
+    }
+  }
+
+  function showStartupError(): void {
+    dialog.showErrorBox('Codex Account Switcher', 'Не удалось открыть данные приложения. Проверь доступ к папке данных и запусти Switcher ещё раз.')
+  }
+
+  app.on('second-instance', (_event, args) => {
+    if (!args.includes(autostartArgument)) void showMainWindow().catch(showStartupError)
+  })
+  app.on('activate', () => { void showMainWindow().catch(showStartupError) })
+
+  app.on('before-quit', (event) => {
+    if (allowQuit) return
+    event.preventDefault()
+    if (stopPromise) return
+    void stopDesktop(false).then(stopped => {
+      if (stopped) app.quit()
+      else dialog.showErrorBox('Codex Account Switcher', 'Switcher всё ещё завершает операции. Попробуй выйти ещё раз позже.')
+    })
+  })
+  app.on('window-all-closed', () => {
+    if (!stopPromise && !allowQuit && (desktopState?.windowBehavior.closeAction ?? 'quit') === 'quit') app.quit()
   })
 
   void app.whenReady().then(async () => {
     try {
+      if (process.platform === 'win32') app.setAppUserModelId('app.codexaccountswitcher.desktop')
       await workers.migrate()
-      await createMainWindow()
+      if (stopPromise || allowQuit) return
+      const response = await backend.invoke<DesktopState>('getDesktopState')
+      if (!response.ok || !response.data) throw new Error()
+      if (stopPromise || allowQuit) return
+      desktopState = { ...response.data, windowBehavior: response.data.windowBehavior ?? defaultWindowBehavior }
+      if (ownsAutostart) {
+        try { syncAutostart(app, process.execPath, desktopState.windowBehavior.startAtLogin) } catch { /* Registry access can be restricted. */ }
+      }
+      let icon = nativeImage.createFromPath(trayIcon)
+      if (icon.isEmpty()) icon = await app.getFileIcon(process.execPath, { size: 'small' })
+      if (stopPromise || allowQuit) return
+      tray = new DesktopTray(icon, backend, desktopState, {
+        open: () => void showMainWindow().catch(showStartupError),
+        quit: () => app.quit(),
+        checkUpdate: () => { void updates.check().catch(() => {}) },
+        applyUpdate: () => { void updates.start().catch(() => {}) },
+        updateState: () => updates.get(),
+        refresh: (state) => { if (!savingSettings) desktopState = state }
+      })
+      stopUpdatesListener = updates.subscribe(() => tray?.update())
+      tray.start()
+      registerIpc(backend, updates, entry, () => {
+        void workers.reconcile()
+        void tray?.refresh()
+      }, saveWindowBehavior)
       workers.start()
+      initialized = true
+      if (showOnReady || !desktopState.windowBehavior.startAtLogin || desktopState.windowBehavior.loginMode !== 'tray') {
+        await createMainWindow()
+      }
+      await acknowledgeUpdatedLaunch()
+      if (!isE2E || process.env.CODEX_SWITCHER_E2E_UPDATE_URL) updates.beginPolling()
     } catch {
-      dialog.showErrorBox('Codex Account Switcher', 'Не удалось открыть данные приложения. Проверь доступ к папке данных и запусти Switcher ещё раз.')
+      showStartupError()
       app.quit()
     }
   })
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      void createMainWindow()
-    }
-  })
 }
-
-app.on('before-quit', () => {
-  unregisterIpc()
-  workers.dispose()
-  backend.dispose()
-})
-
-app.on('window-all-closed', () => app.quit())
