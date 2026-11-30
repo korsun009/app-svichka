@@ -23,23 +23,36 @@ if (!launchUpdateHelperIfRequested()) {
       app.quit()
     }).catch(() => app.exit(1))
   } else {
-    runDesktop()
+    void runDesktop().catch(() => {
+      if (!isUpdatedTrialLaunch()) showStartupError()
+      app.exit(1)
+    })
   }
 }
 
-function runDesktop(): void {
+function showStartupError(): void {
+  dialog.showErrorBox('Codex Account Switcher', 'Не удалось открыть данные приложения. Проверь доступ к папке данных и запусти Switcher ещё раз.')
+}
+
+async function runDesktop(): Promise<void> {
   const currentDirectory = dirname(fileURLToPath(import.meta.url))
   const trial = isUpdatedTrialLaunch()
   const isE2E = process.env.CODEX_SWITCHER_E2E === '1'
   const ownsAutostart = process.platform === 'win32' && app.isPackaged && !isE2E
+  if (isE2E && process.env.CODEX_SWITCHER_E2E_USER_DATA) {
+    app.setPath('userData', join(process.env.CODEX_SWITCHER_E2E_USER_DATA))
+  }
+
+  // A manual launch during installation must not reserve the singleton while
+  // the updater is starting its verified replacement.
+  if (!await canStartDesktopDuringUpdate()) {
+    app.exit(0)
+    return
+  }
   const hasLock = isE2E || app.requestSingleInstanceLock()
   if (!hasLock) {
     app.quit()
     return
-  }
-
-  if (isE2E && process.env.CODEX_SWITCHER_E2E_USER_DATA) {
-    app.setPath('userData', join(process.env.CODEX_SWITCHER_E2E_USER_DATA))
   }
 
   let mainWindow: BrowserWindow | null = null
@@ -160,10 +173,6 @@ function runDesktop(): void {
     }
   }
 
-  function showStartupError(): void {
-    dialog.showErrorBox('Codex Account Switcher', 'Не удалось открыть данные приложения. Проверь доступ к папке данных и запусти Switcher ещё раз.')
-  }
-
   app.on('second-instance', (_event, args) => {
     if (!args.includes(autostartArgument)) void showMainWindow().catch(showStartupError)
   })
@@ -184,10 +193,6 @@ function runDesktop(): void {
 
   void app.whenReady().then(async () => {
     try {
-      if (!await canStartDesktopDuringUpdate()) {
-        app.exit(0)
-        return
-      }
       if (process.platform === 'win32') app.setAppUserModelId('app.codexaccountswitcher.desktop')
       await workers.migrate()
       if (stopPromise || allowQuit) return
