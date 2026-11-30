@@ -251,11 +251,11 @@ public sealed partial class SqliteAppDatabase : IProfileStore
     private void Initialize()
     {
         using var connection = OpenConnection();
-        if (ReadSchemaVersion(connection) == SchemaVersion) return;
+        if (ReadSchemaVersion(connection) == SchemaVersion && HasContinuationOwner(connection)) return;
 
         using var transaction = connection.BeginTransaction();
         var version = ReadSchemaVersion(connection, transaction);
-        if (version == SchemaVersion) return;
+        if (version == SchemaVersion && HasContinuationOwner(connection, transaction)) return;
         if (version > SchemaVersion)
             throw new InvalidDataException("База данных создана более новой версией Codex Account Switcher.");
 
@@ -303,6 +303,11 @@ public sealed partial class SqliteAppDatabase : IProfileStore
             command.ExecuteNonQuery();
         }
         InitializeChatRuntime(connection, transaction);
+        if (!HasContinuationOwner(connection, transaction))
+        {
+            command.CommandText = "ALTER TABLE chat_continuation_attempts ADD COLUMN operation_id TEXT;";
+            command.ExecuteNonQuery();
+        }
         InitializeV3Operations(connection, transaction);
         command.CommandText = $"pragma user_version = {SchemaVersion};";
         command.ExecuteNonQuery();

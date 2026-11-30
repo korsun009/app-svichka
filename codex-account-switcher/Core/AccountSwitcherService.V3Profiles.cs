@@ -111,19 +111,23 @@ public sealed partial class AccountSwitcherService
                 throw new IOException("Не удалось открыть Codex без прежнего входа.");
             }
             ClearActiveProfile();
-            await _processService.LaunchCodexAsync(cancellationToken);
+            await _processService.LaunchFreshCodexAsync(cancellationToken);
             return new SwitchResult(true, null, "Codex открыт для входа. Войди в нужный аккаунт и подтверди вход.", backup);
+        }
+        catch (CodexUnverifiedWindowException ex)
+        {
+            return new SwitchResult(false, ReadActiveProfile(), ex.Message, backup);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (pending is not null)
             {
-                try { await RollBackPendingLoginAsync(pending, CancellationToken.None); }
+                try { await RollBackPendingLoginAsync(pending, CancellationToken.None, failedLaunch: true); }
                 catch (Exception error) when (error is not OutOfMemoryException) { }
             }
             else if (stopped && wasRunning)
             {
-                try { await _processService.LaunchCodexAsync(CancellationToken.None); }
+                try { await _processService.LaunchFreshCodexAsync(CancellationToken.None); }
                 catch (Exception error) when (error is not OutOfMemoryException) { }
             }
 
@@ -260,14 +264,15 @@ public sealed partial class AccountSwitcherService
         return null;
     }
 
-    private async Task RollBackPendingLoginAsync(PendingProfileLogin pending, CancellationToken cancellationToken)
+    private async Task RollBackPendingLoginAsync(PendingProfileLogin pending, CancellationToken cancellationToken, bool failedLaunch = false)
     {
         if (!TryGetAuthBackupPath(pending.BackupName, out var backup))
             throw new InvalidDataException("Недопустимое расположение резервной копии входа.");
         var previousAuth = pending.HadPreviousAuth ? ReadVerifiedBackupAuth(backup) : null;
         try
         {
-            await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
+            if (failedLaunch) await _processService.ConfirmFailedLaunchStoppedAsync(TimeSpan.FromSeconds(12), cancellationToken);
+            else await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
             RestoreAuth(previousAuth);
             var restored = ReadOptionalFile(_layout.AuthJsonPath);
             try
@@ -283,7 +288,7 @@ public sealed partial class AccountSwitcherService
             RestoreProfileMarker(pending.PreviousMarker);
             if (pending.Commit is not null) RestorePendingProfile(pending);
             _fileSystem.DeleteFile(PendingProfileLoginPath);
-            if (pending.WasRunning) await _processService.LaunchCodexAsync(CancellationToken.None);
+            if (pending.WasRunning) await _processService.LaunchFreshCodexAsync(CancellationToken.None);
         }
         finally
         {

@@ -41,4 +41,3 @@ it('keeps each finished notification for its own 20 seconds and retains active w
   act(() => vi.advanceTimersByTime(1))
   expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull()
 })
-

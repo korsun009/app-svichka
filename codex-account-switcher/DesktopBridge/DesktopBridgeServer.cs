@@ -21,6 +21,8 @@ public sealed partial class DesktopBridgeServer
         "captureProfile",
         "prepareLogin",
         "switchProfile",
+        "startProfileSwitch",
+        "getSwitchStatus",
         "getLimits",
         "refreshLimits",
         "createBackup",
@@ -64,7 +66,7 @@ public sealed partial class DesktopBridgeServer
         _database = database;
         _backupCreated = backupCreated;
         _fileSystem = fileSystem ?? new RealFileSystem();
-        _processService = processService ?? new WindowsCodexProcessService();
+        _processService = processService ?? new WindowsCodexProcessService(database);
         _httpClientFactory = httpClientFactory ?? (() => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(10)
@@ -79,6 +81,7 @@ public sealed partial class DesktopBridgeServer
             var line = await input.ReadLineAsync(cancellationToken);
             if (line is null)
             {
+                await DrainSwitchesAsync();
                 return;
             }
 
@@ -145,10 +148,13 @@ public sealed partial class DesktopBridgeServer
         }
     }
 
-    private async Task<object?> DispatchAsync(string command, JsonElement? payload, CancellationToken cancellationToken)
+    private async Task<object?> DispatchAsync(string command, JsonElement? payload, CancellationToken cancellationToken,
+        Action<SwitchStatus>? report = null)
     {
         switch (command)
         {
+            case "startProfileSwitch": return StartProfileSwitch(payload, cancellationToken);
+            case "getSwitchStatus": return GetSwitchStatus(RequiredString(payload, "operationId"));
             case "getRuntime": return CodexRuntimeWorker.ReadStatus(_database);
             case "getApiStatus": return await ManagedRemoteApi.ReadStatusAsync(_database, cancellationToken);
             case "listApiKeys": return _database.ListApiKeys();
@@ -293,7 +299,7 @@ public sealed partial class DesktopBridgeServer
             "deleteProfile" => switcher.DeleteProfile(RequiredString(payload, "name")),
             "captureProfile" => await switcher.CaptureCurrentAuthAsProfileAsync(RequiredString(payload, "name"), cancellationToken),
             "prepareLogin" => await switcher.PrepareCleanLoginAsync(cancellationToken),
-            "switchProfile" => await switcher.SwitchToAsync(RequiredString(payload, "name"), cancellationToken),
+            "switchProfile" => await switcher.SwitchToAsync(RequiredString(payload, "name"), cancellationToken, report),
             "getLimits" => CreateCachedLimits(layout, switcher),
             "refreshLimits" => await RefreshCachedLimitsAsync(layout, switcher, cancellationToken),
             "updateProfile" => switcher.UpdateProfile(RequiredString(payload, "name"),

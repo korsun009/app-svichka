@@ -11,6 +11,8 @@ export const backendCommands = [
   'finishProfileLogin',
   'cancelProfileLogin',
   'switchProfile',
+  'startProfileSwitch',
+  'getSwitchStatus',
   'getRuntime',
   'getLimits',
   'refreshLimits',
@@ -84,6 +86,17 @@ export interface SwitchProfileResult {
   success: boolean
   message: string
   warning?: 'captureUnavailable' | 'continuationIncomplete' | null
+}
+
+export interface SwitchStatus {
+  phase: 'starting' | 'waiting' | 'checking' | 'sending' | 'complete' | 'incomplete' | 'replaced' | 'failed'
+  deadline: number | null
+  durationMs: number
+  sent?: number | null
+  resumed?: number | null
+  unconfirmed?: number | null
+  message: string | null
+  warning: string | null
 }
 
 export interface ActivityLogEntry {

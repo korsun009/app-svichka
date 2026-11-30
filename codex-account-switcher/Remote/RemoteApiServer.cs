@@ -157,21 +157,23 @@ public sealed class RemoteApiServer
         }
 
         var accountMutation = request.HttpMethod == "POST" && path is "/switch-account" or "/start-codex" or "/stop-codex";
+        string? switchTarget = null;
+        if (request.HttpMethod == "POST" && path == "/switch-account")
+        {
+            switchTarget = (await ReadJsonAsync<SwitchAccountRequest>(request, cancellationToken))?.Account;
+            if (string.IsNullOrWhiteSpace(switchTarget))
+                return ApiResult.BadRequest(ApiEnvelope.Failure("Request body must contain account."));
+        }
         await using var gate = accountMutation && _database is not null
-            ? await ApplicationOperationGate.AcquireAsync(_database, cancellationToken)
+            ? await ApplicationOperationGate.AcquireAsync(_database, cancellationToken, onContention: switchTarget is null
+                ? null : () => SwitchRecovery.Supersede(_database, () => _switcher.CanSupersedeRecovery(switchTarget)))
             : null;
         if (accountMutation && _switcher.HasPendingProfileLogin())
             return ApiResult.BadRequest(ApiEnvelope.Failure("Finish or cancel the active profile login first."));
 
-        if (request.HttpMethod == "POST" && path == "/switch-account")
+        if (switchTarget is not null)
         {
-            var body = await ReadJsonAsync<SwitchAccountRequest>(request, cancellationToken);
-            if (body is null || string.IsNullOrWhiteSpace(body.Account))
-            {
-                return ApiResult.BadRequest(ApiEnvelope.Failure("Request body must contain account."));
-            }
-
-            var result = await _switcher.SwitchToAsync(body.Account, cancellationToken);
+            var result = await _switcher.SwitchToAsync(switchTarget, cancellationToken);
             if (result.BackupDirectory is not null)
                 _backupCreated?.Invoke(_layout.CodexHome);
             return ApiResult.Ok(result.Success

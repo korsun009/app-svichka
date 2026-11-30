@@ -39,14 +39,26 @@ public sealed partial class DesktopBridgeServer
     };
 
     private async Task<object?> DispatchLoggedAsync(string command, JsonElement? payload,
-        CancellationToken cancellationToken, Func<bool>? authorize)
+        CancellationToken cancellationToken, Func<bool>? authorize, Action<SwitchStatus>? report = null)
     {
         var log = LoggedCommands.TryGetValue(command, out var operation);
         var admitted = false;
         try
         {
+            Action? onContention = null;
+            if (command == "switchProfile")
+            {
+                var name = RequiredString(payload, "name");
+                onContention = () => SwitchRecovery.Supersede(_database, () =>
+                {
+                    if (authorize is not null && !authorize()) throw new ManagedApiAuthorizationException();
+                    if (ResolveLayout() is not { } current) return false;
+                    var service = new AccountSwitcherService(current, _fileSystem, _processService, _database);
+                    return service.CanSupersedeRecovery(name);
+                });
+            }
             await using var gate = AccountMutations.Contains(command) || command == "exportProfiles"
-                ? await ApplicationOperationGate.AcquireAsync(_database, cancellationToken)
+                ? await ApplicationOperationGate.AcquireAsync(_database, cancellationToken, onContention: onContention)
                 : null;
             cancellationToken.ThrowIfCancellationRequested();
             if (authorize is not null && !authorize())
@@ -59,7 +71,7 @@ public sealed partial class DesktopBridgeServer
 
             // Once a remote mutation begins, finish its transaction even if the desktop closes.
             var executionToken = authorize is not null && gate is not null ? CancellationToken.None : cancellationToken;
-            var data = await DispatchAsync(command, payload, executionToken);
+            var data = await DispatchAsync(command, payload, executionToken, report);
             if (log)
             {
                 var result = data switch

@@ -7,13 +7,23 @@ namespace CodexAccountSwitcher.Core;
 public interface ICodexAppToolsClient
 {
     Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken);
+    Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken,
+        Action beforeWrite)
+    {
+        beforeWrite();
+        return CallAsync(callerThread, tool, arguments, cancellationToken);
+    }
 }
 
 // Local desktop transport used by the bundled codex-app-tools MCP server.
 // Retain Codex's own tool validation and permissions.
 public sealed class CodexAppToolsClient : ICodexAppToolsClient
 {
-    public async Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken)
+    public Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken)
+        => CallAsync(callerThread, tool, arguments, cancellationToken, null);
+
+    public async Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken,
+        Action? beforeWrite)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -38,6 +48,10 @@ public sealed class CodexAppToolsClient : ICodexAppToolsClient
             // A length prefix without the request body cannot run a tool.
             throw new CodexRequestNotSentException("Не удалось передать запрос Codex App Tools.", ex);
         }
+        // Connecting and writing the length prefix can span a new switch.
+        // Recheck the operation immediately before delivering any request body.
+        timeout.Token.ThrowIfCancellationRequested();
+        beforeWrite?.Invoke();
         await pipe.WriteAsync(bytes, timeout.Token);
         await pipe.FlushAsync(timeout.Token);
         await pipe.ReadExactlyAsync(header, timeout.Token);

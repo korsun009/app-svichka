@@ -106,8 +106,8 @@ public sealed partial class SqliteAppDatabase
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT OR IGNORE INTO chat_continuation_attempts (codex_home, turn_hash)
-            SELECT $home, $hash
+            INSERT OR IGNORE INTO chat_continuation_attempts (codex_home, turn_hash, operation_id)
+            SELECT $home, $hash, $operation
             WHERE EXISTS (
                 SELECT 1 FROM chat_snapshots WHERE codex_home = $home AND operation_id = $operation
             );
@@ -117,6 +117,28 @@ public sealed partial class SqliteAppDatabase
         command.Parameters.AddWithValue("$hash",
             SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[] { chatId, turnId })));
         return command.ExecuteNonQuery() == 1;
+    }
+
+    internal void ReleaseChatContinuation(string codexHome, string operationId, string chatId, string turnId)
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM chat_continuation_attempts
+            WHERE codex_home = $home AND turn_hash = $hash AND operation_id = $operation;
+            """;
+        command.Parameters.AddWithValue("$home", NormalizeHome(codexHome));
+        command.Parameters.AddWithValue("$operation", operationId);
+        command.Parameters.AddWithValue("$hash", SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[] { chatId, turnId })));
+        command.ExecuteNonQuery();
+    }
+
+    private static bool HasContinuationOwner(SqliteConnection connection, SqliteTransaction? transaction = null)
+    {
+        using var check = connection.CreateCommand();
+        check.Transaction = transaction;
+        check.CommandText = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_continuation_attempts') WHERE name='operation_id')";
+        return (long)check.ExecuteScalar()! == 1;
     }
 
     internal void SaveCodexRuntime(string state, string? version, DateTimeOffset observedAt)

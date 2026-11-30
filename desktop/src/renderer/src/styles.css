@@ -513,11 +513,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   position: fixed;
   z-index: 5;
   inset: auto 16px 15px auto;
-  width: min(340px, calc(100vw - 36px));
+  width: min(clamp(240px, 29vw, 310px), calc(100vw - 36px));
   --edge-depth: 0px;
-  padding-bottom: var(--edge-depth);
+  padding-top: var(--edge-depth);
   isolation: isolate;
-  transition: padding-bottom .2s ease;
+  transition: padding-top .2s ease;
 }
 .notification-stack[data-expanded="false"][data-layers="1"] { --edge-depth: 7px; }
 .notification-stack[data-expanded="false"][data-layers="2"] { --edge-depth: 13px; }
@@ -532,7 +532,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .notification-stack[data-expanded="true"] .notification-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
-  max-height: min(320px, 52dvh);
+  max-height: min(70dvh, calc(100dvh - 100px));
   border: 1px solid var(--line-strong);
   background: var(--surface);
 }
@@ -581,7 +581,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .notification-clock i { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform .2s linear; }
 .notification-edges {
   position: absolute;
-  inset: auto 6px 0;
+  inset: 0 6px auto;
   height: calc(var(--edge-depth) + 6px);
   padding: 0;
   border: 0;
@@ -591,11 +591,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   position: absolute;
   inset: 0;
   border: 1px solid var(--line-strong);
-  border-radius: 0 0 9px 9px;
+  border-radius: 9px 9px 0 0;
   background: var(--surface-hover);
 }
 .notification-stack[data-layers="2"] .notification-edges i:first-child { inset-inline: 7px; }
-.notification-stack[data-layers="2"] .notification-edges i:last-child { bottom: 6px; }
+.notification-stack[data-layers="2"] .notification-edges i:last-child { top: 6px; }
 .notification-edges:hover i { border-color: var(--accent-line); }
 .notification-toggle {
   position: absolute;

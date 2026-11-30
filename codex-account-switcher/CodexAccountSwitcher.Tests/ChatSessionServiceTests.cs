@@ -254,6 +254,7 @@ public sealed class ChatSessionServiceTests
         var ready = Stopwatch.GetTimestamp();
         var grace = TimeSpan.FromMilliseconds(260);
         var barrierCalls = 0;
+        var dispatchCalls = 0;
         var sends = 0;
         var client = new ContinuationClient((id, tool, _) =>
         {
@@ -272,9 +273,10 @@ public sealed class ChatSessionServiceTests
             {
                 Assert.True(Stopwatch.GetElapsedTime(ready) >= grace);
                 barrierCalls++;
-            });
+            }, beforeSend: () => Interlocked.Increment(ref dispatchCalls));
             Assert.Equal(1, barrierCalls);
             Assert.Equal(allRecovered ? 0 : 1, sends);
+            Assert.Equal(sends, dispatchCalls);
             Assert.Equal(sends, result.Sent);
             Assert.Equal(allRecovered ? 2 : 1, result.Resumed);
             Assert.Equal(0, result.Unconfirmed);

@@ -64,7 +64,10 @@ public sealed record CodexProcessInfo(string ProcessName, int ProcessId, string?
     public bool HasOpenWindow { get; init; }
 }
 
-public sealed record SwitchResult(bool Success, string? ActiveProfile, string Message, string? BackupDirectory, string? Warning = null);
+public sealed record SwitchResult(bool Success, string? ActiveProfile, string Message, string? BackupDirectory, string? Warning = null)
+{
+    internal ChatContinuationOutcome? Continuation { get; init; }
+}
 
 public sealed record FileInventoryItem(
     string RelativePath,

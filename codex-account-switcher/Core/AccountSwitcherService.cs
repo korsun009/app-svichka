@@ -47,7 +47,7 @@ public sealed partial class AccountSwitcherService
 
     public static AccountSwitcherService CreateDefault(CodexHomeLayout layout, IProfileStore? profileStore = null)
     {
-        return new AccountSwitcherService(layout, new RealFileSystem(), new WindowsCodexProcessService(), profileStore);
+        return new AccountSwitcherService(layout, new RealFileSystem(), new WindowsCodexProcessService(profileStore as SqliteAppDatabase), profileStore);
     }
 
     private string ProfilesRegistryPath => Path.Combine(_layout.ProfilesDirectory, "profiles.json");
@@ -91,6 +91,20 @@ public sealed partial class AccountSwitcherService
         }
     }
 
+    internal bool CanSupersedeRecovery(string name)
+    {
+        if (HasPendingProfileLogin()) return false;
+        var profile = LoadProfileDefinitions().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (profile is null) return false;
+        if (profile.Name.Equals(ReadActiveProfile(), StringComparison.OrdinalIgnoreCase) && _fileSystem.FileExists(_layout.AuthJsonPath))
+        {
+            var live = _fileSystem.ReadAllBytes(_layout.AuthJsonPath);
+            try { if (ProfileAuthentication.CanOpen(live)) return true; }
+            finally { CryptographicOperations.ZeroMemory(live); }
+        }
+        return GetCredentialReadiness(profile.Name) == ProfileReadiness.Ready;
+    }
+
     public SwitchResult DeleteProfile(string profileName)
     {
         EnsureBaseRuntimeDirectories();
@@ -118,7 +132,11 @@ public sealed partial class AccountSwitcherService
         return new SwitchResult(true, deletingActiveProfile ? null : activeProfile, $"Профиль «{profile.DisplayName}» удалён.", null);
     }
 
-    public async Task<SwitchResult> SwitchToAsync(string profileName, CancellationToken cancellationToken)
+    public Task<SwitchResult> SwitchToAsync(string profileName, CancellationToken cancellationToken)
+        => SwitchToAsync(profileName, cancellationToken, null);
+
+    internal async Task<SwitchResult> SwitchToAsync(string profileName, CancellationToken cancellationToken,
+        Action<SwitchStatus>? report)
     {
         EnsureBaseRuntimeDirectories();
         using var heldLock = TryLockProfileChange();
@@ -163,6 +181,7 @@ public sealed partial class AccountSwitcherService
             var realtimeChats = _realtimeChats();
             var chatNotice = "";
             string? chatWarning = null;
+            ChatContinuationOutcome? chatOutcome = null;
             var desktopProcess = _processService is WindowsCodexProcessService
                 ? WindowsCodexDesktopProbe.FindOpenProcess(requireResponsive: false) : null;
             var wasOpen = _processService is WindowsCodexProcessService
@@ -235,22 +254,48 @@ public sealed partial class AccountSwitcherService
             }
             _chatSessions?.InvalidateColdStart();
             launchAttempted = true;
-            await _processService.LaunchCodexAsync(cancellationToken);
+            await _processService.LaunchFreshCodexAsync(cancellationToken);
+            var windowReady = System.Diagnostics.Stopwatch.GetTimestamp();
+            var readyAt = DateTimeOffset.UtcNow;
 
             if (continueChats && chatSnapshot is not null && _chatSessions is not null)
             {
                 // Authentication is already committed. A continuation failure
                 // must not roll back an account under a newly started task.
-                using var resumeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                resumeTimeout.CancelAfter(TimeSpan.FromSeconds(60));
                 try
                 {
-                    var continuation = _useChatCaptureWorker && _chatSessions is ChatSessionService sessions
-                        ? await sessions.ContinueAsync(chatSnapshot,
-                            ChatSessionService.RecoveryGrace(WindowsCodexPackageProbe.GetInstalledVersion()), resumeTimeout.Token)
-                        : await _chatSessions.ContinueAsync(chatSnapshot, resumeTimeout.Token);
-                    chatNotice = " " + continuation.Message;
-                    if (continuation.RequiresReview) chatWarning = "continuationIncomplete";
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(90));
+                    await using var recovery = new SwitchRecovery(_profileStore as SqliteAppDatabase, timeout.Token);
+                    try
+                    {
+                        ChatContinuationOutcome outcome;
+                        if (_useChatCaptureWorker && _chatSessions is ChatSessionService sessions)
+                        {
+                            var grace = ChatSessionService.RecoveryGrace(WindowsCodexPackageProbe.GetInstalledVersion());
+                            if (chatSnapshot.Chats.Any(ChatSessionService.IsContinuationCandidate))
+                                report?.Invoke(new("waiting", (readyAt + grace).ToUnixTimeMilliseconds(), (int)grace.TotalMilliseconds));
+                            outcome = await sessions.ContinueAsync(chatSnapshot, grace, recovery.Token, windowReady, () =>
+                            {
+                                recovery.CheckBeforeDispatch();
+                                report?.Invoke(new("checking"));
+                            }, () =>
+                            {
+                                recovery.CheckBeforeDispatch();
+                                report?.Invoke(new("sending"));
+                            });
+                        }
+                        else outcome = await _chatSessions.ContinueAsync(chatSnapshot, recovery.Token);
+                        recovery.CheckBeforeDispatch();
+                        chatOutcome = outcome;
+                        chatNotice = " " + outcome.Message;
+                        if (outcome.RequiresReview) chatWarning = "continuationIncomplete";
+                    }
+                    catch (OperationCanceledException) when (recovery.IsSuperseded)
+                    {
+                        chatWarning = "continuationReplaced";
+                        chatNotice = " Восстановление чатов остановлено новым переключением.";
+                    }
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -258,10 +303,13 @@ public sealed partial class AccountSwitcherService
                     chatWarning = "continuationIncomplete";
                 }
             }
-            return new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory, chatWarning);
+            return new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory, chatWarning)
+            { Continuation = chatOutcome };
         }
         catch (Exception ex) when (stopped || ex is not OperationCanceledException)
         {
+            if (ex is CodexUnverifiedWindowException)
+                return new SwitchResult(false, ReadActiveProfile(), ex.Message, backupDirectory, "separateWindow");
             if (launchAttempted && !await StopFailedLaunchAsync())
                 return new SwitchResult(false, ReadActiveProfile(), $"Вход переключён на «{profile.DisplayName}», но Codex не открыл окно. Не удалось остановить оставшийся процесс для отката. {ex.Message}", backupDirectory);
 
@@ -276,7 +324,7 @@ public sealed partial class AccountSwitcherService
                     TryRollback("боковая панель SQLite", () => new SqliteRendererState(_layout.CodexHome).Rollback(rendererChanges), rollbackErrors);
                 if (rollbackErrors.Count == 0)
                 {
-                    try { await _processService.LaunchCodexAsync(CancellationToken.None); }
+                    try { await _processService.LaunchFreshCodexAsync(CancellationToken.None); }
                     catch { rollbackErrors.Add("повторный запуск Codex"); }
                 }
             }
@@ -311,14 +359,18 @@ public sealed partial class AccountSwitcherService
         try
         {
             original = NormalizeSidebar(authDocument, authDocument, backupDirectory);
-            await _processService.LaunchCodexAsync(cancellationToken);
+            await _processService.LaunchFreshCodexAsync(cancellationToken);
+        }
+        catch (CodexUnverifiedWindowException ex)
+        {
+            return new SwitchResult(false, ReadActiveProfile(), ex.Message, backupDirectory);
         }
         catch
         {
             if (original is not null && await StopFailedLaunchAsync())
             {
                 _fileSystem.WriteAllBytesAtomic(SidebarPath, original);
-                await _processService.LaunchCodexAsync(CancellationToken.None);
+                await _processService.LaunchFreshCodexAsync(CancellationToken.None);
             }
             throw;
         }
@@ -357,10 +409,12 @@ public sealed partial class AccountSwitcherService
             if (previous is not null) _fileSystem.DeleteFile(_layout.AuthJsonPath);
             ClearActiveProfile();
             launchAttempted = true;
-            await _processService.LaunchCodexAsync(cancellationToken);
+            await _processService.LaunchFreshCodexAsync(cancellationToken);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            if (ex is CodexUnverifiedWindowException)
+                return new SwitchResult(false, ReadActiveProfile(), ex.Message, backupDirectory);
             if (launchAttempted && !await StopFailedLaunchAsync())
                 return new SwitchResult(false, ReadActiveProfile(), $"Codex не открыл окно чистого входа. Не удалось остановить оставшийся процесс для восстановления входа. {ex.Message}", backupDirectory);
 
@@ -372,7 +426,7 @@ public sealed partial class AccountSwitcherService
             }
             if (failures.Count == 0)
             {
-                try { await _processService.LaunchCodexAsync(CancellationToken.None); }
+                try { await _processService.LaunchFreshCodexAsync(CancellationToken.None); }
                 catch { failures.Add("повторный запуск Codex"); }
             }
             var details = failures.Count == 0 ? "" : $" Проверьте восстановление: {string.Join(", ", failures)}.";
@@ -439,10 +493,12 @@ public sealed partial class AccountSwitcherService
             _fileSystem.WriteAllBytesAtomic(_layout.AuthJsonPath, authDocument);
             if (previous is null || !previous.AsSpan().SequenceEqual(authDocument)) ClearActiveProfile();
             launchAttempted = true;
-            await _processService.LaunchCodexAsync(cancellationToken);
+            await _processService.LaunchFreshCodexAsync(cancellationToken);
         }
         catch (Exception ex)
         {
+            if (ex is CodexUnverifiedWindowException)
+                return new SwitchResult(false, ReadActiveProfile(), ex.Message, rollback);
             if (launchAttempted && !await StopFailedLaunchAsync())
                 return new SwitchResult(false, ReadActiveProfile(), $"Вход из копии записан, но Codex не открыл окно. Не удалось остановить оставшийся процесс для отката. {ex.Message}", rollback);
 
@@ -458,7 +514,7 @@ public sealed partial class AccountSwitcherService
                 TryRollback("боковая панель SQLite", () => new SqliteRendererState(_layout.CodexHome).Rollback(rendererChanges), rollbackErrors);
             if (rollbackErrors.Count == 0)
             {
-                try { await _processService.LaunchCodexAsync(CancellationToken.None); }
+                try { await _processService.LaunchFreshCodexAsync(CancellationToken.None); }
                 catch { rollbackErrors.Add("повторный запуск Codex"); }
             }
             var details = rollbackErrors.Count == 0 ? "" : $" Проверьте восстановление: {string.Join(", ", rollbackErrors)}.";
@@ -554,7 +610,7 @@ public sealed partial class AccountSwitcherService
         // opening the window failed. Never replace its auth files underneath it.
         try
         {
-            await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), CancellationToken.None);
+            await _processService.ConfirmFailedLaunchStoppedAsync(TimeSpan.FromSeconds(12), CancellationToken.None);
             return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

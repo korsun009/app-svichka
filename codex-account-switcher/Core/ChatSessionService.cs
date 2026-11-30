@@ -201,7 +201,8 @@ public sealed class ChatSessionService : IChatSessionService
             ActiveFlags.Length: 0, Continuation: "" or "unavailable" };
 
     internal async Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, TimeSpan recoveryGrace,
-        CancellationToken cancellationToken, long? windowReadyTimestamp = null, Action? onGraceElapsed = null)
+        CancellationToken cancellationToken, long? windowReadyTimestamp = null, Action? onGraceElapsed = null,
+        Action? beforeSend = null)
     {
         var started = windowReadyTimestamp ?? Stopwatch.GetTimestamp();
         cancellationToken.ThrowIfCancellationRequested();
@@ -313,12 +314,16 @@ public sealed class ChatSessionService : IChatSessionService
                     return;
                 }
                 token.ThrowIfCancellationRequested();
-                mayHaveDispatched = true;
                 var receipt = await _client.CallAsync(chat.Id, "send_message_to_thread", new JsonObject
                 {
                     ["threadId"] = chat.Id, ["hostId"] = "local",
                     ["prompt"] = "Продолжи предыдущую задачу с места остановки после переключения аккаунта Codex. Сначала проверь, что уже выполнено, и продолжай оставшуюся работу в рамках прежних указаний пользователя."
-                }, token);
+                }, token, () =>
+                {
+                    beforeSend?.Invoke();
+                    token.ThrowIfCancellationRequested();
+                    mayHaveDispatched = true;
+                });
                 // The verified desktop replies with the actual target thread ID.
                 Record(Text(receipt["threadId"]) == chat.Id ? "sent" : "uncertain");
             }

@@ -19,6 +19,83 @@ public sealed class DesktopBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task NewSwitchCancelsOnlyThePreviousRecoveryAndWaitsForTheAccountLock()
+    {
+        var database = new SqliteAppDatabase(_databasePath);
+        var secondProcessDatabase = new SqliteAppDatabase(_databasePath);
+        var first = await ApplicationOperationGate.AcquireAsync(database, default);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task<FileStream> next;
+        try
+        {
+            await using var observing = new SwitchRecovery(database, timeout.Token);
+            SwitchRecovery.Supersede(secondProcessDatabase, () => false);
+            observing.CheckBeforeDispatch();
+            next = ApplicationOperationGate.AcquireAsync(secondProcessDatabase, timeout.Token,
+                onContention: () => SwitchRecovery.Supersede(secondProcessDatabase, () => true));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.Delay(Timeout.Infinite, observing.Token));
+            Assert.True(observing.IsSuperseded);
+            Assert.False(next.IsCompleted);
+            Assert.ThrowsAny<OperationCanceledException>(observing.CheckBeforeDispatch);
+        }
+        finally { await first.DisposeAsync(); }
+        await using var second = await next;
+        await using var newRecovery = new SwitchRecovery(secondProcessDatabase, timeout.Token);
+        newRecovery.CheckBeforeDispatch();
+        Assert.False(newRecovery.IsSuperseded);
+    }
+
+    [Fact]
+    public void ExistingThreePointZeroDatabasePreservesOldContinuationClaims()
+    {
+        var database = new SqliteAppDatabase(_databasePath);
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_databasePath};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                ALTER TABLE chat_continuation_attempts DROP COLUMN operation_id;
+                INSERT INTO chat_continuation_attempts VALUES ('legacy-home', x'ABCD');
+                """;
+            command.ExecuteNonQuery();
+        }
+        database = new SqliteAppDatabase(_databasePath);
+        var snapshot = new ChatSessionSnapshot("first", DateTimeOffset.UtcNow, []);
+        database.SaveChatSnapshot(_root, snapshot, [1], false);
+        Assert.True(database.TryRecordChatContinuation(_root, "first", "chat", "turn"));
+        database.ReleaseChatContinuation(_root, "different", "chat", "turn");
+        Assert.False(database.TryRecordChatContinuation(_root, "first", "chat", "turn"));
+        database.ReleaseChatContinuation(_root, "first", "chat", "turn");
+        Assert.True(database.TryRecordChatContinuation(_root, "first", "chat", "turn"));
+        using var check = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_databasePath};Pooling=False");
+        check.Open();
+        using var read = check.CreateCommand();
+        read.CommandText = "SELECT COUNT(*) FROM chat_continuation_attempts WHERE turn_hash=x'ABCD' AND operation_id IS NULL";
+        Assert.Equal(1L, read.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task QueuedSwitchReportsFinalFailureWithSameOperationId()
+    {
+        new SqliteAppDatabase(_databasePath).SetSelectedCodexHome(_root);
+        var server = CreateServer();
+        var started = await server.HandleLineAsync("""{"id":"start","command":"startProfileSwitch","payload":{"name":"unknown"}}""", default);
+        Assert.True(started.Ok, started.Error);
+        var operation = JsonSerializer.SerializeToElement(started.Data).GetProperty("operationId").GetString();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            var status = await server.HandleLineAsync(JsonSerializer.Serialize(new { id = "poll", command = "getSwitchStatus",
+                payload = new { operationId = operation } }), timeout.Token);
+            Assert.True(status.Ok, status.Error);
+            var phase = JsonSerializer.SerializeToElement(status.Data, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("phase").GetString();
+            if (phase == "failed") break;
+            Assert.Equal("starting", phase);
+            await Task.Delay(10, timeout.Token);
+        }
+    }
+
+    [Fact]
     public async Task ContinuationDefaultsOffAndPersistsOnlyBooleanSettings()
     {
         var server = CreateServer();

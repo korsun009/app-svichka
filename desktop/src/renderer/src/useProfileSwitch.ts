@@ -48,10 +48,10 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
       const switched = tr(resultKey, { name })
       if (status.phase === 'starting') {
         put(id, { message: tr('notifications.starting', { name }), tone: 'working', pinned: true })
-      } else if (status.phase === 'waiting' || status.phase === 'sending') {
+      } else if (status.phase === 'waiting' || status.phase === 'checking' || status.phase === 'sending') {
         recovering = true
         put(id, {
-          message: switched + ' ' + tr(status.phase === 'waiting' ? 'notifications.waiting' : 'notifications.sending'),
+          message: switched + ' ' + tr(`notifications.${status.phase}`),
           tone: 'working', pinned: true,
           countdown: status.phase === 'waiting' && status.deadline !== null
             ? { deadline: status.deadline, durationMs: status.durationMs } : undefined
@@ -60,7 +60,8 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
       } else if (status.phase === 'replaced') {
         finish({ message: tr('notifications.replaced', { name }), tone: 'info' })
       } else if (status.phase === 'failed') {
-        finish({ message: status.message || tr('notifications.failed', { name }), tone: 'error' })
+        finish({ message: status.warning === 'separateWindow' ? tr('notifications.separateWindow') :
+          [tr('notifications.failed', { name }), status.message].filter(Boolean).join(' '), tone: 'error' })
       } else if (status.phase === 'complete' || status.phase === 'incomplete') {
         const warning = status.warning === 'captureUnavailable' ? 'profiles.captureUnavailable'
           : status.phase === 'incomplete' || status.warning === 'continuationIncomplete' ? 'profiles.continuationIncomplete' : null
@@ -83,7 +84,8 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
       if (!pending.current.has(id)) return
       const operationId = result.data?.operationId
       if (!result.ok || !operationId) {
-        finish({ message: result.error || t('notifications.failed', { name }), tone: 'error' })
+        finish({ message: result.error === 'switch.starting' ? t('notifications.startBusy') :
+          [t('notifications.failed', { name }), result.error].filter(Boolean).join(' '), tone: 'error' })
         return
       }
 
