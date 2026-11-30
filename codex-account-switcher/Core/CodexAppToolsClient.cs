@@ -1,11 +1,18 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text.Json.Nodes;
+using Microsoft.Win32.SafeHandles;
 
 namespace CodexAccountSwitcher.Core;
 
 public interface ICodexAppToolsClient
 {
+    ICodexAppToolsClient ForDesktopOperation() => this;
+
     Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken);
     Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken,
         Action beforeWrite)
@@ -19,6 +26,21 @@ public interface ICodexAppToolsClient
 // Retain Codex's own tool validation and permissions.
 public sealed class CodexAppToolsClient : ICodexAppToolsClient
 {
+    private readonly bool _bound;
+    private readonly CodexDesktopInstance? _operationDesktop;
+    private volatile string? _verifiedPipe;
+
+    public CodexAppToolsClient() { }
+
+    private CodexAppToolsClient(CodexDesktopInstance? desktop)
+    {
+        _bound = true;
+        _operationDesktop = desktop;
+    }
+
+    public ICodexAppToolsClient ForDesktopOperation() =>
+        new CodexAppToolsClient(FindDesktop());
+
     public Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments, CancellationToken cancellationToken)
         => CallAsync(callerThread, tool, arguments, cancellationToken, null);
 
@@ -70,23 +92,90 @@ public sealed class CodexAppToolsClient : ICodexAppToolsClient
         throw new IOException("Codex App Tools вернул неподдерживаемый ответ.");
     }
 
-    private static async Task<NamedPipeClientStream> ConnectAsync(CancellationToken token)
+    private static CodexDesktopInstance? FindDesktop() => WindowsCodexDesktopProbe.FindOpenProcess(requireUnique: true);
+
+    private async Task<NamedPipeClientStream> ConnectAsync(CancellationToken token)
     {
-        NamedPipeClientStream? pipe = null;
         try
         {
-            var pipes = Directory.GetFiles(@"\\.\pipe\", "codex-app-tools-*");
-            if (pipes.Length != 1) throw new IOException("Не удалось однозначно найти локальный Codex App Tools.");
-            pipe = new NamedPipeClientStream(".", Path.GetFileName(pipes[0]), PipeDirection.InOut, PipeOptions.Asynchronous);
-            await pipe.ConnectAsync(token);
-            return pipe;
+            var desktop = (_bound ? _operationDesktop : FindDesktop()) ??
+                throw new CodexRequestNotSentException("Не найдено единственное отвечающее окно Codex.");
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                // Cache only within one capture/recovery. Always verify the
+                // connected server again before sending even the request prefix.
+                var preferred = _verifiedPipe;
+                if (preferred is not null && await TryConnectAsync(desktop, preferred, token) is { } cached)
+                    return cached;
+                var names = Directory.GetFiles(@"\\.\pipe\", "codex-app-tools-*")
+                    .Where(name => !string.Equals(name, preferred, StringComparison.OrdinalIgnoreCase));
+                if (await FindVerifiedPipeAsync(desktop, names, token) is { } connected)
+                {
+                    if (_bound) _verifiedPipe = connected.Name;
+                    return connected.Pipe;
+                }
+                await Task.Delay(100, token);
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        catch (Exception ex) when (ex is not CodexRequestNotSentException &&
+            ex is IOException or UnauthorizedAccessException or OperationCanceledException)
         {
-            pipe?.Dispose();
             throw new CodexRequestNotSentException("Не удалось подключиться к Codex App Tools.", ex);
         }
     }
+
+    internal static async Task<(string Name, NamedPipeClientStream Pipe)?> FindVerifiedPipeAsync(CodexDesktopInstance desktop,
+        IEnumerable<string> pipeNames, CancellationToken token)
+    {
+        foreach (var name in pipeNames)
+        {
+            if (await TryConnectAsync(desktop, name, token) is { } pipe) return (name, pipe);
+        }
+        return null;
+    }
+
+    private static async Task<NamedPipeClientStream?> TryConnectAsync(CodexDesktopInstance desktop,
+        string name, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var pipe = new NamedPipeClientStream(".", Path.GetFileName(name), PipeDirection.InOut,
+            PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        var matches = false;
+        try
+        {
+            await pipe.ConnectAsync(500, token);
+            matches = MatchesProcess(pipe.SafePipeHandle, desktop);
+            return matches ? pipe : null;
+        }
+        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (!matches) await pipe.DisposeAsync();
+        }
+    }
+
+    private static bool MatchesProcess(SafePipeHandle pipe, CodexDesktopInstance desktop)
+    {
+        if (!GetNamedPipeServerProcessId(pipe, out var serverId) || serverId != desktop.ProcessId)
+            return false;
+        try
+        {
+            using var server = Process.GetProcessById(desktop.ProcessId);
+            return !server.HasExited && server.StartTime.ToUniversalTime() == desktop.StartedUtc;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
 
     internal static IOException RejectedCall(string tool, JsonNode? envelope)
     {

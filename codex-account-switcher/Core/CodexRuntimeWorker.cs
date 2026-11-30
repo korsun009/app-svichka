@@ -95,7 +95,7 @@ internal static class WindowsCodexDesktopProbe
     private static readonly WindowsProcessController Controller = new();
     private static readonly int DesktopSession = ReadDesktopSession();
 
-    internal static CodexDesktopInstance? FindOpenProcess(bool requireResponsive = true)
+    internal static CodexDesktopInstance? FindOpenProcess(bool requireResponsive = true, bool requireUnique = false)
     {
         CodexDesktopInstance? found = null;
         foreach (var process in Process.GetProcesses())
@@ -104,16 +104,21 @@ internal static class WindowsCodexDesktopProbe
             {
                 try
                 {
-                    if (found is not null ||
+                    if (found is not null && !requireUnique ||
                         !process.ProcessName.Equals("ChatGPT", StringComparison.OrdinalIgnoreCase) &&
                         !process.ProcessName.Equals("Codex", StringComparison.OrdinalIgnoreCase) ||
                         process.SessionId != DesktopSession ||
                         process.MainWindowHandle == 0) continue;
+                    var started = process.StartTime.ToUniversalTime();
                     var path = WindowsProcessInventory.TryGetExecutablePath(process.Id);
-                    var candidate = new ProcessInventoryEntry(process.Id, 0, process.ProcessName, path);
+                    var candidate = new ProcessInventoryEntry(process.Id, 0, process.ProcessName, path, started);
+                    if (requireUnique && !WindowsCodexPackageProbe.IsRegisteredDesktopPath(candidate)) continue;
                     if (Controller.FindDesktopWindow(candidate, requireResponsive, restoreMinimized: false) != 0 &&
                         !Controller.IsSuspended(candidate))
-                        found = new CodexDesktopInstance(candidate.ProcessId, process.StartTime.ToUniversalTime());
+                    {
+                        if (found is not null) return null;
+                        found = new CodexDesktopInstance(candidate.ProcessId, started);
+                    }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
                 {
@@ -147,13 +152,7 @@ internal static class WindowsCodexPackageProbe
     internal static string? GetDesktopAlias()
     {
         if (FindInstalledPackage() is not { } package) return null;
-        var length = 0u;
-        if (GetPackagePathByFullName(package.Name, ref length, null) != ErrorInsufficientBuffer || length == 0)
-            return null;
-        var path = new StringBuilder(checked((int)length));
-        if (GetPackagePathByFullName(package.Name, ref length, path) != 0) return null;
-
-        var directory = path.ToString();
+        if (ReadRegisteredPackagePath(package.Name) is not { } directory) return null;
         try
         {
             var manifest = XDocument.Load(Path.Combine(directory, "AppxManifest.xml"));
@@ -167,6 +166,24 @@ internal static class WindowsCodexPackageProbe
             // The Store can replace the package between these reads. Activation can resolve it again.
             return null;
         }
+    }
+
+    internal static bool IsRegisteredDesktopPath(ProcessInventoryEntry process)
+    {
+        if (!CodexProcessLocator.IsDesktopProcess(process)) return false;
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(process.ExecutablePath));
+        var package = Path.GetFileName(root);
+        return ParsePackageVersion(package) is not null &&
+            string.Equals(root, ReadRegisteredPackagePath(package!), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ReadRegisteredPackagePath(string packageFullName)
+    {
+        var length = 0u;
+        if (GetPackagePathByFullName(packageFullName, ref length, null) != ErrorInsufficientBuffer || length == 0)
+            return null;
+        var path = new StringBuilder(checked((int)length));
+        return GetPackagePathByFullName(packageFullName, ref length, path) == 0 ? path.ToString() : null;
     }
 
     internal static string? FindDesktopEntry(XDocument manifest)

@@ -125,6 +125,7 @@ public sealed class ChatSessionService : IChatSessionService
             return new ChatSessionSnapshot(Guid.NewGuid().ToString(), capturedAt, []);
         }
         var chats = new List<ChatState>();
+        var client = _client.ForDesktopOperation();
         var localUnread = new Lazy<HashSet<string>>(ReadLocalUnreadIds);
         var indexedTurns = new Lazy<IReadOnlyDictionary<string, CapturedTurn>>(ReadIndexedLastTurns);
         var previous = ReadSnapshot()?.Chats.ToDictionary(chat => chat.Id) ?? new Dictionary<string, ChatState>();
@@ -142,7 +143,7 @@ public sealed class ChatSessionService : IChatSessionService
             };
             // Optional cursors must be omitted on the first page: Codex rejects JSON null.
             if (cursor is not null) arguments["cursor"] = cursor;
-            var page = await _client.CallAsync(caller, "list_threads", arguments, cancellationToken);
+            var page = await client.CallAsync(caller, "list_threads", arguments, cancellationToken);
             if (page["threads"] is not JsonArray threads) throw new IOException("Codex вернул неподдерживаемый список чатов.");
             var localThreads = threads.OfType<JsonObject>().Where(thread =>
                 Text(thread["kind"]) == "codex" && Text(thread["hostId"]) == "local" &&
@@ -155,7 +156,7 @@ public sealed class ChatSessionService : IChatSessionService
                     var status = Text(thread["status"]) ?? "unknown";
                     var updatedAt = Number(thread["updatedAt"]);
                     var unread = thread["isUnread"]?.GetValue<bool>() ?? localUnread.Value.Contains(id);
-                    var cached = await ReadTurn(id, status, updatedAt, capturedAt, indexedTurns, cancellationToken);
+                    var cached = await ReadTurn(client, id, status, updatedAt, capturedAt, indexedTurns, cancellationToken);
                     var turn = cached.Turn;
                     var flags = turn.Flags;
                     var error = turn.Error;
@@ -214,6 +215,7 @@ public sealed class ChatSessionService : IChatSessionService
         if (_database is null) Save(current);
         var candidates = current.Chats.Select((chat, index) => (Chat: chat, Index: index))
             .Where(item => IsContinuationCandidate(item.Chat)).ToArray();
+        var client = candidates.Length == 0 ? _client : _client.ForDesktopOperation();
         var parallel = new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 6 };
         var journalLock = new object();
         var excluded = new string?[candidates.Length];
@@ -234,7 +236,7 @@ public sealed class ChatSessionService : IChatSessionService
             await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Length), options, async (position, token) =>
             {
                 if (excluded[position] is not null) return;
-                var state = await ObserveContinuation(candidates[position].Chat, token);
+                var state = await ObserveContinuation(client, candidates[position].Chat, token);
                 if (state is "alreadyStarted" or "skipped") excluded[position] = state;
             });
         }
@@ -283,7 +285,7 @@ public sealed class ChatSessionService : IChatSessionService
 
             try
             {
-                var state = excluded[position] ?? await WaitForContinuationState(chat, token);
+                var state = excluded[position] ?? await WaitForContinuationState(client, chat, token);
                 if (state == "interrupted") state = IndexedContinuationState(chat) ?? state;
                 token.ThrowIfCancellationRequested();
                 if (state != "interrupted")
@@ -314,7 +316,7 @@ public sealed class ChatSessionService : IChatSessionService
                     return;
                 }
                 token.ThrowIfCancellationRequested();
-                var receipt = await _client.CallAsync(chat.Id, "send_message_to_thread", new JsonObject
+                var receipt = await client.CallAsync(chat.Id, "send_message_to_thread", new JsonObject
                 {
                     ["threadId"] = chat.Id, ["hostId"] = "local",
                     ["prompt"] = "Продолжи предыдущую задачу с места остановки после переключения аккаунта Codex. Сначала проверь, что уже выполнено, и продолжай оставшуюся работу в рамках прежних указаний пользователя."
@@ -351,11 +353,11 @@ public sealed class ChatSessionService : IChatSessionService
         return new($"Команды отправлены: {sent}. Чаты уже продолжились: {running}. Требуют проверки: {uncertain}.", uncertain > 0, sent, running, uncertain);
     }
 
-    private async Task<string> ObserveContinuation(ChatState chat, CancellationToken token)
+    private async Task<string> ObserveContinuation(ICodexAppToolsClient client, ChatState chat, CancellationToken token)
     {
         var indexed = IndexedContinuationState(chat);
         if (indexed is not null) return indexed;
-        try { return GetContinuationState(chat, await ReadThread(chat.Id, token)); }
+        try { return GetContinuationState(chat, await ReadThread(client, chat.Id, token)); }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException or InvalidOperationException)
         {
             token.ThrowIfCancellationRequested();
@@ -442,7 +444,7 @@ public sealed class ChatSessionService : IChatSessionService
         }
     }
 
-    private async Task<CachedTurn> ReadTurn(string id, string status, long updatedAt, DateTimeOffset now,
+    private async Task<CachedTurn> ReadTurn(ICodexAppToolsClient client, string id, string status, long updatedAt, DateTimeOffset now,
         Lazy<IReadOnlyDictionary<string, CapturedTurn>> indexed, CancellationToken cancellationToken)
     {
         if (status is "idle" or "notLoaded" &&
@@ -458,7 +460,7 @@ public sealed class ChatSessionService : IChatSessionService
         CapturedTurn turn;
         try
         {
-            var detail = await ReadThread(id, cancellationToken);
+            var detail = await ReadThread(client, id, cancellationToken);
             var last = detail["turns"]?.AsArray().FirstOrDefault();
             turn = new CapturedTurn(Text(detail["thread"]?["status"]?["type"]) ?? status,
                 Text(last?["id"]), Text(last?["status"]), Flags(detail), last?["error"]?.ToJsonString());
@@ -506,20 +508,20 @@ public sealed class ChatSessionService : IChatSessionService
         return turns;
     }
 
-    private Task<JsonObject> ReadThread(string id, CancellationToken cancellationToken) =>
-        _client.CallAsync(id, "read_thread", new JsonObject
+    private static Task<JsonObject> ReadThread(ICodexAppToolsClient client, string id, CancellationToken cancellationToken) =>
+        client.CallAsync(id, "read_thread", new JsonObject
         {
             ["threadId"] = id, ["hostId"] = "local", ["turnLimit"] = 1,
             ["includeOutputs"] = false, ["maxOutputCharsPerItem"] = 0
         }, cancellationToken);
 
-    private async Task<string> WaitForContinuationState(ChatState chat, CancellationToken cancellationToken)
+    private async Task<string> WaitForContinuationState(ICodexAppToolsClient client, ChatState chat, CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
         while (true)
         {
             if (IndexedContinuationState(chat) is { } indexed) return indexed;
-            try { return GetContinuationState(chat, await ReadThread(chat.Id, cancellationToken)); }
+            try { return GetContinuationState(chat, await ReadThread(client, chat.Id, cancellationToken)); }
             catch (Exception ex) when (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30) &&
                 !cancellationToken.IsCancellationRequested &&
                 (ex is IOException and not CodexHistoryEncodingException || ex is OperationCanceledException))
