@@ -213,7 +213,26 @@ public sealed partial class AccountSwitcherService
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
+            try
+            {
+                await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
+            }
+            catch (TimeoutException) when (wasOpen)
+            {
+                // Shutdown can close the window before a remaining process
+                // exits. Reopen with the current credentials before aborting.
+                const string failure = "Не удалось завершить прежний экземпляр Codex.";
+                try
+                {
+                    await _processService.ReopenCodexAsync(cancellationToken);
+                    return new SwitchResult(false, previousProfile, $"{failure} Окно Codex доступно с прежним входом.", null);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    return new SwitchResult(false, previousProfile, $"{failure} Не удалось открыть окно с прежним входом: {ex.Message}", null);
+                }
+            }
             stopped = true;
             if (_fileSystem.FileExists(_layout.AuthJsonPath))
             {

@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace CodexAccountSwitcher.Core;
 
@@ -24,6 +26,8 @@ public interface IProcessController
     bool IsSuspended(ProcessInventoryEntry process);
     bool HasStoreTaskbarIdentity(ProcessInventoryEntry process, nint window);
     void KillHeadlessProcess(ProcessInventoryEntry process, bool requireSuspended);
+    bool IsElectronHelper(ProcessInventoryEntry process) => false;
+    IDisposable? HoldProcessIdentity(ProcessInventoryEntry process) => null;
 }
 
 public sealed class WindowsProcessInventory : IProcessInventory
@@ -178,15 +182,22 @@ public sealed class WindowsProcessInventory : IProcessInventory
 
 public sealed class WindowsProcessController : IProcessController
 {
+    private static readonly Regex ElectronHelperFlag = new(
+        @"^\s*(?:""[^""]+""|\S+)\s+--type=(?:renderer|utility|gpu-process|crashpad-handler)(?:\s|$)",
+        RegexOptions.CultureInvariant);
+
+    public IDisposable? HoldProcessIdentity(ProcessInventoryEntry process) =>
+        GetValidatedStoreProcess(process, holdHandle: true);
+
     public bool TryCloseMainWindow(ProcessInventoryEntry process)
     {
-        using var runningProcess = GetValidatedStoreProcess(process);
+        using var runningProcess = GetValidatedStoreProcess(process, holdHandle: true);
         return runningProcess?.CloseMainWindow() ?? false;
     }
 
     public void KillProcess(ProcessInventoryEntry process)
     {
-        using var runningProcess = GetValidatedStoreProcess(process);
+        using var runningProcess = GetValidatedStoreProcess(process, holdHandle: true);
         if (runningProcess is not null && !runningProcess.HasExited)
         {
             runningProcess.Kill();
@@ -195,11 +206,33 @@ public sealed class WindowsProcessController : IProcessController
 
     public void KillHeadlessProcess(ProcessInventoryEntry expected, bool requireSuspended)
     {
-        using var process = GetValidatedStoreProcess(expected);
+        using var process = GetValidatedStoreProcess(expected, holdHandle: true);
         if (process is null || process.HasExited || FindDesktopWindow(expected, false, false) != 0 ||
             requireSuspended && !IsSuspended(expected)) return;
         // Recovery owns only this observed process. Other descendants can include user tools.
         process.Kill();
+    }
+
+    public bool IsElectronHelper(ProcessInventoryEntry expected)
+    {
+        if (!CodexProcessLocator.IsDesktopProcess(expected) || expected.StartedUtc is null) return false;
+        try
+        {
+            using var process = GetValidatedStoreProcess(expected, holdHandle: true);
+            if (process is null) return false;
+            var query = FormattableString.Invariant(
+                $"SELECT CommandLine FROM Win32_Process WHERE ProcessId = {expected.ProcessId} AND ParentProcessId = {expected.ParentProcessId}");
+            using var searcher = new ManagementObjectSearcher(@"root\cimv2", query,
+                new System.Management.EnumerationOptions { Timeout = TimeSpan.FromMilliseconds(750), Rewindable = false });
+            using var records = searcher.Get();
+            foreach (ManagementObject record in records)
+            {
+                using var inspected = record;
+                if (record["CommandLine"] is string commandLine && ElectronHelperFlag.IsMatch(commandLine)) return true;
+            }
+        }
+        catch (Exception ex) when (ex is ManagementException or COMException or UnauthorizedAccessException) { }
+        return false;
     }
 
     public nint FindDesktopWindow(ProcessInventoryEntry process, bool requireResponsive, bool restoreMinimized)
@@ -281,12 +314,13 @@ public sealed class WindowsProcessController : IProcessController
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ShowWindowAsync(nint window, int command);
 
-    private static Process? GetValidatedStoreProcess(ProcessInventoryEntry expected)
+    private static Process? GetValidatedStoreProcess(ProcessInventoryEntry expected, bool holdHandle = false)
     {
         Process? process = null;
         try
         {
             process = Process.GetProcessById(expected.ProcessId);
+            if (holdHandle) _ = process.SafeHandle;
             if (process.HasExited)
             {
                 process.Dispose();

@@ -360,6 +360,104 @@ public sealed class CodexProcessServiceTests
         Assert.Equal(newer, Assert.Single(inventory.Capture()));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StopOnlyReapsLateDesktopChildrenWithVerifiedElectronRole(bool helper)
+    {
+        var desktop = Process(100, 10, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var child = Process(103, 100, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([desktop]);
+        inventory.OnCapture = count => { if (count == 2) inventory.Add(child); };
+        var controller = new RecordingProcessController(inventory);
+        if (helper) controller.ElectronHelpers.Add(child.ProcessId);
+        var launcher = new RecordingCodexAppLauncher();
+        var service = new WindowsCodexProcessService(inventory, controller, launcher,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), exitQuietPeriod: TimeSpan.FromMilliseconds(20));
+
+        if (!helper)
+        {
+            await Assert.ThrowsAsync<CodexUnverifiedWindowException>(() => service.StopCodexAsync(TimeSpan.FromSeconds(2), default));
+            Assert.Equal(["close:100"], controller.Operations);
+            Assert.Contains(child, inventory.Capture());
+            return;
+        }
+        await service.StopCodexAsync(TimeSpan.FromSeconds(2), default);
+
+        Assert.Contains("reclaim:103", controller.Operations);
+        Assert.Empty(inventory.Capture());
+    }
+
+    [Fact]
+    public async Task StopIgnoresALateElectronChildThatExitsWhileItsRoleIsChecked()
+    {
+        var path = Path.Combine(StoreRoot, "ChatGPT.exe");
+        var desktop = Process(100, 10, "ChatGPT", path);
+        var child = Process(103, 100, "ChatGPT", path);
+        var inventory = new MutableProcessInventory([desktop]);
+        inventory.OnCapture = count => { if (count == 2) inventory.Add(child); };
+        var controller = new RecordingProcessController(inventory) { OnCheckElectronRole = inventory.Remove };
+        var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), exitQuietPeriod: TimeSpan.FromMilliseconds(20));
+
+        await service.StopCodexAsync(TimeSpan.FromSeconds(2), default);
+
+        Assert.Equal(["close:100", "kill:100"], controller.Operations);
+        Assert.Empty(inventory.Capture());
+    }
+
+    [Fact]
+    public async Task ReopenAcceptsTheExistingDesktopWhenActivationRestoresItsWindow()
+    {
+        var desktop = Process(110, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([desktop]);
+        var controller = new RecordingProcessController(inventory);
+        var launcher = new RecordingCodexAppLauncher(() => controller.Windows[110] = 123);
+        var alias = new RecordingCodexAppLauncher(() => controller.Windows[110] = 123, pid: 120);
+        var service = new WindowsCodexProcessService(inventory, controller, launcher,
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), attemptTimeout: TimeSpan.FromMilliseconds(250),
+            windowStableFor: TimeSpan.Zero, directLauncher: alias);
+
+        await service.ReopenCodexAsync(default);
+
+        Assert.Single(inventory.Capture());
+        Assert.Equal(1, launcher.Activations);
+        Assert.Equal(0, alias.Activations);
+        Assert.Empty(controller.Operations);
+    }
+
+    [Fact]
+    public async Task ReopenDoesNotReclaimExistingSuspendedDesktopWithoutAWindow()
+    {
+        var desktop = Process(110, 1, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([desktop]);
+        var controller = new RecordingProcessController(inventory);
+        controller.Suspended.Add(110);
+        var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(2), attemptTimeout: TimeSpan.FromMilliseconds(120),
+            suspendedFor: TimeSpan.Zero);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => service.ReopenCodexAsync(default));
+
+        Assert.Single(inventory.Capture());
+        Assert.Empty(controller.Operations);
+    }
+
+    [Fact]
+    public async Task StopRetriesWhenAnOwnedProcessRemainsAfterTheFirstTerminationRequest()
+    {
+        var desktop = Process(100, 10, "ChatGPT", Path.Combine(StoreRoot, "ChatGPT.exe"));
+        var inventory = new MutableProcessInventory([desktop]);
+        var controller = new RecordingProcessController(inventory) { KeepAfterFirstKill = [100] };
+        var service = new WindowsCodexProcessService(inventory, controller, new RecordingCodexAppLauncher(),
+            TimeSpan.Zero, TimeSpan.FromMilliseconds(5), exitQuietPeriod: TimeSpan.FromMilliseconds(20));
+
+        await service.StopCodexAsync(TimeSpan.FromSeconds(2), default);
+
+        Assert.Equal(["close:100", "kill:100", "kill:100"], controller.Operations);
+        Assert.Empty(inventory.Capture());
+    }
+
     [Fact]
     public async Task StopWaitsThroughBriefEmptySnapshotWhenAnOrphanIsStillStarting()
     {
@@ -447,6 +545,15 @@ public sealed class CodexProcessServiceTests
         public Dictionary<int, nint> Windows { get; } = [];
         public HashSet<int> Suspended { get; } = [];
         public Action? BeforeReclaim { get; set; }
+        public HashSet<int> KeepAfterFirstKill { get; set; } = [];
+        public HashSet<int> ElectronHelpers { get; } = [];
+        public Action<int>? OnCheckElectronRole { get; init; }
+        public bool IsElectronHelper(ProcessInventoryEntry process)
+        {
+            OnCheckElectronRole?.Invoke(process.ProcessId);
+            return ElectronHelpers.Contains(process.ProcessId);
+        }
+        public IDisposable HoldProcessIdentity(ProcessInventoryEntry process) => new MemoryStream();
         public HashSet<int> WrongTaskbarIdentity { get; } = [];
         public bool HasStoreTaskbarIdentity(ProcessInventoryEntry process, nint window) =>
             !WrongTaskbarIdentity.Contains(process.ProcessId);
@@ -464,7 +571,7 @@ public sealed class CodexProcessServiceTests
         public void KillHeadlessProcess(ProcessInventoryEntry process, bool requireSuspended)
         {
             BeforeReclaim?.Invoke();
-            if (requireSuspended && !IsSuspended(process)) return;
+            if (FindDesktopWindow(process, false, false) != 0 || requireSuspended && !IsSuspended(process)) return;
             Operations.Add($"reclaim:{process.ProcessId}");
             _inventory.Remove(process.ProcessId);
         }
@@ -472,6 +579,7 @@ public sealed class CodexProcessServiceTests
         public void KillProcess(ProcessInventoryEntry process)
         {
             Operations.Add($"kill:{process.ProcessId}");
+            if (KeepAfterFirstKill.Remove(process.ProcessId)) return;
             _inventory.Remove(process.ProcessId);
         }
     }

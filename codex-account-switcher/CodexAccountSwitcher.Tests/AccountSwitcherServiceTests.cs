@@ -114,6 +114,26 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task HotRestartReopensTheExistingLoginIfShutdownTimesOut()
+    {
+        AddProfiles("target");
+        File.WriteAllText(_layout.ProfileAuthPath("target"), "{\"OPENAI_API_KEY\":\"saved-fixture\"}");
+        Assert.True((await _service.SwitchToAsync("target", default)).Success);
+        _processService.Reset();
+        _processService.Running = true;
+        _processService.FailStop = true;
+        var before = File.ReadAllText(_layout.AuthJsonPath);
+
+        var result = await _service.SwitchToAsync("target", default);
+
+        Assert.False(result.Success);
+        Assert.True(_processService.LaunchCalled);
+        Assert.Equal(before, File.ReadAllText(_layout.AuthJsonPath));
+        Assert.Equal("target", _service.ReadActiveProfile());
+        Assert.Null(result.BackupDirectory);
+    }
+
+    [Fact]
     public async Task UnusableSavedLoginIsRejectedBeforeClosingCodex()
     {
         AddProfiles("target");
@@ -947,6 +967,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public bool LaunchCalled { get; private set; }
         public bool ThrowOnLaunch { get; set; }
         public bool FailStopAfterLaunch { get; set; }
+        public bool FailStop { get; set; }
         public Action? OnLaunch { get; set; }
 
         public bool Running { get; set; }
@@ -955,6 +976,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
             StopCalled = true;
+            if (FailStop) throw new TimeoutException("Fixture process is still running.");
             if (FailStopAfterLaunch && LaunchCalled) throw new TimeoutException("Fixture process is still running.");
             return Task.CompletedTask;
         }

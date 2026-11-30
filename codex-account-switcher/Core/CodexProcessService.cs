@@ -9,6 +9,7 @@ public interface ICodexProcessService
     IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses();
     Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken);
     Task LaunchCodexAsync(CancellationToken cancellationToken);
+    Task ReopenCodexAsync(CancellationToken cancellationToken) => LaunchCodexAsync(cancellationToken);
     Task LaunchFreshCodexAsync(CancellationToken cancellationToken) => LaunchCodexAsync(cancellationToken);
     Task ConfirmFailedLaunchStoppedAsync(TimeSpan timeout, CancellationToken token) => StopCodexAsync(timeout, token);
 }
@@ -22,6 +23,7 @@ internal enum CodexLaunchStatus { Ready, Unavailable, Rejected, Suspended, Pendi
 public sealed class WindowsCodexProcessService : ICodexProcessService
 {
     private static readonly TimeSpan StartupRecoveryTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan StopRetryInterval = TimeSpan.FromMilliseconds(750);
     private readonly IProcessInventory _inventory;
     private readonly IProcessController _controller;
     private readonly (CodexLaunchRoute Route, ICodexAppLauncher Launcher)[] _launchers;
@@ -89,8 +91,36 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
         cancellationToken.ThrowIfCancellationRequested();
         var timer = Stopwatch.StartNew();
         var initial = _inventory.Capture();
-        var owned = CodexProcessLocator.FindStoreCodexProcesses(initial)
-            .Where(p => CodexProcessLocator.IsStoreCodexExecutablePath(p.ExecutablePath)).ToHashSet();
+        // Holding the identity prevents a vanished parent's PID from being
+        // recycled while Windows still reports that PID on its children.
+        var owned = new Dictionary<ProcessInventoryEntry, IDisposable?>();
+        try
+        {
+            foreach (var process in CodexProcessLocator.FindStoreCodexProcesses(initial)
+                .Where(p => CodexProcessLocator.IsStoreCodexExecutablePath(p.ExecutablePath)))
+                owned.Add(process, _controller.HoldProcessIdentity(process));
+            await StopOwnedProcessesAsync(initial, owned, timer, timeout, cancellationToken);
+            LogStop("closed", OperationResult.Success, timer);
+        }
+        catch (CodexUnverifiedWindowException)
+        {
+            LogStop("unverified_process", OperationResult.Failed, timer);
+            throw;
+        }
+        catch (TimeoutException)
+        {
+            LogStop("timeout", OperationResult.Failed, timer);
+            throw;
+        }
+        finally
+        {
+            foreach (var identity in owned.Values) identity?.Dispose();
+        }
+    }
+
+    private async Task StopOwnedProcessesAsync(IReadOnlyList<ProcessInventoryEntry> initial,
+        Dictionary<ProcessInventoryEntry, IDisposable?> owned, Stopwatch timer, TimeSpan timeout, CancellationToken cancellationToken)
+    {
         var requestedClose = false;
         foreach (var root in CodexProcessLocator.FindStoreCodexRoots(initial))
             requestedClose |= _controller.TryCloseMainWindow(root);
@@ -98,7 +128,8 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
         if (requestedClose && _gracefulCloseDelay > TimeSpan.Zero)
             await Task.Delay(_gracefulCloseDelay < timeout ? _gracefulCloseDelay : timeout, cancellationToken);
 
-        var attempted = new HashSet<ProcessInventoryEntry>();
+        var lateDesktops = new HashSet<ProcessInventoryEntry>();
+        var lastStopRequest = new Dictionary<ProcessInventoryEntry, TimeSpan>();
         TimeSpan? emptySince = null;
         while (timer.Elapsed < timeout)
         {
@@ -116,33 +147,60 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
             else
             {
                 emptySince = null;
-                // Only adopt a late headless helper of the original generation.
-                // A newly launched desktop belongs to its caller even if it is still windowless.
-                var late = remaining.Where(p => !owned.Contains(p)).ToHashSet();
+                // Electron also uses the desktop executable for renderers and
+                // utility processes. Its late, windowless children can still
+                // belong to the generation already being closed.
+                var late = remaining.Where(p => !owned.ContainsKey(p)).ToHashSet();
+                var currentById = snapshot.ToDictionary(p => p.ProcessId);
                 while (late.Count > 0)
                 {
-                    var helpers = late.Where(p => !CodexProcessLocator.IsDesktopProcess(p) &&
-                        owned.Any(parent => parent.ProcessId == p.ParentProcessId) &&
-                        !snapshot.Any(parent => parent.ProcessId == p.ParentProcessId && !owned.Contains(parent)))
-                        .ToArray();
-                    if (helpers.Length == 0) throw new CodexUnverifiedWindowException();
-                    owned.UnionWith(helpers);
+                    var helpers = late.Where(p => owned.Any(parent => IsClosingParent(parent, p, currentById)) &&
+                        (!CodexProcessLocator.IsDesktopProcess(p) || _controller.IsElectronHelper(p)) && !HasWindow(p)).ToArray();
+                    if (helpers.Length == 0)
+                    {
+                        // An Electron child may finish on its own while its
+                        // role is being queried. It cannot block the restart.
+                        var alive = _inventory.Capture().ToHashSet();
+                        if (late.RemoveWhere(p => !alive.Contains(p)) == 0)
+                            throw new CodexUnverifiedWindowException();
+                        remaining = remaining.Where(alive.Contains).ToArray();
+                        continue;
+                    }
+                    lateDesktops.UnionWith(helpers.Where(CodexProcessLocator.IsDesktopProcess));
+                    foreach (var helper in helpers) owned.Add(helper, _controller.HoldProcessIdentity(helper));
                     late.ExceptWith(helpers);
                 }
+                if (remaining.Any(p => lateDesktops.Contains(p) && HasWindow(p)))
+                    throw new CodexUnverifiedWindowException();
                 foreach (var process in remaining)
                 {
-                    if (!attempted.Add(process)) continue;
-                    try { _controller.KillProcess(process); }
-                    catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+                    if (lastStopRequest.TryGetValue(process, out var lastRequest) &&
+                        timer.Elapsed - lastRequest < StopRetryInterval) continue;
+                    lastStopRequest[process] = timer.Elapsed;
+                    try
                     {
-                        attempted.Remove(process);
+                        if (lateDesktops.Contains(process)) _controller.KillHeadlessProcess(process, requireSuspended: false);
+                        else _controller.KillProcess(process);
                     }
+                    catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { }
                 }
             }
             await DelayPollAsync(cancellationToken);
         }
 
-        throw new TimeoutException("Codex package did not exit before the switch timeout.");
+        throw new TimeoutException("Не удалось дождаться завершения процессов Codex.");
+    }
+
+    private static bool IsClosingParent(KeyValuePair<ProcessInventoryEntry, IDisposable?> owner, ProcessInventoryEntry child,
+        IReadOnlyDictionary<int, ProcessInventoryEntry> currentById)
+    {
+        var (parent, identity) = owner;
+        return parent.ProcessId == child.ParentProcessId &&
+            (currentById.TryGetValue(parent.ProcessId, out var currentParent) ? currentParent == parent : identity is not null) &&
+            (parent.StartedUtc is null || child.StartedUtc is null || parent.StartedUtc <= child.StartedUtc) &&
+            (!CodexProcessLocator.IsDesktopProcess(child) ||
+                CodexProcessLocator.IsDesktopProcess(parent) &&
+                string.Equals(parent.ExecutablePath, child.ExecutablePath, StringComparison.OrdinalIgnoreCase));
     }
 
     public async Task ConfirmFailedLaunchStoppedAsync(TimeSpan timeout, CancellationToken token)
@@ -167,9 +225,11 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
 
     public Task LaunchCodexAsync(CancellationToken cancellationToken) => LaunchAsync(false, cancellationToken);
 
+    public Task ReopenCodexAsync(CancellationToken cancellationToken) => LaunchAsync(false, cancellationToken, preserveExisting: true);
+
     public Task LaunchFreshCodexAsync(CancellationToken cancellationToken) => LaunchAsync(true, cancellationToken);
 
-    private async Task LaunchAsync(bool requireFresh, CancellationToken token)
+    private async Task LaunchAsync(bool requireFresh, CancellationToken token, bool preserveExisting = false)
     {
         token.ThrowIfCancellationRequested();
         var initial = _inventory.Capture();
@@ -179,13 +239,17 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
         var owned = new HashSet<ProcessInventoryEntry>();
         if (!requireFresh) known.UnionWith(priorWindows);
 
-        foreach (var (route, launcher) in _launchers)
+        // During reopen, Windows activation can report the existing window's
+        // PID. An execution alias can instead return a short-lived forwarder.
+        var routes = preserveExisting ? _launchers.OrderBy(entry => entry.Route != CodexLaunchRoute.Activation) :
+            _launchers.AsEnumerable();
+        foreach (var (route, launcher) in routes)
         {
             token.ThrowIfCancellationRequested();
             var before = _inventory.Capture();
             AssertNoSeparateWindow(before, known);
             var suspendedBefore = CodexProcessLocator.FindTopLevelStoreCodexProcesses(before)
-                .Where(p => (CodexProcessLocator.IsDesktopProcess(p) || IsAppServer(p)) &&
+                .Where(p => !preserveExisting && (CodexProcessLocator.IsDesktopProcess(p) || IsAppServer(p)) &&
                     !priorWindows.Contains(p) && !HasWindow(p) && _controller.IsSuspended(p)).ToHashSet();
             // PIDs from previous attempts are retained with their creation time.
             // An unrelated window that appears during a retry cannot confirm a launch.
@@ -208,12 +272,12 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
                 continue;
             }
 
-            var status = await WaitForWindowAsync(startedPid, before, known, owned, token);
+            var status = await WaitForWindowAsync(startedPid, before, known, owned, preserveExisting, token);
             if (status is CodexLaunchStatus.Pending or CodexLaunchStatus.Missing &&
                 _inventory.Capture().Any(p => known.Contains(p) && HasWindow(p)))
             {
                 // A late first window gets one bounded chance to settle before cleanup.
-                status = await WaitForWindowAsync(startedPid, before, known, owned, token,
+                status = await WaitForWindowAsync(startedPid, before, known, owned, preserveExisting, token,
                     _windowStableFor + _pollDelay * 2 + TimeSpan.FromSeconds(1));
             }
             Log(route, status, watch);
@@ -227,7 +291,8 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
     }
 
     private async Task<CodexLaunchStatus> WaitForWindowAsync(int startedPid, IReadOnlyList<ProcessInventoryEntry> before,
-        HashSet<ProcessInventoryEntry> known, HashSet<ProcessInventoryEntry> owned, CancellationToken token, TimeSpan? timeout = null)
+        HashSet<ProcessInventoryEntry> known, HashSet<ProcessInventoryEntry> owned, bool acceptExistingPid,
+        CancellationToken token, TimeSpan? timeout = null)
     {
         var timer = Stopwatch.StartNew();
         (int ProcessId, nint Handle) previous = default;
@@ -242,9 +307,10 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
             var processes = CodexProcessLocator.FindStoreCodexProcesses(snapshot);
             if (!recordedPid && processes.FirstOrDefault(p => p.ProcessId == startedPid) is { } launched)
             {
-                if (!before.Contains(launched))
+                var existed = before.Contains(launched);
+                if (acceptExistingPid || !existed) known.Add(launched);
+                if (!existed)
                 {
-                    known.Add(launched);
                     owned.Add(launched);
                 }
                 recordedPid = true;
@@ -363,6 +429,12 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
     private void Log(CodexLaunchRoute route, CodexLaunchStatus status, Stopwatch watch)
     {
         try { _logDatabase?.RecordLaunchAttempt(route, status, watch.ElapsedMilliseconds); }
+        catch (Microsoft.Data.Sqlite.SqliteException) { }
+    }
+
+    private void LogStop(string status, OperationResult result, Stopwatch watch)
+    {
+        try { _logDatabase?.RecordStopAttempt(status, result, watch.ElapsedMilliseconds); }
         catch (Microsoft.Data.Sqlite.SqliteException) { }
     }
 

@@ -156,6 +156,9 @@ public sealed partial class SqliteAppDatabase
         WriteOperationLog(name, result, DateTimeOffset.UtcNow);
     }
 
+    internal void RecordStopAttempt(string status, OperationResult result, long elapsedMs) =>
+        WriteOperationLog(FormattableString.Invariant($"codex.stop.{status}.{elapsedMs}ms"), result, DateTimeOffset.UtcNow);
+
     private void WriteOperationLog(string name, OperationResult result, DateTimeOffset at)
     {
         if (GetLogDays() == 0) return;
