@@ -11,6 +11,8 @@ public sealed record LanguageOption(AppLanguage Language, string DisplayName);
 
 public static class Localizer
 {
+    internal const string AppName = "Svichka";
+
     public static IReadOnlyList<LanguageOption> Options { get; } =
     [
         new(AppLanguage.Russian, "Русский"),
@@ -69,8 +71,8 @@ public static class Localizer
 
     private static readonly IReadOnlyDictionary<string, string> Russian = new Dictionary<string, string>
     {
-        ["app.title"] = "Аккаунты Codex",
-        ["app.subtitle"] = "переключатель аккаунтов",
+        ["app.title"] = AppName,
+        ["app.subtitle"] = "Аккаунты Codex",
         ["menu.main"] = "Меню",
         ["menu.instructions"] = "Инструкция",
         ["menu.limits"] = "Лимиты Codex",
@@ -147,7 +149,7 @@ public static class Localizer
         ["wizard.openCodex"] = "Открыть Codex",
         ["wizard.createProfile"] = "Создать профиль",
         ["instructions.title"] = "Инструкция",
-        ["instructions.header"] = "Как пользоваться переключателем",
+        ["instructions.header"] = $"Как пользоваться {AppName}",
         ["instructions.idea.title"] = "Главная идея",
         ["instructions.idea.text"] = "Программа помогает держать несколько входов Codex рядом. Проекты, чаты, настройки, MCP и инструменты остаются общими. Меняется только вход в аккаунт, который Codex использует сейчас.",
         ["instructions.add.title"] = "Добавить новый аккаунт",
@@ -159,7 +161,7 @@ public static class Localizer
         ["instructions.buttons.title"] = "Что делают основные кнопки",
         ["instructions.buttons.text"] = "«Добавить аккаунт» — открывает мастер добавления нового профиля и входа.\n«Перейти» — включает выбранный сохранённый профиль.\n«Сохранить вход» — запоминает текущий вход Codex в выбранную карточку.\n«Лимиты Codex» — показывает оставшиеся лимиты по всем сохранённым профилям.\n«Настройки» — темы, язык, добавление и удаление профилей.",
         ["instructions.service.title"] = "Меню «Сервис»",
-        ["instructions.service.text"] = "«Инвентаризация файлов» — делает безопасный список файлов Codex Home без содержимого токенов.\n«Создать бэкап входа» — сохраняет текущий вход перед ручными действиями.\n«Восстановить последний вход» — возвращает самый свежий сохранённый вход.\n«Настроить хранение auth.json» — включает файловое хранение входа, чтобы переключатель мог работать.",
+        ["instructions.service.text"] = $"«Инвентаризация файлов» — делает безопасный список файлов Codex Home без содержимого токенов.\n«Создать бэкап входа» — сохраняет текущий вход перед ручными действиями.\n«Восстановить последний вход» — возвращает самый свежий сохранённый вход.\n«Настроить хранение auth.json» — включает файловое хранение входа для работы {AppName}.",
         ["instructions.rule.title"] = "Важное правило",
         ["instructions.rule.text"] = "Когда записываете несколько аккаунтов, не выходите из Codex обычной кнопкой logout. Такой выход может отозвать сохранённый refresh token, и профиль перестанет открываться без повторного входа.",
         ["limits.title"] = "Лимиты Codex",
@@ -194,8 +196,8 @@ public static class Localizer
 
     private static readonly IReadOnlyDictionary<string, string> English = new Dictionary<string, string>
     {
-        ["app.title"] = "Codex Accounts",
-        ["app.subtitle"] = "account switcher",
+        ["app.title"] = AppName,
+        ["app.subtitle"] = "Codex Accounts",
         ["menu.main"] = "Menu",
         ["menu.instructions"] = "Guide",
         ["menu.limits"] = "Codex Limits",
@@ -272,7 +274,7 @@ public static class Localizer
         ["wizard.openCodex"] = "Open Codex",
         ["wizard.createProfile"] = "Create profile",
         ["instructions.title"] = "Guide",
-        ["instructions.header"] = "How to use the switcher",
+        ["instructions.header"] = $"How to use {AppName}",
         ["instructions.idea.title"] = "Main idea",
         ["instructions.idea.text"] = "The app keeps several Codex sign-ins side by side. Projects, chats, settings, MCP, and tools stay shared. Only the account sign-in currently used by Codex changes.",
         ["instructions.add.title"] = "Add a new account",
@@ -284,7 +286,7 @@ public static class Localizer
         ["instructions.buttons.title"] = "Main buttons",
         ["instructions.buttons.text"] = "\"Add account\" opens the wizard for a new profile and sign-in.\n\"Switch\" enables the selected saved profile.\n\"Save sign-in\" stores the current Codex sign-in in the selected card.\n\"Codex Limits\" shows remaining limits for all saved profiles.\n\"Settings\" controls themes, language, and profile management.",
         ["instructions.service.title"] = "Service menu",
-        ["instructions.service.text"] = "\"File inventory\" writes a safe list of Codex Home files without token contents.\n\"Back up sign-in\" saves the current sign-in before manual actions.\n\"Restore latest sign-in\" restores the most recent saved sign-in.\n\"Configure auth.json storage\" enables file-backed sign-in storage so the switcher can work.",
+        ["instructions.service.text"] = $"\"File inventory\" writes a safe list of Codex Home files without token contents.\n\"Back up sign-in\" saves the current sign-in before manual actions.\n\"Restore latest sign-in\" restores the most recent saved sign-in.\n\"Configure auth.json storage\" enables file-backed sign-in storage for {AppName}.",
         ["instructions.rule.title"] = "Important rule",
         ["instructions.rule.text"] = "When recording several accounts, do not use the normal logout button in Codex. Logout can revoke the saved refresh token, and the profile may stop opening without signing in again.",
         ["limits.title"] = "Codex Limits",
@@ -319,8 +321,8 @@ public static class Localizer
 
     private static readonly IReadOnlyDictionary<string, string> Chinese = new Dictionary<string, string>
     {
-        ["app.title"] = "Codex 账号",
-        ["app.subtitle"] = "账号切换器",
+        ["app.title"] = AppName,
+        ["app.subtitle"] = "Codex 账号",
         ["menu.main"] = "菜单",
         ["menu.instructions"] = "说明",
         ["menu.limits"] = "Codex 限额",
@@ -397,7 +399,7 @@ public static class Localizer
         ["wizard.openCodex"] = "打开 Codex",
         ["wizard.createProfile"] = "创建配置文件",
         ["instructions.title"] = "说明",
-        ["instructions.header"] = "如何使用切换器",
+        ["instructions.header"] = $"如何使用 {AppName}",
         ["instructions.idea.title"] = "基本思路",
         ["instructions.idea.text"] = "程序帮助你并排保存多个 Codex 登录。项目、聊天、设置、MCP 和工具保持共享。改变的只有 Codex 当前使用的账号登录。",
         ["instructions.add.title"] = "添加新账号",
@@ -409,7 +411,7 @@ public static class Localizer
         ["instructions.buttons.title"] = "主要按钮",
         ["instructions.buttons.text"] = "“添加账号”打开新配置文件和登录向导。\n“切换”启用选中的已保存配置文件。\n“保存登录”把当前 Codex 登录保存到选中的卡片。\n“Codex 限额”显示所有已保存配置文件的剩余额度。\n“设置”管理主题、语言、添加和删除配置文件。",
         ["instructions.service.title"] = "服务菜单",
-        ["instructions.service.text"] = "“文件清单”创建安全的 Codex Home 文件列表，不包含令牌内容。\n“备份登录”在手动操作前保存当前登录。\n“恢复最近登录”恢复最近保存的登录。\n“配置 auth.json 存储”启用文件登录存储，让切换器可以工作。",
+        ["instructions.service.text"] = $"“文件清单”创建安全的 Codex Home 文件列表，不包含令牌内容。\n“备份登录”在手动操作前保存当前登录。\n“恢复最近登录”恢复最近保存的登录。\n“配置 auth.json 存储”启用文件登录存储，供 {AppName} 使用。",
         ["instructions.rule.title"] = "重要规则",
         ["instructions.rule.text"] = "保存多个账号时，不要使用 Codex 的普通 logout 按钮。普通退出可能撤销保存的 refresh token，导致配置文件无法免登录打开。",
         ["limits.title"] = "Codex 限额",

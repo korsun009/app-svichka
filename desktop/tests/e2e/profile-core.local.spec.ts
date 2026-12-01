@@ -84,6 +84,8 @@ const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; downloads: st
       // Cold startup opens the window before the test backend finishes opening the new database.
       await expect(page.getByRole('heading', { name: 'Аккаунты Codex', exact: true })).toBeVisible({ timeout: 20_000 })
       await expect(page).toHaveURL(pathToFileURL(join(desktop, 'out', 'renderer', 'index.html')).href)
+      await expect(page).toHaveTitle('Svichka')
+      await expect(page.getByRole('img', { name: 'Svichka' })).toBeVisible()
       await expect(page.getByRole('heading', { name: 'Профилей пока нет', exact: true })).toBeVisible()
       await use({ app, page, root, home, authPath })
       expect(errors).toEqual([])
@@ -366,7 +368,7 @@ test('keeps switcher running after closing to tray and restores the same setting
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
   await expect.poll(() => app.windows().length).toBe(0)
-  await app.evaluate(({ app }) => { app.emit('second-instance', {}, ['Codex Account Switcher.exe'], '', {}) })
+  await app.evaluate(({ app }) => { app.emit('second-instance', {}, ['Svichka.exe'], '', {}) })
   const reopened = await app.firstWindow()
   await expect(button(reopened, 'Настройки')).toBeVisible()
   await button(reopened, 'Настройки').click()
@@ -380,10 +382,10 @@ test.describe('update from the normal app route', () => {
   test.use({ releaseFeed: true })
   test('pins an authenticated release without downloading until Update is clicked', async ({ fixture: { page, root }, downloads }) => {
     const notice = page.getByRole('region', { name: 'Уведомления' })
-    await expect(notice.getByText('Вышла новая версия Switcher 99.0.1')).toBeVisible()
+    await expect(notice.getByText('Вышла новая версия Svichka 99.0.1')).toBeVisible()
     await page.clock.install()
     await page.clock.fastForward(21_000)
-    await expect(notice.getByText('Вышла новая версия Switcher 99.0.1')).toBeVisible()
+    await expect(notice.getByText('Вышла новая версия Svichka 99.0.1')).toBeVisible()
     expect(downloads).toEqual([])
     await notice.getByRole('button', { name: 'Закрыть уведомление' }).click()
     await expect(notice).toHaveCount(0)
@@ -399,7 +401,7 @@ test.describe('update from the normal app route', () => {
 
 async function startTestReleaseFeed(root: string, downloads: string[]) {
   const version = '99.0.1'
-  const name = `Codex-Account-Switcher-${version}-x64-Portable.zip`
+  const name = `Svichka-${version}-x64-Portable.zip`
   const bytes = Buffer.from('local update transport only; never launched')
   const keys = generateKeyPairSync('ed25519')
   await writeFile(join(root, 'release-test-public.pem'), keys.publicKey.export({ type: 'spki', format: 'pem' }))

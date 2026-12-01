@@ -16,7 +16,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 if ([string]::IsNullOrWhiteSpace($AppExePath)) {
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
-    $AppExePath = Join-Path $repoRoot 'codex-account-switcher\bin\Release\net8.0-windows\win-x64\publish\CodexAccountSwitcher.exe'
+    $AppExePath = Join-Path $repoRoot 'codex-account-switcher\bin\Release\net8.0-windows\win-x64\publish\Svichka.Worker.exe'
 }
 
 if ([string]::IsNullOrWhiteSpace($CodexHome)) {
@@ -24,7 +24,7 @@ if ([string]::IsNullOrWhiteSpace($CodexHome)) {
 }
 
 if (-not (Test-Path -LiteralPath $AppExePath)) {
-    throw "CodexAccountSwitcher executable was not found: $AppExePath"
+    throw "Svichka worker executable was not found: $AppExePath"
 }
 
 $apiToken = [Environment]::GetEnvironmentVariable('CODEX_REMOTE_API_TOKEN', 'User')

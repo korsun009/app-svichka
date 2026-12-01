@@ -23,10 +23,12 @@ describe('Windows installer identity', () => {
     expect(installerArguments(selected, 'C:\\downloads\\installer.exe')).toBe('/S --updated /allusers /D=' + directory)
   })
 
-  it('requires the exact registered machine uninstaller and adds ACL and signature checks', () => {
-    const wrong = { ...nsis, uninstaller: 'C:\\foreign\\Uninstall Codex Account Switcher.exe' }
+  it.each(['Uninstall Svichka.exe', 'Uninstall Codex Account Switcher.exe'])('verifies registered machine uninstaller %s', file => {
+    const wrong = { ...nsis, uninstaller: 'C:\\foreign\\' + file }
     expect(() => assertMachineNsisTarget(identifyInstallation(executable, 'x64', [wrong]))).toThrow()
-    const correct = { ...nsis, uninstaller: directory + '\\Uninstall Codex Account Switcher.exe' }
+    const wrongName = { ...nsis, uninstaller: directory + '\\Uninstall Other.exe' }
+    expect(() => assertMachineNsisTarget(identifyInstallation(executable, 'x64', [wrongName]))).toThrow()
+    const correct = { ...nsis, uninstaller: directory + '\\' + file }
     const script = assertMachineNsisTarget(identifyInstallation(executable, 'x64', [correct]))
     expect(script).toContain('Get-Acl -LiteralPath')
     expect(script).toContain('Get-AuthenticodeSignature -LiteralPath')
@@ -92,6 +94,8 @@ describe('ownership of update files', () => {
   })
 
   it('refuses bogus owned path depths and does not erase an unowned session tree', async () => {
+    expect(ownedPortablePath('Svichka.exe')).toBe(true)
+    expect(ownedPortablePath('resources/backend/Svichka.Worker.exe')).toBe(true)
     for (const path of ['resources/backend/../../personal.json', 'resources/backend/user.json/extra',
       'resources/app.asar/nested/too/deep', 'resources//not-owned', 'locales/en.pak/extra', 'resources/backend/.json']) {
       expect(ownedPortablePath(path)).toBe(false)

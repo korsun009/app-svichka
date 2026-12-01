@@ -20,7 +20,7 @@ public sealed class DesktopBridgeProcessTests : IDisposable
         var database = new SqliteAppDatabase(Path.Combine(dataDirectory, "switcher.db"));
         database.SetSelectedCodexHome(codexHome);
 
-        var executable = Path.Combine(AppContext.BaseDirectory, "CodexAccountSwitcher.exe");
+        var executable = Path.Combine(AppContext.BaseDirectory, "Svichka.Worker.exe");
         Assert.True(File.Exists(executable), $"Backend executable missing: {executable}");
         var migratedPath = Path.Combine(dataDirectory, "switcher-v3.db");
         await RunMigrationProcessAsync(executable, dataDirectory);

@@ -17,6 +17,10 @@ describe('window security', () => {
     expect(createWindowOptions('C:\\app\\preload.js', '#f3f5f2').backgroundColor).toBe('#f3f5f2')
   })
 
+  it('uses the product name for the native window', () => {
+    expect(createWindowOptions('C:\\app\\preload.js').title).toBe('Svichka')
+  })
+
   it('accepts only the exact renderer entry and ignores hash routing', () => {
     expect(isTrustedSender('file:///C:/app/renderer/index.html#accounts', 'file:///C:/app/renderer/index.html')).toBe(true)
     expect(isTrustedSender('file:///C:/app/renderer/other.html', 'file:///C:/app/renderer/index.html')).toBe(false)

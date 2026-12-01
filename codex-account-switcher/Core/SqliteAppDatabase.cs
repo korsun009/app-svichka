@@ -264,7 +264,7 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         if (version == SchemaVersion && HasContinuationOwner(connection, transaction) &&
             HasCompatibilityTables(connection, transaction)) return;
         if (version > SchemaVersion)
-            throw new InvalidDataException("База данных создана более новой версией Codex Account Switcher.");
+            throw new InvalidDataException("База данных создана более новой версией Svichka.");
 
         using var command = connection.CreateCommand();
         command.Transaction = transaction;

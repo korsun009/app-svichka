@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isBackendCommand, type BackendCommand, type TransferCommand, type BridgeRequest, type BridgeResponse } from '../shared/contracts'
 import { backendCommandTimeout } from '../shared/timeouts'
+import { WORKER_EXECUTABLE } from '../shared/branding'
 
 type InternalCommand = 'getWorkerConfiguration' | 'exportLogs' | 'getDesktopState' | 'prepareDesktopShutdown'
   | 'importCodexCompatibility' | 'getDismissedRelease' | 'dismissRelease' | 'getReleaseOffer' | 'saveReleaseOffer'
@@ -167,6 +168,6 @@ export class BackendClient {
     if (!app.isPackaged && override) {
       return override
     }
-    return join(process.resourcesPath, 'backend', 'CodexAccountSwitcher.exe')
+    return join(process.resourcesPath, 'backend', WORKER_EXECUTABLE)
   }
 }

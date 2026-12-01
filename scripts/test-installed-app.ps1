@@ -19,6 +19,18 @@ if (Test-Path -LiteralPath $target) {
     throw "InstallDirectory already exists: $target"
 }
 
+$installerId = '46496e38-c773-566c-b0c4-a8505306ddae'
+foreach ($hive in 'HKCU:', 'HKLM:') {
+    foreach ($branch in 'Software', 'Software\WOW6432Node') {
+        foreach ($key in $installerId, "{$installerId}") {
+            $path = Join-Path $hive "$branch\Microsoft\Windows\CurrentVersion\Uninstall\$key"
+            if (Test-Path -LiteralPath $path) {
+                throw 'An existing installation shares the NSIS identity. Use an isolated Windows test environment.'
+            }
+        }
+    }
+}
+
 $testId = [guid]::NewGuid().ToString("N")
 $userData = Join-Path $safeRoot "cas-e2e-userdata-$testId"
 $backendData = Join-Path $safeRoot "cas-e2e-backend-$testId"
@@ -38,9 +50,9 @@ try {
     $install = Start-Process -FilePath $installer -ArgumentList @("/S", "/D=$target") -PassThru -Wait -WindowStyle Hidden
     if ($install.ExitCode -ne 0) { throw "Installer failed with exit code $($install.ExitCode)." }
 
-    $application = Join-Path $target "Codex Account Switcher.exe"
-    $backend = Join-Path $target "resources\backend\CodexAccountSwitcher.exe"
-    $uninstaller = Join-Path $target "Uninstall Codex Account Switcher.exe"
+    $application = Join-Path $target "Svichka.exe"
+    $backend = Join-Path $target "resources\backend\Svichka.Worker.exe"
+    $uninstaller = Join-Path $target "Uninstall Svichka.exe"
     foreach ($required in @($application, $backend, $uninstaller)) {
         if (-not (Test-Path -LiteralPath $required)) { throw "Installed file is missing: $required" }
     }
@@ -122,7 +134,7 @@ try {
     Get-CimInstance Win32_Process |
         Where-Object { $_.ExecutablePath -like "$target\*" } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    $remainingUninstaller = Join-Path $target "Uninstall Codex Account Switcher.exe"
+    $remainingUninstaller = Join-Path $target "Uninstall Svichka.exe"
     if (Test-Path -LiteralPath $remainingUninstaller) {
         $cleanup = Start-Process -FilePath $remainingUninstaller -ArgumentList "/S" -PassThru -Wait -WindowStyle Hidden
         if ($cleanup.ExitCode -ne 0) { Write-Warning "Cleanup uninstaller returned $($cleanup.ExitCode)." }

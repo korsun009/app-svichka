@@ -1,4 +1,5 @@
 import { dialog, Menu, Tray, type MenuItemConstructorOptions, type NativeImage } from 'electron'
+import { APP_NAME } from '../shared/branding'
 import type { BootstrapData, ProfileSummary, RuntimeSummary, SwitchStatus, UpdateState, WindowBehavior } from '../shared/contracts'
 import { createTranslator, type Translator } from '../renderer/src/locales/i18n'
 import type { BackendClient } from './backend-client'
@@ -124,7 +125,7 @@ export class DesktopTray {
     ])
     if (signature === this.signature) return
     this.signature = signature
-    this.tray.setToolTip('Codex Account Switcher')
+    this.tray.setToolTip(APP_NAME)
     this.tray.setContextMenu(Menu.buildFromTemplate(
       trayMenu(this.state, update, this.switching, t, this.actions, profile => void this.switchProfile(profile))
     ))
@@ -142,7 +143,7 @@ export class DesktopTray {
       if (!latest || !state || !canSwitchFromTray(state, latest) || this.stopped) return
       const choice = await dialog.showMessageBox({
         type: 'question',
-        title: 'Codex Account Switcher',
+        title: APP_NAME,
         message: t('preferences.traySwitchConfirm', { name: latest.displayName }),
         buttons: [t('common.cancel'), t('accounts.switch')],
         defaultId: 0,
@@ -165,7 +166,7 @@ export class DesktopTray {
         if (phase === 'failed') throw new Error()
         if (phase === 'complete' || phase === 'incomplete' || phase === 'replaced') {
           if (!this.stopped) this.tray.displayBalloon({
-            title: 'Codex Account Switcher',
+            title: APP_NAME,
             content: phase === 'complete' ? t('profiles.switched', { name: latest.displayName })
               : phase === 'replaced' ? t('notifications.replaced', { name: latest.displayName })
                 : t('profiles.continuationIncomplete')
@@ -176,7 +177,7 @@ export class DesktopTray {
       }
     } catch {
       if (!this.stopped) this.tray.displayBalloon({
-        title: 'Codex Account Switcher', content: t('notifications.failed', { name: profile.displayName })
+        title: APP_NAME, content: t('notifications.failed', { name: profile.displayName })
       })
     } finally {
       this.switching = false

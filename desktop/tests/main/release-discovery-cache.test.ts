@@ -8,7 +8,7 @@ import type { Installation } from '../../src/main/windows-installation'
 
 function setup() {
   const target: Installation = { kind: 'nsis', arch: 'x64', scope: 'user',
-    directory: 'C:/Test/Switcher', executable: 'C:/Test/Switcher/Codex Account Switcher.exe' }
+    directory: 'C:/Test/Switcher', executable: 'C:/Test/Switcher/Svichka.exe' }
   const version = '3.1.1'
   const asset = { name: assetName(version, target), kind: target.kind, arch: target.arch, size: 100, sha256: 'a'.repeat(64) }
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')

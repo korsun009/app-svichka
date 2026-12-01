@@ -1,13 +1,15 @@
 # Codex Remote API
 
-Codex Account Switcher can run a small local HTTP API for remote control scenarios.
+Svichka can run a small local HTTP API for remote control scenarios.
 The API is optional. The normal desktop app still starts without it.
 
 Start API mode with:
 
 ```powershell
-CodexAccountSwitcher.exe --remote-api
+.\Svichka.Worker.exe --remote-api
 ```
+
+In the desktop package the worker is in `resources\backend`. An existing `CodexStartRemoteApi` task uses an explicit path to the old worker. To move that separate API service, run `scripts/windows/install-remote-api-task.ps1` with the full path to `Svichka.Worker.exe` and the existing API settings, then restart the task.
 
 ## Safety Boundaries
 

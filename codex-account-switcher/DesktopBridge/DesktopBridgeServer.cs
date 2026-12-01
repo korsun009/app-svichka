@@ -174,7 +174,7 @@ public sealed partial class DesktopBridgeServer
             case "dismissRelease": return new
             {
                 version = _database.DismissRelease(OptionalString(payload, "version") ??
-                    throw new ArgumentException("Switcher release version is required."))
+                    throw new ArgumentException($"{Localizer.AppName} release version is required."))
             };
             case "getApiStatus": return await ManagedRemoteApi.ReadStatusAsync(_database, cancellationToken);
             case "listApiKeys": return _database.ListApiKeys();

@@ -33,7 +33,7 @@ function usableMap(bytes, size) {
 const artifacts = []
 for (const arch of ['x64', 'ia32']) {
   for (const [kind, suffix] of [['nsis', 'Setup.exe'], ['msi', 'Setup.msi'], ['portable', 'Portable.zip']]) {
-    const file = join(releaseDirectory, `Codex-Account-Switcher-${version}-${arch}-${suffix}`)
+    const file = join(releaseDirectory, `Svichka-${version}-${arch}-${suffix}`)
     const map = file + '.range.blockmap'
     const artifact = { kind, arch, ...await metadata(file) }
     try {

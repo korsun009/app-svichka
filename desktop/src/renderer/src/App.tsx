@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Cable, CircleGauge, ExternalLink, FolderOpen, Settings, UsersRound } from 'lucide-react'
+import { APP_NAME } from '../../shared/branding'
 import type { BootstrapData, ProfileLimits, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
 import { ApiPage } from './ApiPage'
 import { BackupsPage } from './BackupsPage'
@@ -136,8 +137,8 @@ export default function App() {
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="brand">
-        <div className="brand__mark"><img src={logoUrl} alt={t('brand.logoAlt')} /></div>
-        <div className="brand__text"><strong>Codex</strong><span>Account Switcher</span></div>
+        <div className="brand__mark"><img src={logoUrl} alt={APP_NAME} /></div>
+        <div className="brand__text"><strong>{APP_NAME}</strong><span>{t('accounts.title')}</span></div>
       </div>
       <nav aria-label={t('nav.ariaLabel')}>
         {navigation.map(({ id, label, icon: Icon }) => <button key={id}

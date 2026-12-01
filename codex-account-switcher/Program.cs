@@ -87,7 +87,7 @@ internal static class Program
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Debug.WriteLine("Unable to complete scheduled cleanup of Switcher logs.");
+                Debug.WriteLine($"Unable to complete scheduled cleanup of {Localizer.AppName} logs.");
             }
         }
     }

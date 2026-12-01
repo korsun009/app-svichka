@@ -33,7 +33,8 @@ export function compareVersions(a: string, b: string): number {
 
 export function assetName(version: string, { kind, arch }: InstallationTarget): string {
   const suffix = kind === 'portable' ? 'Portable.zip' : kind === 'msi' ? 'Setup.msi' : 'Setup.exe'
-  return `Codex-Account-Switcher-${version}-${arch}-${suffix}`
+  const prefix = compareVersions(version, '3.1.2') < 0 ? 'Codex-Account-Switcher' : 'Svichka'
+  return `${prefix}-${version}-${arch}-${suffix}`
 }
 
 function object(value: unknown): Record<string, unknown> {

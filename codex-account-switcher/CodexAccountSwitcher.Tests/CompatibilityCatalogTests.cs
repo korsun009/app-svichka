@@ -157,8 +157,15 @@ public sealed class CompatibilityCatalogTests : IDisposable
         var missing = await Request(server, "getDismissedRelease");
         Assert.True(missing.Ok, missing.Error);
         Assert.Null(missing.Data);
+        var emptyDismissal = await Request(server, "dismissRelease");
+        Assert.False(emptyDismissal.Ok);
+        Assert.Equal("Svichka release version is required.", emptyDismissal.Error);
         foreach (var bad in new[] { "v3.2.0", "3.2", "03.2.0", "3.2.0-beta", " 3.2.0" })
-            Assert.False((await Request(server, "dismissRelease", new { version = bad })).Ok);
+        {
+            var invalidDismissal = await Request(server, "dismissRelease", new { version = bad });
+            Assert.False(invalidDismissal.Ok);
+            Assert.Equal("Invalid Svichka release version.", invalidDismissal.Error);
+        }
         Assert.True((await Request(server, "dismissRelease", new { version = "3.10.0" })).Ok);
         Assert.True((await Request(server, "dismissRelease", new { version = "3.9.2" })).Ok);
         server = new DesktopBridgeServer(new SqliteAppDatabase(DatabasePath));
@@ -174,7 +181,12 @@ public sealed class CompatibilityCatalogTests : IDisposable
         var saved = await Request(server, "saveReleaseOffer", new { offer });
         Assert.True(saved.Ok, saved.Error);
         Assert.False((await Request(server, "saveReleaseOffer", new { offer = "[" })).Ok);
-        Assert.False((await Request(server, "saveReleaseOffer", new { offer = "{}".PadRight(100_000) })).Ok);
+        var invalidOffer = await Request(server, "saveReleaseOffer", new { offer = "[]" });
+        Assert.False(invalidOffer.Ok);
+        Assert.Equal("Invalid Svichka release offer.", invalidOffer.Error);
+        var tooLong = await Request(server, "saveReleaseOffer", new { offer = "{}".PadRight(100_000) });
+        Assert.False(tooLong.Ok);
+        Assert.Equal("Svichka release offer exceeds storage limit.", tooLong.Error);
 
         server = new DesktopBridgeServer(new SqliteAppDatabase(DatabasePath));
         Assert.Equal(offer, (await Request(server, "getReleaseOffer")).Data);

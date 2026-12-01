@@ -1,23 +1,23 @@
-# Windows Codex Account Switcher
+# Windows Svichka
 
 [Main README](../../README.md) | [Русский](../ru/README.md) | [English](../en/README.md)
 
-Codex Account Switcher 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI Codex 账号、查看 5 小时和每周限额，并可通过 Telegram 远程控制。切换配置文件时会保留本地项目、聊天归属和侧边栏分组。
+Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI Codex 账号、查看 5 小时和每周限额，并可通过 Telegram 远程控制。切换配置文件时会保留本地项目、聊天归属和侧边栏分组。
 
 开发者为 **`korsyn.<div>`**。应用采用 [MIT 许可证](../../LICENSE)。 [korsyn.net](https://korsyn.net/)
 
-## 下载 3.1.1
+## 下载 3.1.2
 
-请从 [GitHub Releases](https://github.com/korsun009/codex-account-switcher/releases/latest) 下载，并使用 `SHA256SUMS.txt` 验证文件。
+请从 [GitHub Releases](https://github.com/korsun009/app-codex-account-switcher/releases/latest) 下载，并使用 `SHA256SUMS.txt` 验证文件。
 
 | Windows | 通用 EXE 安装包 | 架构安装包 | MSI | 便携版 |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.msi` | `Codex-Account-Switcher-3.1.1-x64-Portable.zip` |
-| 10 x86 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.msi` | `Codex-Account-Switcher-3.1.1-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-x64-Setup.exe` | `Svichka-3.1.2-x64-Setup.msi` | `Svichka-3.1.2-x64-Portable.zip` |
+| 10 x86 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-ia32-Setup.exe` | `Svichka-3.1.2-ia32-Setup.msi` | `Svichka-3.1.2-ia32-Portable.zip` |
 
 `ia32` 表示 32 位 x86 Windows。构建包已包含运行环境。不支持 macOS、Linux、Windows 8 和 8.1。
 
-> 3.1.1 使用开发者自签名的 Authenticode 证书。Windows 可能显示信任或 SmartScreen 警告。从 2.3.1 或 2.3.2 升级时，请关闭 Switcher，下载与原安装类型一致的软件包并手动更新。
+> 更新到 Svichka 前请关闭应用，使用与现有安装类型和范围相同的安装包。便携版请解压到独立目录并打开 Svichka.exe。更新后原有的账号配置仍然可用。
 
 ## 主要功能
 
@@ -41,7 +41,7 @@ Codex Account Switcher 是一款开源 Windows 桌面应用，用于安全切换
 
 欢迎社区翻译。Fork 本仓库，编辑 [`desktop/src/renderer/src/locales/translations.json`](../../desktop/src/renderer/src/locales/translations.json)，保持所有 key 和 `{{placeholders}}` 一致，运行验证，然后提交 pull request。详细说明见 [TRANSLATIONS.md](../TRANSLATIONS.md)。
 
-构建和贡献说明见 [Main README](../../README.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md) 和 [3.1.1 release notes](../RELEASE_NOTES_3.1.1.md)。
+构建和贡献说明见 [Main README](../../README.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md) 和 [3.1.2 release notes](../RELEASE_NOTES_3.1.2.md)。
 
 ## 加密配置文件传输
 

@@ -1,4 +1,5 @@
 import type { BrowserWindowConstructorOptions } from 'electron'
+import { APP_NAME } from '../shared/branding'
 
 export function createWindowOptions(preloadPath: string, backgroundColor = '#0d0f0e'): BrowserWindowConstructorOptions {
   return {
@@ -9,7 +10,7 @@ export function createWindowOptions(preloadPath: string, backgroundColor = '#0d0
     show: false,
     autoHideMenuBar: true,
     backgroundColor,
-    title: 'Codex Account Switcher',
+    title: APP_NAME,
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,

@@ -46,6 +46,7 @@ internal sealed class SwitchRecovery : IAsyncDisposable
         }
     }
 
+    // Keep recovery signaling compatible with workers from earlier releases.
     private static string EventName(SqliteAppDatabase database) => @"Local\CodexAccountSwitcher.Recovery."
         + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(database.DatabasePath.ToUpperInvariant())));
 

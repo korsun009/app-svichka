@@ -1,23 +1,23 @@
-# Codex Account Switcher для Windows
+# Svichka для Windows
 
 [Главная](../../README.md) | [English](../en/README.md) | [中文](../zh/README.md)
 
-Codex Account Switcher — открытая Windows-программа для безопасного переключения нескольких аккаунтов OpenAI Codex, просмотра пятичасовых и недельных лимитов и удалённого управления через Telegram. При переключении профиля сохраняются локальные проекты, привязки чатов и разделы боковой панели.
+Svichka — открытая Windows-программа для безопасного переключения нескольких аккаунтов OpenAI Codex, просмотра пятичасовых и недельных лимитов и удалённого управления через Telegram. При переключении профиля сохраняются локальные проекты, привязки чатов и разделы боковой панели.
 
 Разработчик — **`korsyn.<div>`**. Приложение распространяется по [лицензии MIT](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-## Скачать 3.1.1
+## Скачать 3.1.2
 
-Файлы находятся в [GitHub Releases](https://github.com/korsun009/codex-account-switcher/releases/latest). Проверяйте их по `SHA256SUMS.txt`.
+Файлы находятся в [GitHub Releases](https://github.com/korsun009/app-codex-account-switcher/releases/latest). Проверяйте их по `SHA256SUMS.txt`.
 
 | Windows | Универсальный EXE | Установщик архитектуры | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.msi` | `Codex-Account-Switcher-3.1.1-x64-Portable.zip` |
-| 10 x86 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.msi` | `Codex-Account-Switcher-3.1.1-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-x64-Setup.exe` | `Svichka-3.1.2-x64-Setup.msi` | `Svichka-3.1.2-x64-Portable.zip` |
+| 10 x86 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-ia32-Setup.exe` | `Svichka-3.1.2-ia32-Setup.msi` | `Svichka-3.1.2-ia32-Portable.zip` |
 
 `ia32` означает 32-битную x86-сборку. .NET отдельно устанавливать не нужно. macOS, Linux, Windows 8 и 8.1 не поддерживаются.
 
-> Версия 3.1.1 подписана самоподписанным сертификатом разработчика. Windows может показать предупреждение. Переход с 2.3.1 и 2.3.2 выполняется вручную с сохранением типа установки. [Как обновиться](../UPDATES_3.1.md) · [Что нового](../RELEASE_NOTES_3.1.1.md)
+> Для перехода на Svichka закрой приложение и запусти установщик того же типа и с той же областью установки. Portable-архив распакуй в отдельную папку и открой Svichka.exe. Сохранённые профили будут доступны после обновления.
 
 ## Возможности
 
@@ -67,7 +67,7 @@ Pop-Location
 pwsh -File .\scripts\build-release.ps1
 ```
 
-См. [изменения 3.1.1](../RELEASE_NOTES_3.1.1.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
+См. [изменения 3.1.2](../RELEASE_NOTES_3.1.2.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
 
 ## Экспорт и импорт профилей
 

@@ -2,9 +2,13 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { win32 } from 'node:path'
 import { validVersion, type InstallationTarget } from './update-manifest'
+import { APP_EXECUTABLE } from '../shared/branding'
 
 const execute = promisify(execFile)
-export const executableName = 'Codex Account Switcher.exe'
+export const executableName = APP_EXECUTABLE
+const legacyExecutable = 'Codex Account Switcher.exe'
+const uninstallerName = 'Uninstall ' + executableName
+const legacyUninstaller = 'Uninstall ' + legacyExecutable
 export const nsisProduct = '46496e38-c773-566c-b0c4-a8505306ddae'
 export const electronMsiUpgradeCode = '{4E461122-A598-5797-8884-96D6C5654847}'
 const legacyMsiUpgradeCodes = ['{43ACA8E6-AFE3-484D-952B-C548B82E097F}', '{6406A026-015F-4404-A010-9ADB294E6178}']
@@ -141,7 +145,7 @@ export async function getRegistrations(): Promise<RegistryEntry[]> {
         while ($record = $view.Fetch()) {
           if ($record.StringData(1) -eq $component) {
             $path = [string]$installer.ComponentPath($product, $record.StringData(2))
-            if ($path -and [IO.Path]::GetFileName($path) -ieq 'Codex Account Switcher.exe') { return [IO.Path]::GetDirectoryName($path) }
+            if ($path -and [IO.Path]::GetFileName($path) -iin @('${executableName}', '${legacyExecutable}')) { return [IO.Path]::GetDirectoryName($path) }
             break
           }
         }
@@ -163,14 +167,14 @@ export async function getRegistrations(): Promise<RegistryEntry[]> {
               $name = [string]$key.GetValue('DisplayName')
               $nsis = $keyName.Trim('{}') -eq '${nsisProduct}'
               $msi = $key.GetValue('WindowsInstaller') -eq 1 -and $keyName -match '^\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$'
-              if (!$nsis -and (!$msi -or (!$productCodes.ContainsKey($keyName) -and $name -notmatch '^Codex Account Switcher( [0-9].*)?$'))) { continue }
+              if (!$nsis -and (!$msi -or (!$productCodes.ContainsKey($keyName) -and $name -notmatch '^(Svichka|Codex Account Switcher)( [0-9].*)?$'))) { continue }
               $location = [string]$key.GetValue('InstallLocation')
               if ($msi -and !$location) { $location = Read-InstallationPath $keyName }
               $uninstallerPath = $null
               if ($nsis) {
                 $uninstaller = [string]$key.GetValue('UninstallString')
                 if ($uninstaller -match '^"([^"]+)"(?: /(?:allusers|currentuser))?$' -and
-                    [IO.Path]::GetFileName($Matches[1]) -ieq 'Uninstall Codex Account Switcher.exe') {
+                    [IO.Path]::GetFileName($Matches[1]) -iin @('${uninstallerName}', '${legacyUninstaller}')) {
                   $uninstallerPath = $Matches[1]
                   if (!$location) { $location = [IO.Path]::GetDirectoryName($uninstallerPath) }
                 }
@@ -279,7 +283,8 @@ export function machineNsisTargetProbe(installation: Installation): string {
     return 'function Assert-SwitcherNsisTarget([switch]$Recovering) {}'
   }
   const uninstaller = installation.registration?.uninstaller
-  if (!uninstaller || !drivePath(uninstaller) || !same(uninstaller, win32.join(installation.directory, 'Uninstall Codex Account Switcher.exe'))) {
+  if (!uninstaller || !drivePath(uninstaller) ||
+      ![uninstallerName, legacyUninstaller].some(name => same(uninstaller, win32.join(installation.directory, name)))) {
     throw new Error('Cannot verify the registered machine uninstaller')
   }
   // A machine NSIS upgrade may run its registered uninstaller with elevation.

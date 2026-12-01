@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { compareVersions, MANIFEST_NAME, validVersion, verifyUpdateManifest, type Asset, type InstallationTarget, type UpdateAsset, type SignedManifest } from './update-manifest'
 import { readBlockMap, readBounded, reconstruct, verifyFile, type Baseline, type TransferProgress, type UpdateRequest } from './update-differential'
 
-const repository = 'korsun009/codex-account-switcher'
+const repository = 'korsun009/app-codex-account-switcher'
 export const releasePage = `https://github.com/${repository}/releases`
 export const compatibilityUrl = `https://raw.githubusercontent.com/${repository}/main/codex-compatibility.json`
 const latestUrl = `https://api.github.com/repos/${repository}/releases/latest`
@@ -30,7 +30,7 @@ export function createUpdateRequest(fetcher: typeof fetch = fetch, timeoutMs = 4
         throw new Error('Untrusted update destination')
       }
       const response = await fetcher(target, {
-        headers: { 'user-agent': 'Codex-Account-Switcher', ...Object.fromEntries(new Headers(headers)) },
+        headers: { 'user-agent': 'Svichka', ...Object.fromEntries(new Headers(headers)) },
         redirect: 'manual', signal
       })
       if (![301, 302, 303, 307, 308].includes(response.status)) return response

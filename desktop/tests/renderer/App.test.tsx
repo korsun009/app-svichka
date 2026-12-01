@@ -56,15 +56,19 @@ const active: ProfileSummary = { name: 'existing', displayName: 'Fixture', activ
 
 describe('App', () => {
   it.each([
-    { language: 'ru', settings: 'Настройки', about: 'О приложении' },
-    { language: 'en', settings: 'Settings', about: 'About' },
-    { language: 'zh', settings: '设置', about: '关于' }
-  ] as const)('shows the same publisher in $language settings', async ({ language, settings, about }) => {
+    { language: 'ru', settings: 'Настройки', about: 'О приложении', maintenance: 'Обслуживание' },
+    { language: 'en', settings: 'Settings', about: 'About', maintenance: 'Maintenance' },
+    { language: 'zh', settings: '设置', about: '关于', maintenance: '维护' }
+  ] as const)('uses the same product and publisher names in $language', async ({ language, settings, about, maintenance }) => {
     setup(undefined, { ...bootstrap, settings: { ...bootstrap.settings, language } })
     await clickNav(settings)
+    expect(screen.getByText('Svichka', { exact: true })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'Svichka' })).toBeVisible()
     expect(screen.getByRole('heading', { name: about })).toBeVisible()
     expect(screen.getByText('korsyn.<div>')).toBeVisible()
     expect(screen.getByText('korsyn.net')).toBeVisible()
+    selectTab(maintenance)
+    expect(within(screen.getByRole('main')).getByText('Svichka', { exact: true })).toBeVisible()
   })
 
   it('defaults to live chat monitoring and keeps sending continuation opt-in', async () => {
@@ -240,7 +244,7 @@ describe('App', () => {
   it('shows the supplied program logo', async () => {
     setup()
     await screen.findByText('Профилей пока нет')
-    const logo = screen.getByRole('img', { name: 'Codex Account Switcher' })
+    const logo = screen.getByRole('img', { name: 'Svichka' })
     expect(logo).toHaveAttribute('src', expect.stringMatching(/logo/i))
   })
 

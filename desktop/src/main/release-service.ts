@@ -21,6 +21,7 @@ import { ReleaseNetworkWorker } from './release-network'
 import { createReleaseDiscoveryCache } from './release-discovery-cache'
 import type { BackendClient } from './backend-client'
 import { createFixtureReleaseManager } from './update-test-fixture'
+import { WORKER_EXECUTABLE } from '../shared/branding'
 
 const validToken = (token: string | undefined): token is string => Boolean(token && /^[a-f0-9]{32}$/.test(token))
 const token = () => randomUUID().replaceAll('-', '')
@@ -269,15 +270,15 @@ async function rememberBaseline(request: Request, download: Awaited<ReturnType<t
 }
 
 const messages = {
-  ru: { title: 'Обновление Switcher', preparing: 'Подготавливаем обновление…', downloading: 'Загружаем установщик', differential: 'Загружаем только изменения',
+  ru: { title: 'Обновление Svichka', preparing: 'Подготавливаем обновление…', downloading: 'Загружаем установщик', differential: 'Загружаем только изменения',
     installing: 'Устанавливаем обновление…', opening: 'Проверяем запуск новой версии…', uac: 'Windows не разрешила установить обновление. Повторить запрос?',
-    retry: 'Повторить', cancel: 'Отмена', failed: 'Обновить Switcher не удалось.', recovered: 'Открываем прежнюю версию.' },
-  en: { title: 'Switcher update', preparing: 'Preparing the update…', downloading: 'Downloading the full package', differential: 'Downloading changed blocks',
+    retry: 'Повторить', cancel: 'Отмена', failed: 'Обновить Svichka не удалось.', recovered: 'Открываем прежнюю версию.' },
+  en: { title: 'Svichka update', preparing: 'Preparing the update…', downloading: 'Downloading the full package', differential: 'Downloading changed blocks',
     installing: 'Installing the update…', opening: 'Checking that the new version opens…', uac: 'Windows did not approve installation. Ask again?',
-    retry: 'Try again', cancel: 'Cancel', failed: 'Switcher could not update.', recovered: 'Reopening the previous version.' },
-  zh: { title: 'Switcher 更新', preparing: '正在准备更新…', downloading: '正在下载完整安装包', differential: '仅下载更改的部分',
+    retry: 'Try again', cancel: 'Cancel', failed: 'Svichka could not update.', recovered: 'Reopening the previous version.' },
+  zh: { title: 'Svichka 更新', preparing: '正在准备更新…', downloading: '正在下载完整安装包', differential: '仅下载更改的部分',
     installing: '正在安装更新…', opening: '正在检查新版本能否启动…', uac: 'Windows 未授权安装。是否重试？',
-    retry: '重试', cancel: '取消', failed: 'Switcher 更新失败。', recovered: '正在打开原有版本。' }
+    retry: '重试', cancel: '取消', failed: 'Svichka 更新失败。', recovered: '正在打开原有版本。' }
 }
 
 async function updateWindow(version: string) {
@@ -634,7 +635,7 @@ async function runHelper(id: string) {
       await invokeWindows(
         'Expand-Archive -LiteralPath ' + psQuote(downloaded.destination) + ' -DestinationPath ' + psQuote(incoming), 300_000)
       await verifyWindowsExecutable(join(incoming, executableName))
-      await verifyWindowsExecutable(join(incoming, 'resources', 'backend', 'CodexAccountSwitcher.exe'))
+      await verifyWindowsExecutable(join(incoming, 'resources', 'backend', WORKER_EXECUTABLE))
       await marker(folder, 'installation-started')
       rollbackFiles = await replacePortableFiles(installation.directory, incoming, join(folder, 'old'))
     } else {

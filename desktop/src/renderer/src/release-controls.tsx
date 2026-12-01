@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { APP_NAME } from '../../shared/branding'
 import type { UpdateState } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
 import type { useNotifications } from './Notifications'
@@ -70,7 +71,7 @@ export function UpdateSettingsRow({ t, disabled, release: { state, busy, failed,
   else if (available) description = t('settings.updateAvailable', { version: state.availableVersion ?? '' })
   else if (state.phase === 'up-to-date') description = t('settings.updateCurrent', { version: state.currentVersion })
   else description = t('settings.updateIdle', { version: state.currentVersion })
-  return <SettingRow title={'Codex Account Switcher'} description={description}>
+  return <SettingRow title={APP_NAME} description={description}>
     <button className={'button' + (available ? ' button--primary' : '')}
       disabled={disabled || busy || !state?.supported || state.phase === 'checking' || state.phase === 'handing-off'}
       onClick={() => void perform(available ? 'start' : 'check')}>

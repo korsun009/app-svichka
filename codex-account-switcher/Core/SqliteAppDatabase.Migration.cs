@@ -7,18 +7,21 @@ public sealed partial class SqliteAppDatabase
 {
     private const string OldDataFile = "switcher.db";
     private const string CurrentDataFile = "switcher-v3.db";
+    private const string DataDirectoryOverride = "CODEX_SWITCHER_DATA_DIR";
 
-    public static SqliteAppDatabase CreateDefault()
+    public static SqliteAppDatabase CreateDefault() => CreateDefault(Environment.GetEnvironmentVariable(DataDirectoryOverride));
+
+    internal static SqliteAppDatabase CreateDefault(string? overrideDirectory, string? roamingAppData = null)
     {
-        var directory = ResolveDataDirectory();
+        var directory = ResolveDataDirectory(overrideDirectory, roamingAppData);
         var path = Path.Combine(directory, CurrentDataFile);
         if (!DataFileIsPresent(path)) MigrateData(directory);
         if (new FileInfo(path).Length < 100)
-            throw new InvalidDataException("База Codex Account Switcher повреждена.");
+            throw new InvalidDataException("База данных Svichka повреждена.");
         return new SqliteAppDatabase(path);
     }
 
-    public static void MigrateDefaultData() => MigrateData(ResolveDataDirectory());
+    public static void MigrateDefaultData() => MigrateData(ResolveDataDirectory(Environment.GetEnvironmentVariable(DataDirectoryOverride)));
 
     internal static void MigrateData(string directory, string? discoveredHome = null)
     {
@@ -40,7 +43,7 @@ public sealed partial class SqliteAppDatabase
             DeleteStagingFiles(staging);
             if (DataFileIsPresent(source)) CopyLegacyDatabase(source, staging);
             else if (DataFileIsPresent(source + "-wal") || DataFileIsPresent(source + "-journal"))
-                throw new InvalidDataException("Требуется основной файл прежней базы Codex Account Switcher.");
+                throw new InvalidDataException("Требуется основной файл прежней базы данных Svichka.");
 
             var database = new SqliteAppDatabase(staging);
             var selectedHome = database.GetSelectedCodexHome() ?? discoveredHome ?? CodexHomeLocator.FindCodexHome();
@@ -59,7 +62,7 @@ public sealed partial class SqliteAppDatabase
     private static void CopyLegacyDatabase(string source, string staging)
     {
         if (new FileInfo(source).Length < 100)
-            throw new InvalidDataException("Старая база Codex Account Switcher повреждена.");
+            throw new InvalidDataException("Старая база данных Svichka повреждена.");
 
         try
         {
@@ -77,11 +80,11 @@ public sealed partial class SqliteAppDatabase
                     where type = 'table' and name in ('Settings', 'Profiles', 'ProfileSets', 'RemoteConnections'));
                 """;
             if (Convert.ToInt32(command.ExecuteScalar()) == 0)
-                throw new InvalidDataException("В старой базе отсутствуют таблицы Codex Account Switcher.");
+                throw new InvalidDataException("В старой базе отсутствуют таблицы Svichka.");
         }
         catch (SqliteException exception) when (exception.SqliteErrorCode is 11 or 26)
         {
-            throw new InvalidDataException("Старая база Codex Account Switcher повреждена.", exception);
+            throw new InvalidDataException("Старая база данных Svichka повреждена.", exception);
         }
     }
 
@@ -102,7 +105,7 @@ public sealed partial class SqliteAppDatabase
         using var connection = OpenMigrationConnection(path, SqliteOpenMode.ReadOnly);
         VerifyIntegrity(connection);
         if (ReadSchemaVersion(connection) != SchemaVersion)
-            throw new InvalidDataException("Схема подготовленной базы Codex Account Switcher не прошла проверку.");
+            throw new InvalidDataException("Схема подготовленной базы данных Svichka не прошла проверку.");
 
         // Prepare these reads to verify the original stores are still usable after upgrading the snapshot.
         using var command = connection.CreateCommand();
@@ -120,7 +123,7 @@ public sealed partial class SqliteAppDatabase
         using var check = connection.CreateCommand();
         check.CommandText = "pragma integrity_check;";
         if (!string.Equals(check.ExecuteScalar() as string, "ok", StringComparison.Ordinal))
-            throw new InvalidDataException("Проверка целостности базы Codex Account Switcher не пройдена.");
+            throw new InvalidDataException("Проверка целостности базы данных Svichka не пройдена.");
     }
 
     private static SqliteConnection OpenMigrationConnection(string path, SqliteOpenMode mode)
@@ -173,19 +176,19 @@ public sealed partial class SqliteAppDatabase
         {
             var attributes = File.GetAttributes(path);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
-                throw new IOException("Недопустимое расположение файла базы Codex Account Switcher.");
+                throw new IOException("Недопустимое расположение файла базы данных Svichka.");
             return true;
         }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
     }
 
-    private static string ResolveDataDirectory()
+    private static string ResolveDataDirectory(string? overrideDirectory, string? roamingAppData = null)
     {
-        var overrideDirectory = Environment.GetEnvironmentVariable("CODEX_SWITCHER_DATA_DIR");
         if (!string.IsNullOrWhiteSpace(overrideDirectory)) return Path.GetFullPath(overrideDirectory);
 
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        // Keep the storage identity shared with earlier releases, including any live SQLite journal.
+        var appData = roamingAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         return Path.Combine(appData, "CodexAccountSwitcher");
     }
 }

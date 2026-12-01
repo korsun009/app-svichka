@@ -64,7 +64,7 @@ function Get-TreeHashes([string]$Root) {
 }
 
 $results = foreach ($architecture in 'win-unpacked', 'win-ia32-unpacked') {
-    $backendPath = "$architecture/resources/backend/CodexAccountSwitcher.exe"
+    $backendPath = "$architecture/resources/backend/Svichka.Worker.exe"
     $legacy = (Resolve-Path -LiteralPath (Join-Path $PreviousRelease $backendPath)).ProviderPath
     $candidate = (Resolve-Path -LiteralPath (Join-Path $CandidateRelease $backendPath)).ProviderPath
     $fixture = Join-Path $OutputDirectory $architecture

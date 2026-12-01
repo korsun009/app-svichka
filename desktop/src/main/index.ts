@@ -1,9 +1,11 @@
 import { app, BrowserWindow, dialog, nativeImage, nativeTheme } from 'electron'
+import { mkdirSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
 import trayIcon from '../../build/icon.ico?asset'
 import { defaultWindowBehavior, isWindowBehavior, type BridgeResponse, type WindowBehavior } from '../shared/contracts'
 import { rendererReadinessArgument } from '../shared/ipc'
+import { APP_NAME } from '../shared/branding'
 import { autostartArgument, clearAutostartArgument, autostartMatches, clearAutostart, syncAutostart } from './autostart'
 import { BackendClient } from './backend-client'
 import { registerIpc, unregisterIpc } from './ipc'
@@ -31,7 +33,7 @@ if (!launchUpdateHelperIfRequested()) {
 }
 
 function showStartupError(): void {
-  dialog.showErrorBox('Codex Account Switcher', 'Не удалось открыть данные приложения. Проверь доступ к папке данных и запусти Switcher ещё раз.')
+  dialog.showErrorBox(APP_NAME, 'Не удалось открыть данные приложения. Проверь доступ к папке данных и снова запусти Svichka.')
 }
 
 async function runDesktop(): Promise<void> {
@@ -39,9 +41,11 @@ async function runDesktop(): Promise<void> {
   const trial = isUpdatedTrialLaunch()
   const isE2E = process.env.CODEX_SWITCHER_E2E === '1'
   const ownsAutostart = process.platform === 'win32' && app.isPackaged && !isE2E
-  if (isE2E && process.env.CODEX_SWITCHER_E2E_USER_DATA) {
-    app.setPath('userData', join(process.env.CODEX_SWITCHER_E2E_USER_DATA))
-  }
+  // Keep the existing Electron state and singleton identity across the rename.
+  const legacyUserData = join(app.getPath('appData'), 'codex-account-switcher-desktop')
+  const userData = (isE2E && process.env.CODEX_SWITCHER_E2E_USER_DATA) || legacyUserData
+  mkdirSync(userData, { recursive: true })
+  app.setPath('userData', userData)
 
   // A manual launch during installation must not reserve the singleton while
   // the updater is starting its verified replacement.
@@ -184,7 +188,7 @@ async function runDesktop(): Promise<void> {
     if (stopPromise) return
     void stopDesktop(false).then(stopped => {
       if (stopped) app.quit()
-      else dialog.showErrorBox('Codex Account Switcher', 'Switcher всё ещё завершает операции. Попробуй выйти ещё раз позже.')
+      else dialog.showErrorBox(APP_NAME, 'Svichka ещё завершает операции. Попробуй выйти чуть позже.')
     })
   })
   app.on('window-all-closed', () => {

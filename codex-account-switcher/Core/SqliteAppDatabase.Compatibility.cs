@@ -19,10 +19,10 @@ public sealed partial class SqliteAppDatabase
         if (offer is not null)
         {
             if (offer.Length > MaximumReleaseOfferLength)
-                throw new ArgumentException("Switcher release offer exceeds storage limit.");
+                throw new ArgumentException($"{Localizer.AppName} release offer exceeds storage limit.");
             using var parsed = JsonDocument.Parse(offer);
             if (parsed.RootElement.ValueKind != JsonValueKind.Object)
-                throw new ArgumentException("Invalid Switcher release offer.");
+                throw new ArgumentException($"Invalid {Localizer.AppName} release offer.");
         }
         // Authenticity and installation matching are checked by the Electron update client on every read.
         SetSetting(ReleaseOfferKey, offer ?? "");
@@ -184,7 +184,7 @@ public sealed partial class SqliteAppDatabase
 
     internal string DismissRelease(string version)
     {
-        var next = ParseSwitcherRelease(version) ?? throw new ArgumentException("Invalid Switcher release version.");
+        var next = ParseSwitcherRelease(version) ?? throw new ArgumentException($"Invalid {Localizer.AppName} release version.");
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var command = connection.CreateCommand();

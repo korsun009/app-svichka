@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions to Codex Account Switcher are welcome through GitHub pull requests.
+Contributions to Svichka are welcome through GitHub pull requests.
 
 ## Before opening a pull request
 

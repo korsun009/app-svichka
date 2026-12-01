@@ -3,13 +3,14 @@ import { copyFile, lstat, mkdir, readdir, realpath, rename, rmdir, unlink, write
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { executableName } from './windows-installation'
+import { WORKER_EXECUTABLE } from '../shared/branding'
 
 const files = new Set([executableName, 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'd3dcompiler_47.dll',
   'dxcompiler.dll', 'dxil.dll', 'ffmpeg.dll', 'icudtl.dat', 'libEGL.dll', 'libGLESv2.dll', 'LICENSE.electron.txt',
   'LICENSES.chromium.html', 'resources.pak', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'vk_swiftshader_icd.json',
   'vk_swiftshader.dll', 'vulkan-1.dll'])
 const resources = new Set(['app-update.yml', 'app.asar', 'elevate.exe', 'LICENSE'])
-const backend = new Set(['CodexAccountSwitcher.exe'])
+const backend = new Set([WORKER_EXECUTABLE])
 const ownershipMarker = '.switcher-owned'
 
 export function ownedPortablePath(path: string): boolean {

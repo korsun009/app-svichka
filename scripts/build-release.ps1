@@ -127,11 +127,11 @@ try {
 
 $stageRelease = Join-Path $desktopStage "release"
 $requiredPackages = @(
-    "Codex-Account-Switcher-${version}-Setup.exe",
-    "Codex-Account-Switcher-${version}-x64-Setup.exe",
-    "Codex-Account-Switcher-${version}-ia32-Setup.exe",
-    "Codex-Account-Switcher-${version}-x64-Setup.msi",
-    "Codex-Account-Switcher-${version}-ia32-Setup.msi"
+    "Svichka-${version}-Setup.exe",
+    "Svichka-${version}-x64-Setup.exe",
+    "Svichka-${version}-ia32-Setup.exe",
+    "Svichka-${version}-x64-Setup.msi",
+    "Svichka-${version}-ia32-Setup.msi"
 )
 foreach ($name in $requiredPackages) {
     if (-not (Test-Path -LiteralPath (Join-Path $stageRelease $name))) {
@@ -144,11 +144,14 @@ $unpackedByArchitecture = [ordered]@{
     ia32 = Join-Path $stageRelease "win-ia32-unpacked"
 }
 foreach ($entry in $unpackedByArchitecture.GetEnumerator()) {
-    $executable = Join-Path $entry.Value "Codex Account Switcher.exe"
-    if (-not (Test-Path -LiteralPath $executable)) {
-        throw "Packaged application executable was not produced for $($entry.Key)."
+    foreach ($relativeExecutable in "Svichka.exe", "resources\backend\Svichka.Worker.exe") {
+        $executable = Join-Path $entry.Value $relativeExecutable
+        $versionInfo = (Get-Item -LiteralPath $executable).VersionInfo
+        if ($versionInfo.ProductName -cne "Svichka" -or $versionInfo.ProductVersion -notin @($version, "$version.0")) {
+            throw "Incorrect product metadata in $relativeExecutable for $($entry.Key)."
+        }
     }
-    $zipPath = Join-Path $stageRelease "Codex-Account-Switcher-${version}-$($entry.Key)-Portable.zip"
+    $zipPath = Join-Path $stageRelease "Svichka-${version}-$($entry.Key)-Portable.zip"
     Compress-Archive -Path (Join-Path $entry.Value "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
 }
 
@@ -157,9 +160,9 @@ if (-not (Test-Path -LiteralPath $updateMetadata)) {
     throw "Updater metadata latest.yml was not produced."
 }
 $requiredBlockMaps = @(
-    "Codex-Account-Switcher-${version}-Setup.exe.blockmap",
-    "Codex-Account-Switcher-${version}-x64-Setup.exe.blockmap",
-    "Codex-Account-Switcher-${version}-ia32-Setup.exe.blockmap"
+    "Svichka-${version}-Setup.exe.blockmap",
+    "Svichka-${version}-x64-Setup.exe.blockmap",
+    "Svichka-${version}-ia32-Setup.exe.blockmap"
 )
 foreach ($name in $requiredBlockMaps) {
     if (-not (Test-Path -LiteralPath (Join-Path $stageRelease $name))) {
@@ -206,12 +209,12 @@ if ($invalidSignatures.Count -eq 0) {
 $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $desktopSource "release" }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $knownReleasePatterns = @(
-    "Codex-Account-Switcher-*-Setup.exe",
-    "Codex-Account-Switcher-*-Setup.exe.blockmap",
-    "Codex-Account-Switcher-*-Setup.msi",
-    "Codex-Account-Switcher-*-Portable.zip",
+    "Svichka-*-Setup.exe",
+    "Svichka-*-Setup.exe.blockmap",
+    "Svichka-*-Setup.msi",
+    "Svichka-*-Portable.zip",
     "latest.yml",
-    "Codex-Account-Switcher-*.range.blockmap",
+    "Svichka-*.range.blockmap",
     "switcher-updates.json",
     "SHA256SUMS.txt"
 )
@@ -220,8 +223,8 @@ foreach ($pattern in $knownReleasePatterns) {
 }
 
 $releaseAssetNames = @($requiredPackages) + @($requiredBlockMaps) + $rangeMaps + $verifiedManifest + @(
-    "Codex-Account-Switcher-${version}-x64-Portable.zip",
-    "Codex-Account-Switcher-${version}-ia32-Portable.zip",
+    "Svichka-${version}-x64-Portable.zip",
+    "Svichka-${version}-ia32-Portable.zip",
     "latest.yml"
 )
 $publishedAssets = @()

@@ -24,6 +24,14 @@ describe('signed update metadata', () => {
     expect(verifyUpdateManifest(envelope(manifest), '3.1.0', trust).artifacts).toEqual([artifact])
     expect(() => verifyUpdateManifest(envelope(manifest), '3.2.0', trust)).toThrow()
   })
+  it('keeps the previous filenames for rollback and requires Svichka names for new versions', () => {
+    expect(assetName('3.1.1', { kind: 'msi', arch: 'x64' })).toBe('Codex-Account-Switcher-3.1.1-x64-Setup.msi')
+    const version = '3.1.2'
+    const renamed = { ...artifact, name: 'Svichka-3.1.2-x64-Setup.exe' }
+    expect(verifyUpdateManifest(envelope({ ...manifest, version, artifacts: [renamed] }), version, trust).artifacts).toEqual([renamed])
+    const obsolete = { ...renamed, name: 'Codex-Account-Switcher-3.1.2-x64-Setup.exe' }
+    expect(() => verifyUpdateManifest(envelope({ ...manifest, version, artifacts: [obsolete] }), version, trust)).toThrow('Invalid update asset')
+  })
   it('rejects traversal, duplicate artifacts, wrong product and a tampered signature', () => {
     expect(() => verifyUpdateManifest(envelope({ ...manifest, artifacts: [{ ...artifact, name: '../update.exe' }] }), '3.1.0', trust)).toThrow()
     expect(() => verifyUpdateManifest(envelope({ ...manifest, artifacts: [artifact, artifact] }), '3.1.0', trust)).toThrow()

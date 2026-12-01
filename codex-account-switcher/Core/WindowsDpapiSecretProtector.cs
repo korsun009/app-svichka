@@ -5,6 +5,7 @@ namespace CodexAccountSwitcher.Core;
 
 public sealed class WindowsDpapiSecretProtector : ISecretProtector
 {
+    // The entropy is part of the encrypted storage format shared with earlier releases.
     private static readonly byte[] Entropy = SHA256.HashData(Encoding.UTF8.GetBytes(
         "codex-account-switcher/profile-auth/v2"));
     private static readonly byte[] LegacyEntropy = Convert.FromHexString(

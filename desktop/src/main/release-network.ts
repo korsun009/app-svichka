@@ -28,7 +28,7 @@ export class ReleaseNetworkWorker {
   private start(): UtilityProcess {
     if (this.child) return this.child
     const worker = utilityProcess.fork(this.modulePath, [], {
-      serviceName: 'Switcher release checks', stdio: 'ignore'
+      serviceName: 'Svichka release checks', stdio: 'ignore'
     })
     this.child = worker
     worker.on('message', (reply: NetworkResponse) => {

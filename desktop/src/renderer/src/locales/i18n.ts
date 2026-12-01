@@ -1,3 +1,4 @@
+import { APP_NAME } from '../../../shared/branding'
 import translations from './translations.json'
 
 export type Language = keyof typeof translations
@@ -36,9 +37,10 @@ function readTranslation(language: Language, key: TranslationKey): string {
 export function createTranslator(language: Language): Translator {
   return (key, variables = {}) => {
     const template = readTranslation(language, key)
-    return template.replace(/\{\{(\w+)\}\}/g, (match, variable: string) => (
-      Object.hasOwn(variables, variable) ? String(variables[variable]) : match
-    ))
+    return template.replace(/\{\{(\w+)\}\}/g, (match, variable: string) => {
+      if (variable === 'appName') return APP_NAME
+      return Object.hasOwn(variables, variable) ? String(variables[variable]) : match
+    })
   }
 }
 

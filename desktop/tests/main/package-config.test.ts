@@ -8,11 +8,13 @@ interface PackageConfig {
   scripts: { build: string; 'test:e2e': string; 'package:dir': string; 'package:win': string }
   build: {
     appId: string
+    productName: string
     extraMetadata: { author: { name: string; url: string } }
     nsis: { guid: string; deleteAppDataOnUninstall: boolean }
     publish: Array<{ provider: string; owner: string; repo: string; channel: string; releaseType: string }>
     extraResources: Array<{ from: string; to: string }>
     win: {
+      artifactName: string
       signtoolOptions: { signingHashAlgorithms: string[]; rfc3161TimeStampServer: string }
       target: Array<{ target: string; arch: string[] }>
     }
@@ -20,6 +22,17 @@ interface PackageConfig {
 }
 
 describe('release configuration', () => {
+  it('uses the same Svichka product name for desktop and worker binaries', () => {
+    const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
+    const worker = readFileSync(join(process.cwd(), '../codex-account-switcher/codex-account-switcher.csproj'), 'utf8')
+
+    expect(config.build.productName).toBe('Svichka')
+    expect(config.build.win.artifactName).toBe('Svichka-${version}-${arch}-Setup.${ext}')
+    expect(worker).toContain('<Product>Svichka</Product>')
+    expect(worker).toContain('<AssemblyName>Svichka.Worker</AssemblyName>')
+    expect(worker).toContain('<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>')
+  })
+
   it('routes every packaged desktop build through the mandatory local suite', () => {
     const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
 
@@ -73,5 +86,12 @@ describe('release configuration', () => {
     const section = readFileSync(join(builder, 'templates/nsis/installSection.nsh'), 'utf8')
     expect(section).toContain('uninstallOldVersion SHELL_CONTEXT')
     expect(section).not.toContain('uninstallOldVersion HKEY_CURRENT_USER')
+  })
+
+  it('preserves the registered NSIS directory and sanitizes other destinations', () => {
+    const script = readFileSync(join(process.cwd(), 'build/installer.nsh'), 'utf8')
+    expect(script).toContain('ReadRegStr $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation')
+    expect(script).toContain('${AndIf} $0 == $INSTDIR')
+    expect(script).toContain('Call instFilesPre')
   })
 })
