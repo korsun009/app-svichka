@@ -8,7 +8,7 @@ Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI C
 
 ## 下载 3.1.2
 
-请从 [GitHub Releases](https://github.com/korsun009/app-codex-account-switcher/releases/latest) 下载，并使用 `SHA256SUMS.txt` 验证文件。
+请从 [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) 下载，并使用 `SHA256SUMS.txt` 验证文件。
 
 | Windows | 通用 EXE 安装包 | 架构安装包 | MSI | 便携版 |
 | --- | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI C
 
 ## Telegram 与社区翻译
 
-请查看[图形界面和 Telegram 设置](../TELEGRAM_GUI_SETUP.md)、[Remote API](../REMOTE_API.md)以及独立部署仓库 [codex-telegram-remote](https://github.com/korsun009/codex-telegram-remote)。
+请查看[图形界面和 Telegram 设置](../TELEGRAM_GUI_SETUP.md)、[Remote API](../REMOTE_API.md)以及独立部署仓库 [bot-codex-remote](https://github.com/korsun009/bot-codex-remote)。
 
 欢迎社区翻译。Fork 本仓库，编辑 [`desktop/src/renderer/src/locales/translations.json`](../../desktop/src/renderer/src/locales/translations.json)，保持所有 key 和 `{{placeholders}}` 一致，运行验证，然后提交 pull request。详细说明见 [TRANSLATIONS.md](../TRANSLATIONS.md)。
 

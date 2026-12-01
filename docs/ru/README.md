@@ -8,7 +8,7 @@ Svichka — открытая Windows-программа для безопасн�
 
 ## Скачать 3.1.2
 
-Файлы находятся в [GitHub Releases](https://github.com/korsun009/app-codex-account-switcher/releases/latest). Проверяйте их по `SHA256SUMS.txt`.
+Файлы находятся в [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest). Проверяйте их по `SHA256SUMS.txt`.
 
 | Windows | Универсальный EXE | Установщик архитектуры | MSI | Portable |
 | --- | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ DPAPI-файлы нельзя использовать для переноса �
 
 ## Telegram
 
-Шаблон прямого подключения находится в [`integrations/telegram-bot`](../../integrations/telegram-bot). Рекомендуемая схема VPS → защищённый обратный SSH-туннель → домашний gateway → Windows API находится в отдельном репозитории [codex-telegram-remote](https://github.com/korsun009/codex-telegram-remote).
+Шаблон прямого подключения находится в [`integrations/telegram-bot`](../../integrations/telegram-bot). Рекомендуемая схема VPS → защищённый обратный SSH-туннель → домашний gateway → Windows API находится в отдельном репозитории [bot-codex-remote](https://github.com/korsun009/bot-codex-remote).
 
 Кнопки управляют статусом и Wake-on-LAN, аккаунтами, лимитами, Codex, V2RayTun Proxy Mode, сном, перезагрузкой и выключением. Опасные действия требуют одноразового подтверждения. Аккаунты всегда читаются из программы, поэтому список обновляется автоматически.
 

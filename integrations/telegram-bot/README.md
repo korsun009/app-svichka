@@ -1,6 +1,6 @@
 # Telegram integration template
 
-This optional bot controls Codex Account Switcher Remote API through buttons. It contains no deployment-specific host, IP, MAC, Telegram account ID, token, SSH key, or server name.
+This optional bot controls the Svichka Remote API through buttons. It contains no deployment-specific host, IP, MAC, Telegram account ID, token, SSH key, or server name.
 
 ## Security model
 
@@ -21,4 +21,4 @@ This optional bot controls Codex Account Switcher Remote API through buttons. It
 
 The template intentionally does not include systemd units because service users, paths, tunnel endpoints, and hardening policies are deployment-specific.
 
-For the recommended VPS + home LAN gateway + reverse SSH deployment, use [korsun009/codex-telegram-remote](https://github.com/korsun009/codex-telegram-remote). The desktop GUI workflow and architecture are documented in [`docs/TELEGRAM_GUI_SETUP.md`](../../docs/TELEGRAM_GUI_SETUP.md).
+For the recommended VPS + home LAN gateway + reverse SSH deployment, use [korsun009/bot-codex-remote](https://github.com/korsun009/bot-codex-remote). The desktop GUI workflow and architecture are documented in [`docs/TELEGRAM_GUI_SETUP.md`](../../docs/TELEGRAM_GUI_SETUP.md).

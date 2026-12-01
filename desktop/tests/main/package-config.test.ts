@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 interface PackageConfig {
   version: string
+  repository: { url: string }
   scripts: { build: string; 'test:e2e': string; 'package:dir': string; 'package:win': string }
   build: {
     appId: string
@@ -59,8 +60,9 @@ describe('release configuration', () => {
     expect(config.build.win.signtoolOptions.signingHashAlgorithms).toEqual(['sha256'])
     expect(config.build.win.signtoolOptions.rfc3161TimeStampServer).toBe('http://timestamp.digicert.com')
     expect(config.build.publish).toEqual([
-      expect.objectContaining({ provider: 'github', channel: 'latest', releaseType: 'release' })
+      expect.objectContaining({ provider: 'github', owner: 'korsun009', repo: 'app-svichka', channel: 'latest', releaseType: 'release' })
     ])
+    expect(config.repository.url).toBe('https://github.com/korsun009/app-svichka.git')
   })
 
   it('packages the architecture-matched backend for every supported Windows format', () => {

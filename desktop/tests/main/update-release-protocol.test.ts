@@ -58,6 +58,18 @@ describe('differential transport', () => {
 })
 
 describe('release discovery and recovery after network failures', () => {
+  it('uses the new repository for compatibility reports, the catalog and update assets', async () => {
+    const { compatibilityIssuesUrl, githubAsset, readCompatibilityCatalog, releasePage } = await import('../../src/main/release-download')
+    expect(compatibilityIssuesUrl).toBe('https://github.com/korsun009/app-svichka/issues')
+    expect(releasePage).toBe('https://github.com/korsun009/app-svichka/releases')
+    expect(githubAsset('3.1.1', 'switcher-updates.json'))
+      .toBe('https://github.com/korsun009/app-svichka/releases/download/v3.1.1/switcher-updates.json')
+    await expect(readCompatibilityCatalog(async url => {
+      expect(url).toBe('https://raw.githubusercontent.com/korsun009/app-svichka/main/codex-compatibility.json')
+      return new Response('catalog')
+    })).resolves.toBe('catalog')
+  })
+
   it('selects only a newer stable release for the exact installation kind and architecture', async () => {
     const { discoverRelease } = await import('../../src/main/release-download')
     const version = '3.1.0'
@@ -65,7 +77,11 @@ describe('release discovery and recovery after network failures', () => {
     const release = { tag_name: 'v' + version, draft: false, prerelease: false,
       assets: [{ name: artifact.name, size: artifact.size }, { name: 'switcher-updates.json', size: 500 }] }
     const verify = (data: unknown, tag: string) => verifyUpdateManifest(data, tag, trust)
-    const respond = (value: object) => async (url: string) => Response.json(url.endsWith('.json') ? signed : value)
+    const respond = (value: object) => async (url: string) => {
+      if (url === 'https://api.github.com/repos/korsun009/app-svichka/releases/latest') return Response.json(value)
+      expect(url).toBe('https://github.com/korsun009/app-svichka/releases/download/v3.1.0/switcher-updates.json')
+      return Response.json(signed)
+    }
     await expect(discoverRelease(respond(release), { arch, kind }, '3.0.0', verify)).resolves.toMatchObject({ version, asset: artifact })
     await expect(discoverRelease(respond(release), { arch, kind }, version, verify)).resolves.toBeNull()
     await expect(discoverRelease(respond({ ...release, prerelease: true }), { arch, kind }, '3.0.0', verify)).resolves.toBeNull()

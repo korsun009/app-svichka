@@ -1,23 +1,23 @@
-# Codex Account Switcher for Windows
+# Svichka for Windows
 
 [Main README](../../README.md) | [Русский](../ru/README.md) | [中文](../zh/README.md)
 
-Codex Account Switcher is an open-source Windows app for switching multiple OpenAI Codex accounts, viewing 5-hour and weekly limits, and optionally controlling Codex through Telegram. Saved profiles share the local project and chat sidebar on this computer.
+Svichka is an open-source Windows app for switching multiple OpenAI Codex accounts, viewing 5-hour and weekly limits, and optionally controlling Codex through Telegram. Saved profiles share the local project and chat sidebar on this computer.
 
 Developed by **`korsyn.<div>`** under the [MIT license](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-## Download 3.1.1
+## Download 3.1.2
 
-Get the release from [GitHub Releases](https://github.com/korsun009/codex-account-switcher/releases/latest) and verify `SHA256SUMS.txt`.
+Get the release from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.exe` | `Codex-Account-Switcher-3.1.1-x64-Setup.msi` | `Codex-Account-Switcher-3.1.1-x64-Portable.zip` |
-| 10 x86 | `Codex-Account-Switcher-3.1.1-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.exe` | `Codex-Account-Switcher-3.1.1-ia32-Setup.msi` | `Codex-Account-Switcher-3.1.1-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-x64-Setup.exe` | `Svichka-3.1.2-x64-Setup.msi` | `Svichka-3.1.2-x64-Portable.zip` |
+| 10 x86 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-ia32-Setup.exe` | `Svichka-3.1.2-ia32-Setup.msi` | `Svichka-3.1.2-ia32-Portable.zip` |
 
 `ia32` means 32-bit x86 Windows. Builds are self-contained. macOS, Linux, Windows 8, and Windows 8.1 are unsupported.
 
-> Version 3.1.1 uses the developer's self-signed Authenticode certificate. Windows can show a trust or SmartScreen warning.
+> To upgrade, close the app and run the matching Svichka installer in the same scope. For portable use, unpack the new ZIP into a separate folder and open `Svichka.exe`.
 
 ## Highlights
 
@@ -33,7 +33,7 @@ Get the release from [GitHub Releases](https://github.com/korsun009/codex-accoun
 
 Install the recommended NSIS EXE, MSI, or portable ZIP. Add an account in the guided flow, open Codex, sign in manually, then return and save that sign-in. Use **Switch** on profile cards. Avoid normal Codex logout between saved profiles because it can revoke refresh tokens.
 
-To upgrade from 2.3.1 or 2.3.2, close Switcher and use the 3.1.1 package matching your existing installation type. The first launch migrates profile names and settings and keeps the same Codex Home.
+For upgrades from 2.3.1 or 2.3.2, follow the [3.1 upgrade instructions](../UPDATES_3.1.md) to identify the existing installation type. The first launch migrates profile names and settings and keeps the same Codex Home.
 
 ## Security
 
@@ -43,11 +43,11 @@ Tokens are not stored in SQLite, printed in the UI, or returned by the Remote AP
 
 ## Telegram and translations
 
-See the [GUI and Telegram setup guide](../TELEGRAM_GUI_SETUP.md), [Remote API](../REMOTE_API.md), and the separate [codex-telegram-remote](https://github.com/korsun009/codex-telegram-remote) deployment repository.
+See the [GUI and Telegram setup guide](../TELEGRAM_GUI_SETUP.md), [Remote API](../REMOTE_API.md), and the separate [bot-codex-remote](https://github.com/korsun009/bot-codex-remote) deployment repository.
 
 Community translations are welcome through a fork and pull request. Edit [`desktop/src/renderer/src/locales/translations.json`](../../desktop/src/renderer/src/locales/translations.json), preserve the key tree and `{{placeholders}}`, validate, and open a PR. See [TRANSLATIONS.md](../TRANSLATIONS.md).
 
-Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v3.1.1 release notes](../RELEASE_NOTES_3.1.1.md).
+Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v3.1.2 release notes](../RELEASE_NOTES_3.1.2.md).
 
 ## Encrypted profile transfer
 

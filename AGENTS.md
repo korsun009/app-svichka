@@ -13,7 +13,7 @@
 | TypeScript | `desktop/tsconfig.json` | Из `desktop` — `pnpm typecheck` |
 | Обязательные E2E | `desktop/tests/e2e/*.local.spec.ts`, `desktop/playwright.local.config.ts` | Из `desktop` — `pnpm exec electron-vite build`, затем `pnpm test:e2e` |
 | Дополнительные проверки установщиков, архивов, обновлений и внешнего вида | `scripts/test-*-app.ps1`, `scripts/test-updater-feed.ps1`, `scripts/test-upgrade-matrix.ps1`, `desktop/tests/e2e/` | По параметрам соответствующего скрипта или через `pnpm exec playwright test --config playwright.config.ts` с предусмотренными тестовыми переменными |
-| Проверка перехода с 2.3.1 и 2.3.2 на 3.1.0 | `scripts/test-v2-migration.ps1` | Запустить на упакованных x64 и x86 бэкендах по [инструкции обновления](docs/UPDATES_3.1.md) |
+| Проверка перехода с 2.3.1 и 2.3.2 на 3.1 | `scripts/test-v2-migration.ps1` | Запустить на упакованных x64 и x86 бэкендах по [инструкции обновления](docs/UPDATES_3.1.md). Для Svichka указать `-CandidateVersion 3.1.2` |
 
 Сборочные входы `pnpm build`, `pnpm package:dir`, `pnpm package:win` из `desktop` и `scripts/build-release.ps1` используют один обязательный прогон. Компиляция Electron внутри прогона готовит приложение для E2E. После успешного E2E сборщик берёт этот же бандл в упаковку.
 

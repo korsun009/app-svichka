@@ -1,9 +1,9 @@
 # Svichka for Windows
 
-[![Latest release](https://img.shields.io/github/v/release/korsun009/app-codex-account-switcher?display_name=tag)](https://github.com/korsun009/app-codex-account-switcher/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/korsun009/app-codex-account-switcher/total)](https://github.com/korsun009/app-codex-account-switcher/releases)
-[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)](https://github.com/korsun009/app-codex-account-switcher/releases/latest)
-[![License: MIT](https://img.shields.io/github/license/korsun009/app-codex-account-switcher)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/korsun009/app-svichka?display_name=tag)](https://github.com/korsun009/app-svichka/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/korsun009/app-svichka/total)](https://github.com/korsun009/app-svichka/releases)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)](https://github.com/korsun009/app-svichka/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/korsun009/app-svichka)](LICENSE)
 
 [Русский](docs/ru/README.md) | **English** | [中文](docs/zh/README.md)
 
@@ -13,7 +13,7 @@ Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
 
 ## Download v3.1.2
 
-Download assets from [GitHub Releases](https://github.com/korsun009/app-codex-account-switcher/releases/latest) and verify them with `SHA256SUMS.txt`.
+Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify them with `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
 
 ## Telegram Remote Control
 
-The app includes a sanitized direct-bot template in [`integrations/telegram-bot`](integrations/telegram-bot). A separate deployment repository, [codex-telegram-remote](https://github.com/korsun009/codex-telegram-remote), contains the recommended VPS bot, LAN gateway, reverse SSH tunnel, and systemd units.
+The app includes a sanitized direct-bot template in [`integrations/telegram-bot`](integrations/telegram-bot). A separate deployment repository, [bot-codex-remote](https://github.com/korsun009/bot-codex-remote), contains the recommended VPS bot, LAN gateway, reverse SSH tunnel, and systemd units.
 
 Available buttons cover PC status and Wake-on-LAN, accounts and limits, Codex start/stop, V2RayTun status/start/Proxy Mode/restart, sleep, reboot, and shutdown. Power actions require a short-lived one-time confirmation. The bot reads account names and limits from the current desktop API, so account additions and removals stay synchronized.
 

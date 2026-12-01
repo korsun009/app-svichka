@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/korsun009/app-codex-account-switcher.git"
+    "url": "https://github.com/korsun009/app-svichka.git"
   },
   "type": "module",
   "packageManager": "pnpm@11.20.0",
@@ -70,7 +70,7 @@
       {
         "provider": "github",
         "owner": "korsun009",
-        "repo": "app-codex-account-switcher",
+        "repo": "app-svichka",
         "channel": "latest",
         "releaseType": "release"
       }
