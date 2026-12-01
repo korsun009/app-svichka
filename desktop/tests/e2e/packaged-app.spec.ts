@@ -129,15 +129,14 @@ test('persists the opt-in continuation toggle across a renderer reload', async (
 })
 
 test('switches languages immediately and renders the light theme at supported sizes', async () => {
-  await page.getByRole('button', { name: 'Настройки' }).click()
-  const settingsSelects = page.locator('.setting-group select')
-  await expect(settingsSelects).toHaveCount(2)
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click()
+  await page.getByRole('button', { name: 'Интерфейс', exact: true }).click()
 
-  await settingsSelects.nth(0).selectOption('en')
+  await page.getByLabel('Язык интерфейса', { exact: true }).selectOption('en')
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en')
 
-  await settingsSelects.nth(1).selectOption('light')
+  await page.getByLabel('Interface theme', { exact: true }).selectOption('light')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
   for (const size of [
@@ -156,7 +155,7 @@ test('switches languages immediately and renders the light theme at supported si
     await page.screenshot({ path: `test-results/packaged-app-light-${size.name}.png`, fullPage: true })
   }
 
-  await settingsSelects.nth(0).selectOption('zh')
+  await page.getByLabel('Interface language', { exact: true }).selectOption('zh')
   await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('zh-CN')
   await page.screenshot({ path: 'test-results/packaged-app-light-zh.png', fullPage: true })
