@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace CodexAccountSwitcher.Core;
@@ -90,14 +89,10 @@ public sealed partial class SqliteAppDatabase
 
     private static void ImportLegacyJson(SqliteAppDatabase database, CodexHomeLayout layout)
     {
+        if (database.IsProfileSetInitialized(layout)) return;
         var path = Path.Combine(layout.ProfilesDirectory, "profiles.json");
-        if (database.IsProfileSetInitialized(layout) || !File.Exists(path)) return;
-
-        var registry = JsonSerializer.Deserialize<ProfileRegistry>(File.ReadAllText(path))
-            ?? throw new InvalidDataException("Не удалось прочитать прежний список профилей.");
-        if (registry.Profiles is null)
-            throw new InvalidDataException("В прежнем списке профилей отсутствует массив профилей.");
-        database.InitializeProfilesIfMissing(layout, AccountSwitcherService.NormalizeProfiles(registry.Profiles));
+        var profiles = AccountSwitcherService.ReadLegacyProfileDefinitions(path, File.ReadAllText);
+        if (profiles is not null) database.InitializeProfilesIfMissing(layout, profiles);
     }
 
     private static void VerifyMigration(string path)

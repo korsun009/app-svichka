@@ -7,7 +7,8 @@ import { BackupsPage } from './BackupsPage'
 import { LimitsPage } from './LimitsPage'
 import { ProfilesPage } from './ProfilesPage'
 import { SettingsPage } from './SettingsPage'
-import logoUrl from './assets/logo.png'
+import logoUrl from './assets/svichka-graphite.svg'
+import { version } from '../../../package.json'
 import { createTranslator, type Translator } from './locales/i18n'
 import { ErrorMessage, HelpPopover, Pending, readBridge, useBridgeActions, useBridgeQuery } from './ui'
 
@@ -138,7 +139,7 @@ export default function App() {
     <aside className="sidebar">
       <div className="brand">
         <div className="brand__mark"><img src={logoUrl} alt={APP_NAME} /></div>
-        <div className="brand__text"><strong>{APP_NAME}</strong><span>{t('accounts.title')}</span></div>
+        <div className="brand__text"><strong>{APP_NAME}</strong><span>{t('common.version', { version })}</span></div>
       </div>
       <nav aria-label={t('nav.ariaLabel')}>
         {navigation.map(({ id, label, icon: Icon }) => <button key={id}

@@ -1,4 +1,4 @@
-const { contextBridge } = require('electron')
+const { contextBridge, ipcRenderer } = require('electron')
 
 const at = '2026-11-29T12:00:00.000Z'
 const reset = '2026-11-29T16:30:00.000Z'
@@ -12,6 +12,7 @@ const profiles = [
 const settings = {
   language: 'ru',
   theme: 'dark',
+  windowBehavior: { startAtLogin: false, loginMode: 'window', closeAction: 'quit' },
   realtimeChats: true,
   continueActiveChats: false,
   backupDays: 30,
@@ -31,7 +32,7 @@ const limits = [
   { name: 'work', displayName: 'Рабочий', success: true, fiveHour: { percentLeft: 12, resetAt: reset }, weekly: { percentLeft: 60, resetAt: '2026-12-02T10:30:00Z' }, fetchedAt: at, error: null },
   { name: 'lab', displayName: 'Эксперименты с длинным названием', success: false, fiveHour: null, weekly: { percentLeft: 30, resetAt: null }, fetchedAt: at, error: null }
 ]
-const diagnostics = { backendVersion: '3.0.0', codexHome: 'C:\\Users\\fixture\\.codex', codexShells: 1, codexAppServers: 1, remoteApiConfigured: true, warnings: [] }
+const diagnostics = { backendVersion: '3.1.2', codexHome: 'C:\\Users\\fixture\\.codex', codexShells: 1, codexAppServers: 1, remoteApiConfigured: true, warnings: [] }
 const backups = [
   { id: 'manual-20261129-121400-421', createdAt: at, verified: true, kind: 'manual' },
   { id: 'pre-switch-20261129-120000-000', createdAt: at, verified: true, kind: 'automatic' },
@@ -47,10 +48,13 @@ const keys = [
   { id: 'second', label: 'Локальная автоматизация', access: 'control', createdAt: at }
 ]
 const connections = [{ id: 'integration', displayName: 'Внутренний шлюз', endpoint: 'https://gateway.example/health', type: 'webhook', hasToken: true, createdUtc: at }]
-const update = { supported: true, phase: 'available', currentVersion: '3.0.0', availableVersion: '3.0.1', releaseDate: null, downloadPercent: null, announcement: null }
+const update = { supported: true, phase: 'available', currentVersion: '3.1.2', availableVersion: '3.1.3', releaseDate: null, downloadPercent: null, announcement: null }
 
 let pending
 const switchTickets = new Map()
+const countdownMs = 30_000
+let switchPhase = process.env.CODEX_SWITCHER_VISUAL_STACK === '1' ? 'waiting' : 'incomplete'
+ipcRenderer.on('visual:switch-phase', (_event, phase) => { switchPhase = phase })
 let keySequence = 0
 const commands = {
   bootstrap: () => ({ profiles, limits: [], runtime, diagnostics, settings }),
@@ -64,15 +68,13 @@ const commands = {
   startProfileSwitch: () => {
     for (const ticket of switchTickets.values()) ticket.replaced = true
     const operationId = String(switchTickets.size + 1)
-    switchTickets.set(operationId, { deadline: Date.now() + 5000, replaced: false })
+    switchTickets.set(operationId, { deadline: Date.now() + countdownMs, replaced: false })
     return { operationId }
   },
   getSwitchStatus: ({ operationId }) => {
     const ticket = switchTickets.get(operationId)
-    const phase = process.env.CODEX_SWITCHER_VISUAL_STACK !== '1' ? 'incomplete'
-      : ticket.replaced ? 'replaced' : Date.now() < ticket.deadline ? 'waiting'
-      : Date.now() < ticket.deadline + 1600 ? 'sending' : 'complete'
-    return { phase, deadline: ticket.deadline, durationMs: 5000, message: null, warning: phase === 'incomplete' ? 'continuationIncomplete' : null }
+    const phase = ticket.replaced ? 'replaced' : switchPhase
+    return { phase, deadline: ticket.deadline, durationMs: countdownMs, message: null, warning: phase === 'incomplete' ? 'continuationIncomplete' : null }
   },
   getApiStatus: () => ({ endpoint: 'http://127.0.0.1:8766/v1', running: keys.length > 0 }),
   listApiKeys: () => keys,
@@ -86,6 +88,8 @@ const commands = {
   },
   cancelProfileLogin: () => { pending = null; settings.pendingProfileLogin = false; return { success: true } },
   setTheme: ({ theme }) => { settings.theme = theme; return { theme } },
+  setWindowBehavior: behavior => { settings.windowBehavior = behavior; return behavior },
+  setContinueActiveChats: ({ enabled }) => { settings.continueActiveChats = enabled; return { enabled } },
   setLanguage: ({ language }) => { settings.language = language; return { language } },
   createApiKey: ({ label, access }) => {
     const key = { id: 'fixture-' + ++keySequence, label, access, createdAt: at }

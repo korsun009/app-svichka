@@ -52,9 +52,12 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
       </SettingGroup>
       <WindowPreferences settings={settings} updateSettings={updateSettings} actions={actions} t={t} />
       <SettingGroup title={t('settings.about')}>
-        <SettingRow title={t('settings.developer')} description={new URL(author.url).hostname}>
-          <strong>{author.name}</strong>
-        </SettingRow>
+        <div className="publisher-credit">
+          <span className="publisher-mark" aria-hidden="true" />
+          <SettingRow title={t('settings.developer')} description={new URL(author.url).hostname}>
+            <strong>{author.name}</strong>
+          </SettingRow>
+        </div>
       </SettingGroup>
     </>}
     {tab === 'chats' && <>

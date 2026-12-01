@@ -1,5 +1,7 @@
 # Windows Svichka
 
+<img src="../../desktop/src/renderer/src/assets/svichka-graphite.svg" alt="" width="80" height="80">
+
 [Main README](../../README.md) | [Русский](../ru/README.md) | [English](../en/README.md)
 
 Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI Codex 账号、查看 5 小时和每周限额，并可通过 Telegram 远程控制。切换配置文件时会保留本地项目、聊天归属和侧边栏分组。

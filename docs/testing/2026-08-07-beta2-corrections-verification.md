@@ -7,7 +7,7 @@ Date: 2026-08-07
 | Source requirement | Implemented evidence |
 |---|---|
 | Arbitrary account names and existing profiles | New profiles use opaque storage IDs while display names accept normalized printable Unicode. Legacy safe Windows path segments remain supported; traversal, reserved devices and unsafe paths remain rejected. |
-| Project logo | The supplied bitmap is packaged as `desktop/src/renderer/src/assets/logo.png` and rendered in the sidebar. |
+| Project logo | The beta.2 sidebar displayed the bitmap supplied for that release. |
 | Public Remote section | Previous deployment-specific wording was removed. Users can create, list, test and delete generic HTTPS/loopback connections in the GUI; tokens are protected with DPAPI and are never returned to the renderer. |
 | Telegram integration | `integrations/telegram-bot/` contains a Russian button UI, current fixed Remote API routes, confirmation for power actions and environment-only deployment settings. |
 | In-app updates | Settings checks the fixed official GitHub prerelease channel and opens the matching release. Automatic download/install is deliberately disabled while Windows artifacts are unsigned. User state stays outside the install directory. |

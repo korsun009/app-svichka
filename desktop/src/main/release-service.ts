@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog } from 'electron'
+import applicationIcon from '../../build/icon.ico?asset'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
@@ -285,7 +286,7 @@ async function updateWindow(version: string) {
   const locale = (app.getLocale() || 'en').slice(0, 2)
   const copy = messages[locale as keyof typeof messages] ?? messages.en
   const window = new BrowserWindow({ width: 420, height: 215, resizable: false, maximizable: false, minimizable: false, show: false,
-    title: copy.title, backgroundColor: '#1c1d21', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
+    title: copy.title, icon: applicationIcon, backgroundColor: '#1c1d21', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
   window.on('close', event => event.preventDefault())
   window.setMenuBarVisibility(false)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

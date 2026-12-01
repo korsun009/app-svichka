@@ -1,5 +1,7 @@
 # Svichka for Windows
 
+<img src="desktop/src/renderer/src/assets/svichka-graphite.svg" alt="" width="80" height="80">
+
 [![Latest release](https://img.shields.io/github/v/release/korsun009/app-svichka?display_name=tag)](https://github.com/korsun009/app-svichka/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/korsun009/app-svichka/total)](https://github.com/korsun009/app-svichka/releases)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)](https://github.com/korsun009/app-svichka/releases/latest)

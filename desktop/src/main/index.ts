@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, nativeImage, nativeTheme } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
-import trayIcon from '../../build/icon.ico?asset'
+import applicationIcon from '../../build/icon.ico?asset'
 import { defaultWindowBehavior, isWindowBehavior, type BridgeResponse, type WindowBehavior } from '../shared/contracts'
 import { rendererReadinessArgument } from '../shared/ipc'
 import { APP_NAME } from '../shared/branding'
@@ -80,7 +80,7 @@ async function runDesktop(): Promise<void> {
     const preload = join(currentDirectory, '../preload/index.cjs')
     const options = createWindowOptions(preload, nativeTheme.shouldUseDarkColors ? '#0d0f0e' : '#f3f5f2')
     if (confirmStartup && options.webPreferences) options.webPreferences.additionalArguments = [rendererReadinessArgument]
-    const window = new BrowserWindow(options)
+    const window = new BrowserWindow({ ...options, icon: applicationIcon })
     mainWindow = window
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', (event, url) => {
@@ -204,7 +204,7 @@ async function runDesktop(): Promise<void> {
       if (!response.ok || !response.data) throw new Error()
       if (stopPromise || allowQuit) return
       desktopState = { ...response.data, windowBehavior: response.data.windowBehavior ?? defaultWindowBehavior }
-      let icon = nativeImage.createFromPath(trayIcon)
+      let icon = nativeImage.createFromPath(applicationIcon)
       if (icon.isEmpty()) icon = await app.getFileIcon(process.execPath, { size: 'small' })
       if (stopPromise || allowQuit) return
       tray = new DesktopTray(icon, backend, desktopState, {

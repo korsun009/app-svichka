@@ -16,7 +16,7 @@ const ok = (data: unknown) => ({ id: 'request', ok: true, error: null, data })
 
 function setup(invoke: ReturnType<typeof vi.fn<(command: BackendCommand, payload: unknown) => Promise<unknown>>>, state = runtime) {
   vi.stubGlobal('codexSwitcher', { invoke })
-  const refresh = vi.fn(async () => {})
+  const refresh = vi.fn<() => Promise<unknown>>(async () => ({}))
   function Fixture() {
     const { put, items, dismiss } = useNotifications()
     const { activate, active: switching, starting } = useProfileSwitch(t, put, refresh)
@@ -139,5 +139,57 @@ describe('profile switch feedback', () => {
     unmount()
     await act(() => vi.advanceTimersByTimeAsync(15_000))
     expect(invoke).toHaveBeenCalledTimes(5)
+  })
+
+  it('reloads the active profile when the final switch result arrives after a connection loss', async () => {
+    let connected = false
+    const invoke = vi.fn(async (command: BackendCommand, _payload: unknown) => {
+      if (command === 'startProfileSwitch') return ok({ operationId: 'op' })
+      if (!connected) throw new Error('transport closed')
+      return ok(status('complete'))
+    })
+    const { refresh } = setup(invoke)
+    await click('Second')
+    await act(() => vi.advanceTimersByTimeAsync(1_000))
+    expect(notices().getByRole('status')).toHaveTextContent(t('notifications.disconnected', { name: 'Second' }))
+    expect(refresh).not.toHaveBeenCalled()
+
+    connected = true
+    await act(() => vi.advanceTimersByTimeAsync(2_500))
+    expect(notices().getByRole('status')).toHaveTextContent(t('profiles.switched', { name: 'Second' }))
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('retries one unavailable profile read when the first status is already complete', async () => {
+    const invoke = vi.fn(async (command: BackendCommand, _payload: unknown) =>
+      ok(command === 'startProfileSwitch' ? { operationId: 'op' } : status('complete')))
+    const { refresh } = setup(invoke)
+    refresh.mockResolvedValueOnce(null)
+    await click('Second')
+    expect(refresh).toHaveBeenCalledTimes(2)
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['before', 'after'] as const)('retries a failed bootstrap that resolves %s the final status', async order => {
+    let phase: SwitchStatus['phase'] = 'waiting'
+    const invoke = vi.fn(async (command: BackendCommand, _payload: unknown) =>
+      ok(command === 'startProfileSwitch' ? { operationId: 'op' } : status(phase)))
+    const { refresh } = setup(invoke)
+    let failReload!: () => void
+    refresh.mockReturnValueOnce(new Promise(resolve => { failReload = () => resolve(null) }))
+    await click('Second')
+    expect(refresh).toHaveBeenCalledOnce()
+
+    if (order === 'before') await act(async () => failReload())
+    phase = 'complete'
+    await act(() => vi.advanceTimersByTimeAsync(500))
+    if (order === 'after') {
+      expect(refresh).toHaveBeenCalledOnce()
+      await act(async () => failReload())
+    }
+    expect(refresh).toHaveBeenCalledTimes(2)
+    await act(() => vi.advanceTimersByTimeAsync(3_000))
+    expect(refresh).toHaveBeenCalledTimes(2)
   })
 })

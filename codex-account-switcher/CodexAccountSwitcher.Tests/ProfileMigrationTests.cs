@@ -11,6 +11,82 @@ public sealed class ProfileMigrationTests : IDisposable
     private readonly NoOpProcessService _processService = new();
 
     [Fact]
+    public void LockedLegacyRegistryCanBeRetriedWithoutLosingProfiles()
+    {
+        var layout = CreateLayout("locked-home");
+        var database = new SqliteAppDatabase(Path.Combine(_root, "switcher.db"));
+        var service = new AccountSwitcherService(layout, _fileSystem, _processService, database);
+        WriteLegacyProfiles(layout, new ProfileDefinition("existing", "Existing"));
+        var registryPath = Path.Combine(layout.ProfilesDirectory, "profiles.json");
+
+        using (File.Open(registryPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.ThrowsAny<IOException>(() => service.ListProfiles());
+
+        Assert.False(database.IsProfileSetInitialized(layout));
+        Assert.Equal("existing", Assert.Single(service.ListProfiles()).Name);
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("{}")]
+    [InlineData("null")]
+    [InlineData("""{"profiles":[{}]}""")]
+    [InlineData("""{"profiles":[{"name":"first","displayName":"First"},{}]}""")]
+    [InlineData("""{"profiles":[null]}""")]
+    [InlineData("""{"profiles":[{"name":"valid"}]}""")]
+    [InlineData("""{"profiles":[{"name":"../invalid","displayName":"Invalid"}]}""")]
+    [InlineData("""{"profiles":[{"name":"one","displayName":"First"},{"name":"ONE","displayName":"Second"}]}""")]
+    public void InvalidLegacyRegistryIsPreservedForRepair(string invalidRegistry)
+    {
+        var layout = CreateLayout("invalid-home");
+        var database = new SqliteAppDatabase(Path.Combine(_root, "switcher.db"));
+        var service = new AccountSwitcherService(layout, _fileSystem, _processService, database);
+        Directory.CreateDirectory(layout.ProfilesDirectory);
+        var registryPath = Path.Combine(layout.ProfilesDirectory, "profiles.json");
+        File.WriteAllText(registryPath, invalidRegistry);
+
+        Assert.Throws<InvalidDataException>(() => service.AddProfile("New profile"));
+        Assert.False(database.IsProfileSetInitialized(layout));
+        Assert.Equal(invalidRegistry, File.ReadAllText(registryPath));
+        WriteLegacyProfiles(layout, new ProfileDefinition("restored", "Restored"));
+        Assert.Equal("restored", Assert.Single(service.ListProfiles()).Name);
+    }
+
+    [Fact]
+    public void MigrationDoesNotPublishPartialLegacyRegistryAndRetriesAfterRepair()
+    {
+        var layout = CreateLayout("migrated-home");
+        Directory.CreateDirectory(layout.ProfilesDirectory);
+        var registryPath = Path.Combine(layout.ProfilesDirectory, "profiles.json");
+        const string broken = """{"profiles":[{"name":"Работа 1","displayName":"First"},{}]}""";
+        File.WriteAllText(registryPath, broken);
+
+        Assert.Throws<InvalidDataException>(() => SqliteAppDatabase.MigrateData(_root, layout.CodexHome));
+        var destination = Path.Combine(_root, "switcher-v3.db");
+        Assert.False(File.Exists(destination));
+        Assert.Equal(broken, File.ReadAllText(registryPath));
+
+        var original = new ProfileDefinition("Работа 1", "Работа");
+        WriteLegacyProfiles(layout, original);
+        SqliteAppDatabase.MigrateData(_root, layout.CodexHome);
+        Assert.Equal(original, Assert.Single(new SqliteAppDatabase(destination).LoadProfiles(layout)));
+    }
+
+    [Fact]
+    public void AmbiguousExistingSqliteProfilesRemainIntactAfterARefusedWrite()
+    {
+        var layout = CreateLayout("ambiguous-home");
+        var database = new SqliteAppDatabase(Path.Combine(_root, "switcher.db"));
+        var service = new AccountSwitcherService(layout, _fileSystem, _processService, database);
+        var original = new[] { new ProfileDefinition("one", "First"), new ProfileDefinition("ONE", "Second") };
+        database.SaveProfiles(layout, original);
+
+        Assert.Throws<InvalidDataException>(() => service.ListProfiles());
+        Assert.Throws<InvalidDataException>(() => service.AddProfile("Another"));
+        Assert.Equal(original, database.LoadProfiles(layout).ToArray());
+    }
+
+    [Fact]
     public void EmptySqliteProfileSetDoesNotImportLegacyProfilesCreatedLater()
     {
         var layout = CreateLayout("home");

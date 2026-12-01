@@ -129,13 +129,15 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         _processService.InstalledDesktopVersion = version;
         var service = new AccountSwitcherService(_layout, _fileSystem, _processService, database,
             chatSessions: sessions, continueChats: () => true, realtimeChats: () => false);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-
         async Task<SwitchResult> Transition(string profile, bool updateCatalog = false)
         {
+            // Each user action has its own cancellation window. Sharing one across
+            // all three can cancel the last transition while it is still observing.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             _processService.Reset();
             long readyAt = 0;
             long windowReady = 0;
+            TimeSpan? checkedAfter = null;
             _processService.OnLaunch = () =>
             {
                 readyAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -145,6 +147,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
             var result = await service.SwitchToAsync(profile, timeout.Token, status =>
             {
                 statuses.Add(status);
+                if (status.Phase == "checking") checkedAfter = Stopwatch.GetElapsedTime(windowReady);
                 if (updateCatalog && status.Phase == "waiting")
                 {
                     database.ApplyCompatibilityCatalog(new(2, [new(version, false, 30, null, null)]));
@@ -155,8 +158,10 @@ public sealed class AccountSwitcherServiceTests : IDisposable
             var waiting = Assert.Single(statuses, status => status.Phase == "waiting");
             Assert.Equal(2_000, waiting.DurationMs);
             Assert.InRange(waiting.Deadline!.Value, readyAt + 2_000, readyAt + 2_500);
-            Assert.True(Stopwatch.GetElapsedTime(windowReady) >= TimeSpan.FromSeconds(2));
-            Assert.Contains(statuses, status => status.Phase == "checking");
+            Assert.NotNull(checkedAfter);
+            Assert.True(checkedAfter.Value >= TimeSpan.FromSeconds(2));
+            if (updateCatalog)
+                Assert.True(checkedAfter.Value < TimeSpan.FromSeconds(25), $"Expected original 2s grace, observed {checkedAfter}.");
             return result;
         }
 

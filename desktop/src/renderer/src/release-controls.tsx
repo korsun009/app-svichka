@@ -20,7 +20,10 @@ export function useReleaseControls({ put, dismiss, notify }: ReturnType<typeof u
       pending = true
       try {
         const current = await window.codexSwitcher.updates.get()
-        if (mounted) setState(current)
+        if (mounted) {
+          setState(current)
+          setFailed(false)
+        }
       } catch { if (mounted) setFailed(true) }
       finally { pending = false }
     }

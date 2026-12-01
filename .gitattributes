@@ -1,0 +1,2 @@
+# Keep the three supplied SVG masters byte-for-byte identical on Windows.
+desktop/src/renderer/src/assets/svichka-*.svg text eol=lf

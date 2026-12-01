@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
@@ -11,10 +12,11 @@ interface PackageConfig {
     appId: string
     productName: string
     extraMetadata: { author: { name: string; url: string } }
-    nsis: { guid: string; deleteAppDataOnUninstall: boolean }
+    nsis: { guid: string; deleteAppDataOnUninstall: boolean; installerIcon: string; uninstallerIcon: string }
     publish: Array<{ provider: string; owner: string; repo: string; channel: string; releaseType: string }>
     extraResources: Array<{ from: string; to: string }>
     win: {
+      icon: string
       artifactName: string
       signtoolOptions: { signingHashAlgorithms: string[]; rfc3161TimeStampServer: string }
       target: Array<{ target: string; arch: string[] }>
@@ -23,6 +25,35 @@ interface PackageConfig {
 }
 
 describe('release configuration', () => {
+  it('ships the three original Svichka SVGs without altering their embedded artwork', () => {
+    const originals = {
+      'svichka-graphite.svg': '9c8e1b742578ec11d803622a233c0ce78030bd436f41ea066373055d69928668',
+      'svichka-textile.svg': 'f099741851ffdf66d6cde925aa2050e38f9cdb2b923e5a424f955bcf14ca2364',
+      'svichka-mono.svg': '9eeeabf1a45d4c24f3343adc589f015ce427e25ff4ff0aab302635140e9b893c'
+    }
+    for (const [file, digest] of Object.entries(originals)) {
+      const source = readFileSync(join(process.cwd(), 'src/renderer/src/assets', file))
+      expect(createHash('sha256').update(source).digest('hex')).toBe(digest)
+    }
+  })
+
+  it('uses the same multi-resolution Graphite icon for Windows binaries, installers and uninstallers', () => {
+    const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
+    const icon = readFileSync(join(process.cwd(), config.build.win.icon))
+    expect(config.build.nsis.installerIcon).toBe(config.build.win.icon)
+    expect(config.build.nsis.uninstallerIcon).toBe(config.build.win.icon)
+    expect(readFileSync(join(process.cwd(), '../codex-account-switcher/Assets/AppIcon.ico')).equals(icon)).toBe(true)
+    expect(icon.readUInt16LE(2)).toBe(1) // ICO, not a cursor
+    const sizes: number[] = []
+    for (let frame = 0; frame < icon.readUInt16LE(4); frame++) {
+      const offset = 6 + frame * 16
+      expect(icon[offset]).toBe(icon[offset + 1])
+      expect(icon.readUInt16LE(offset + 6)).toBe(32)
+      sizes.push(icon[offset] || 256)
+    }
+    expect(sizes).toEqual(expect.arrayContaining([16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256]))
+  })
+
   it('uses the same Svichka product name for desktop and worker binaries', () => {
     const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
     const worker = readFileSync(join(process.cwd(), '../codex-account-switcher/codex-account-switcher.csproj'), 'utf8')

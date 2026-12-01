@@ -1,5 +1,7 @@
 # Svichka for Windows
 
+<img src="../../desktop/src/renderer/src/assets/svichka-graphite.svg" alt="" width="80" height="80">
+
 [Main README](../../README.md) | [Русский](../ru/README.md) | [中文](../zh/README.md)
 
 Svichka is an open-source Windows app for switching multiple OpenAI Codex accounts, viewing 5-hour and weekly limits, and optionally controlling Codex through Telegram. Saved profiles share the local project and chat sidebar on this computer.

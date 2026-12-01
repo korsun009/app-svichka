@@ -8,12 +8,15 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
   const [starting, setStarting] = useState(false)
   const lock = useRef<string | null>(null)
   const pending = useRef(new Map<string, number | undefined>())
+  const mounted = useRef(false)
   const translator = useRef(t)
   useEffect(() => { translator.current = t }, [t])
 
   useEffect(() => {
+    mounted.current = true
     const operations = pending.current
     return () => {
+      mounted.current = false
       for (const timer of operations.values()) window.clearTimeout(timer)
       operations.clear()
     }
@@ -29,17 +32,29 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
     const name = profile.displayName
     const resultKey = runtime.state === 'closed' ? 'profiles.opened' : profile.active ? 'profiles.restarted' : 'profiles.switched'
 
-    function release() {
+    function unlockStart() {
       if (lock.current !== id) return
       lock.current = null
       setStarting(false)
-      void refresh()
+    }
+
+    let firstReload: Promise<unknown> | undefined
+    function syncProfile(final = false) {
+      unlockStart()
+      if (!firstReload) {
+        firstReload = refresh().catch(() => null)
+      }
+      if (final) {
+        void firstReload.then(result => {
+          if (result === null && mounted.current) return refresh().catch(() => null)
+        })
+      }
     }
     function finish(content: NoticeContent) {
       pending.current.delete(id)
       setActive(pending.current.size > 0)
       put(id, content)
-      release()
+      syncProfile(true)
     }
 
     let recovering = false
@@ -56,7 +71,7 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
           countdown: status.phase === 'waiting' && status.deadline !== null
             ? { deadline: status.deadline, durationMs: status.durationMs } : undefined
         })
-        release()
+        syncProfile()
       } else if (status.phase === 'replaced') {
         finish({ message: tr('notifications.replaced', { name }), tone: 'info' })
       } else if (status.phase === 'failed') {
@@ -112,7 +127,7 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
           if (failures === 3) {
             put(id, { message: translator.current('notifications.disconnected', { name }), tone: 'warning', pinned: true })
             previous = ''
-            release()
+            unlockStart()
           }
         }
         if (pending.current.has(id)) pending.current.set(id, window.setTimeout(() => void poll(), failures >= 3 ? 2500 : 500))

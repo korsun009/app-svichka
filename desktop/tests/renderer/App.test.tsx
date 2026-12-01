@@ -245,7 +245,15 @@ describe('App', () => {
     setup()
     await screen.findByText('Профилей пока нет')
     const logo = screen.getByRole('img', { name: 'Svichka' })
-    expect(logo).toHaveAttribute('src', expect.stringMatching(/logo/i))
+    expect(logo).toHaveAttribute('src', expect.stringContaining('svichka-graphite.svg'))
+  })
+
+  it('explains an unavailable restart on the card even when that profile is active', async () => {
+    setup(undefined, { ...bootstrap, profiles: [{ ...active, credentialStatus: 'expired' }] })
+    const card = await screen.findByRole('article')
+    expect(within(card).getByText('Активный профиль')).toBeVisible()
+    expect(card.querySelector('.profile-status')).toHaveTextContent('Срок действия входа истёк')
+    expect(within(card).getByRole('button', { name: 'Перезапустить' })).toBeDisabled()
   })
 
   it('reveals an API secret only in the one-time dialog', async () => {

@@ -1,5 +1,7 @@
 # Svichka для Windows
 
+<img src="../../desktop/src/renderer/src/assets/svichka-graphite.svg" alt="" width="80" height="80">
+
 [Главная](../../README.md) | [English](../en/README.md) | [中文](../zh/README.md)
 
 Svichka — открытая Windows-программа для безопасного переключения нескольких аккаунтов OpenAI Codex, просмотра пятичасовых и недельных лимитов и удалённого управления через Telegram. При переключении профиля сохраняются локальные проекты, привязки чатов и разделы боковой панели.

@@ -90,7 +90,7 @@ export function ProfilesPage({ data, limits, language, runtime, actions, refresh
     setMode(null)
   }
 
-  return <section className="page-stack">
+  return <section className="page-stack profiles-page">
     <PageHeader title={t('accounts.title')}>
       <button className="button button--primary" disabled={actions.busy} onClick={() => show({ type: pending ? 'resume' : 'create' })}>
         {pending ? <KeyRound size={16} /> : <Plus size={17} />}{t(pending ? 'profiles.resume' : 'profiles.create')}
@@ -113,8 +113,12 @@ export function ProfilesPage({ data, limits, language, runtime, actions, refresh
               <span className={'credential-dot credential-dot--' + profile.credentialStatus} />
               <span className="credential-hint" aria-hidden="true">{credential}</span>
             </span>
-            <h2 title={profile.displayName}>{profile.displayName}</h2>
-            {profile.active && <span className="sr-only">{t('accounts.activeProfile')}</span>}
+            <div className="profile-identity">
+              <h2 title={profile.displayName}>{profile.displayName}</h2>
+              {profile.active && <span className="profile-active-label">{t('accounts.activeProfile')}</span>}
+              {(!profile.active || profile.credentialStatus !== 'ready') &&
+                <span aria-hidden="true" className={'profile-status profile-status--' + profile.credentialStatus}>{credential}</span>}
+            </div>
             <button className="icon-button profile-card__settings" disabled={actions.busy || pending}
               aria-label={t('profiles.editNamed', { name: profile.displayName })} title={t('profiles.edit')}
               onClick={() => show({ type: 'edit', profile })}><Settings size={16} /></button>

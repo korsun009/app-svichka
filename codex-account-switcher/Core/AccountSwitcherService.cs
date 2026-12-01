@@ -673,21 +673,23 @@ public sealed partial class AccountSwitcherService
         return NormalizeProfiles(_profileStore.LoadProfiles(_layout));
     }
 
-    private IReadOnlyList<ProfileDefinition> LoadLegacyProfileDefinitions()
-    {
-        if (!_fileSystem.FileExists(ProfilesRegistryPath))
-        {
-            return [];
-        }
+    private IReadOnlyList<ProfileDefinition> LoadLegacyProfileDefinitions() =>
+        ReadLegacyProfileDefinitions(ProfilesRegistryPath, _fileSystem.ReadAllText) ?? [];
 
+    internal static IReadOnlyList<ProfileDefinition>? ReadLegacyProfileDefinitions(string path, Func<string, string> readText)
+    {
         try
         {
-            var registry = JsonSerializer.Deserialize<ProfileRegistry>(_fileSystem.ReadAllText(ProfilesRegistryPath));
-            return NormalizeProfiles(registry?.Profiles ?? []);
+            var registry = JsonSerializer.Deserialize<ProfileRegistry>(readText(path));
+            if (registry?.Profiles is null)
+                throw new InvalidDataException("В прежнем списке профилей отсутствует массив профилей.");
+            return NormalizeProfiles(registry.Profiles);
         }
-        catch
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (JsonException ex)
         {
-            return [];
+            throw new InvalidDataException("Не удалось прочитать прежний список профилей.", ex);
         }
     }
 
@@ -703,29 +705,26 @@ public sealed partial class AccountSwitcherService
         _fileSystem.WriteAllTextAtomic(ProfilesRegistryPath, JsonSerializer.Serialize(new ProfileRegistry(normalized), JsonOptions));
     }
 
-    internal static List<ProfileDefinition> NormalizeProfiles(IEnumerable<ProfileDefinition> profiles)
+    private static List<ProfileDefinition> NormalizeProfiles(IEnumerable<ProfileDefinition> profiles)
     {
         var normalized = new List<ProfileDefinition>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var profile in profiles)
         {
-            if (string.IsNullOrWhiteSpace(profile.Name))
-            {
-                continue;
-            }
+            if (profile is null || string.IsNullOrWhiteSpace(profile.Name) || profile.DisplayName is null)
+                throw new InvalidDataException("В списке профилей есть запись без идентификатора или названия.");
 
             try
             {
                 PathSafety.EnsureSafeProfileName(profile.Name);
             }
-            catch
+            catch (InvalidOperationException ex)
             {
-                continue;
+                throw new InvalidDataException("В списке профилей есть недопустимый идентификатор.", ex);
             }
 
-            if (normalized.Any(item => string.Equals(item.Name, profile.Name, StringComparison.OrdinalIgnoreCase)))
-            {
-                continue;
-            }
+            if (!names.Add(profile.Name))
+                throw new InvalidDataException("В списке профилей есть повторяющийся идентификатор.");
 
             normalized.Add(profile with { DisplayName = CleanDisplayName(profile.DisplayName) });
         }
