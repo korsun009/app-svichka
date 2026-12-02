@@ -70,15 +70,18 @@ public sealed class V3OperationsTests : IDisposable
         var database = CreateDatabase();
         var time = DateTimeOffset.UtcNow;
         database.SaveLimits(_root, "profile", "one",
-            CodexUsageResult.Succeeded(new CodexUsageWindow(71, time), null, time));
+            CodexUsageResult.Succeeded(new CodexUsageWindow(71, time), null, time) with { PlanName = "Pro 100" });
         database.SaveLimits(_root, "profile", "one", CodexUsageResult.Failed("network"), retainPrior: true);
         Assert.Empty(database.ReadLimits(_root, _ => "changed"));
         var stale = Assert.Single(database.ReadLimits(_root, _ => "one")).Value;
         Assert.Equal(time, stale.FetchedAt);
         Assert.Equal(71, stale.FiveHour?.PercentLeft);
+        Assert.Equal("Pro 100", stale.PlanName);
         Assert.False(stale.Success);
         database.SaveLimits(_root, "profile", "two", CodexUsageResult.Failed("network"), retainPrior: true);
-        Assert.Null(Assert.Single(database.ReadLimits(_root)).Value.FiveHour);
+        var replaced = Assert.Single(database.ReadLimits(_root)).Value;
+        Assert.Null(replaced.FiveHour);
+        Assert.Null(replaced.PlanName);
     }
 
     [Fact]

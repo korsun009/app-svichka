@@ -265,7 +265,7 @@ public sealed partial class SqliteAppDatabase
             command.Parameters.AddWithValue("$name", name);
             command.Parameters.AddWithValue("$credential", credentialVersion);
             if (command.ExecuteScalar() is string raw && JsonSerializer.Deserialize<CodexUsageResult>(raw) is { } old)
-                data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, FetchedAt = old.FetchedAt };
+                data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, FetchedAt = old.FetchedAt, PlanName = old.PlanName };
             command.Parameters.Clear();
         }
         command.CommandText = """

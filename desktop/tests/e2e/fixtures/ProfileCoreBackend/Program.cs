@@ -165,7 +165,7 @@ sealed class FixtureUsage(string root) : HttpMessageHandler
         var body = accountIds.Single() switch
         {
             "fixture-weekly" => $$$"""
-                {"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":{{{(updated ? 62 : 39)}}},
+                {"plan_type":"{{{(updated ? "plus" : "prolite")}}}","rate_limit":{"primary_window":{"used_percent":{{{(updated ? 62 : 39)}}},
                 "limit_window_seconds":604800,"reset_at":1796173200},"secondary_window":null}}
                 """,
             "fixture-dual" => """

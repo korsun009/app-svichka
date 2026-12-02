@@ -64,6 +64,7 @@ export interface ProfileLimits {
   name: string
   displayName: string
   success: boolean
+  planName?: string | null
   fiveHour: LimitWindow | null
   weekly: LimitWindow | null
   fetchedAt: string | null

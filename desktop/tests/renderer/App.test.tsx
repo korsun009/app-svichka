@@ -245,7 +245,7 @@ describe('App', () => {
     setup()
     await screen.findByText('Профилей пока нет')
     const logo = screen.getByRole('img', { name: 'Svichka' })
-    expect(logo).toHaveAttribute('src', expect.stringContaining('svichka-graphite.svg'))
+    expect(logo).toHaveAttribute('src', expect.stringContaining('svichka-textile.svg'))
   })
 
   it('explains an unavailable restart on the card even when that profile is active', async () => {
@@ -392,7 +392,7 @@ describe('App', () => {
         const empty = { success: false, fiveHour: null, weekly: null, fetchedAt: null, error: null }
         return [
           { ...empty, name: 'cached', displayName: 'Cached', success: refreshed,
-            fiveHour: { percentLeft: refreshed ? 72 : 12, resetAt: null },
+            planName: refreshed ? 'Plus' : 'Pro 100', fiveHour: { percentLeft: refreshed ? 72 : 12, resetAt: null },
             fetchedAt: '2026-08-07T10:00:00Z', error: refreshed ? null : 'fixture timeout' },
           { ...empty, name: 'pending', displayName: 'Pending' }
         ]
@@ -401,11 +401,14 @@ describe('App', () => {
     await clickNav('Лимиты Codex')
     expect(await screen.findByText('Последние доступные данные')).toBeVisible()
     expect(screen.getByText('Ждём первой проверки')).toBeVisible()
+    expect(screen.getByText('Подписка · Pro 100')).toBeVisible()
+    expect(screen.getByText('Подписка неизвестна')).toBeVisible()
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '12')
     selectTab('Обновить')
     await waitFor(() => expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '72'))
     expect(invoke).toHaveBeenCalledWith('refreshLimits', undefined)
     expect(screen.queryByText('Последние доступные данные')).toBeNull()
+    expect(screen.getByText('Подписка · Plus')).toBeVisible()
   })
 
   it('shares weekly-only limits by profile ID and updates the cards after a manual refresh', async () => {

@@ -8,14 +8,14 @@ Svichka — открытая Windows-программа для безопасн�
 
 Разработчик — **`korsyn.<div>`**. Приложение распространяется по [лицензии MIT](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-## Скачать 3.1.2
+## Скачать 3.2.0
 
 Файлы находятся в [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest). Проверяйте их по `SHA256SUMS.txt`.
 
 | Windows | Универсальный EXE | Установщик архитектуры | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-x64-Setup.exe` | `Svichka-3.1.2-x64-Setup.msi` | `Svichka-3.1.2-x64-Portable.zip` |
-| 10 x86 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-ia32-Setup.exe` | `Svichka-3.1.2-ia32-Setup.msi` | `Svichka-3.1.2-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-x64-Setup.exe` | `Svichka-3.2.0-x64-Setup.msi` | `Svichka-3.2.0-x64-Portable.zip` |
+| 10 x86 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-ia32-Setup.exe` | `Svichka-3.2.0-ia32-Setup.msi` | `Svichka-3.2.0-ia32-Portable.zip` |
 
 `ia32` означает 32-битную x86-сборку. .NET отдельно устанавливать не нужно. macOS, Linux, Windows 8 и 8.1 не поддерживаются.
 
@@ -69,7 +69,7 @@ Pop-Location
 pwsh -File .\scripts\build-release.ps1
 ```
 
-См. [изменения 3.1.2](../RELEASE_NOTES_3.1.2.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
+См. [изменения 3.2.0](../RELEASE_NOTES_3.2.0.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
 
 ## Экспорт и импорт профилей
 

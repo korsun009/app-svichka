@@ -28,18 +28,20 @@ export function LimitsPage({ profiles, limits, query, t, language, actions }: {
     </div> : null}
     {limits.length > 0 && <div className="limit-grid">{limits.map(item => {
       const profile = byName.get(item.name)
-      const cached = Boolean(item.fiveHour || item.weekly)
+      const hasWindows = Boolean(item.fiveHour || item.weekly)
+      const cached = hasWindows || Boolean(item.fetchedAt)
       const waiting = !item.success && !cached && !item.fetchedAt && !item.error
       return <article className="limit-card" key={item.name}>
         <header className="limit-card__head">
           <ProfileIcon value={profile?.icon} size={18} />
           <div className="row-copy"><h2 title={profile?.displayName ?? item.displayName}>{profile?.displayName ?? item.displayName}</h2>
+            <span>{item.planName ? t('limits.plan', { name: item.planName }) : t('limits.unknownPlan')}</span>
             {item.fetchedAt && <span>{t('limits.fetchedAt', { date: formatDateTime(item.fetchedAt, language) })}</span>}
           </div>
         </header>
         {waiting ? <p className="limit-warning limit-warning--pending"><Clock3 size={14} />{t('limits.pending')}</p>
           : !item.success && <p className="limit-warning"><TriangleAlert size={14} />{t(cached ? 'limits.stale' : 'limits.unavailable')}</p>}
-        {cached ? <UsageMeters usage={item} t={t} language={language} />
+        {hasWindows ? <UsageMeters usage={item} t={t} language={language} />
           : item.success && <p className="limit-warning limit-warning--pending">{t('limits.noWindows')}</p>}
       </article>
     })}</div>}

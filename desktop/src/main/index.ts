@@ -6,7 +6,7 @@ import applicationIcon from '../../build/icon.ico?asset'
 import { defaultWindowBehavior, isWindowBehavior, type BridgeResponse, type WindowBehavior } from '../shared/contracts'
 import { rendererReadinessArgument } from '../shared/ipc'
 import { APP_NAME } from '../shared/branding'
-import { autostartArgument, clearAutostartArgument, autostartMatches, clearAutostart, syncAutostart } from './autostart'
+import { autostartArgument, clearAutostartArgument, autostartMatches, clearAutostart, readAutostartEntries, syncAutostart } from './autostart'
 import { BackendClient } from './backend-client'
 import { registerIpc, unregisterIpc } from './ipc'
 import {
@@ -18,10 +18,12 @@ import { DesktopTray, type DesktopState } from './tray'
 import { createWindowOptions } from './window-security'
 import { Workers } from './workers'
 
+const loginSettings = { readEntries: readAutostartEntries, setLoginItemSettings: app.setLoginItemSettings.bind(app) }
+
 if (!launchUpdateHelperIfRequested()) {
   if (app.isPackaged && process.platform === 'win32' && process.argv.includes(clearAutostartArgument)) {
-    void app.whenReady().then(() => {
-      clearAutostart(app, process.execPath)
+    void app.whenReady().then(async () => {
+      await clearAutostart(loginSettings, process.execPath)
       app.quit()
     }).catch(() => app.exit(1))
   } else {
@@ -67,6 +69,7 @@ async function runDesktop(): Promise<void> {
   let allowQuit = false
   let initialized = false
   let savingSettings = false
+  let startupAutostart: Promise<void> | undefined
   let showOnReady = !process.argv.includes(autostartArgument)
   const backend = new BackendClient()
   const workers = new Workers(backend, isE2E)
@@ -119,8 +122,9 @@ async function runDesktop(): Promise<void> {
     savingSettings = true
     try {
       if (ownsAutostart && previous.startAtLogin !== value.startAtLogin) {
-        syncAutostart(app, process.execPath, value.startAtLogin, true)
-        if (!autostartMatches(app, process.execPath, value.startAtLogin)) throw new Error()
+        await startupAutostart
+        await syncAutostart(loginSettings, process.execPath, value.startAtLogin, true)
+        if (!await autostartMatches(loginSettings, process.execPath, value.startAtLogin)) throw new Error()
       }
       const result = await backend.invoke<WindowBehavior>('setWindowBehavior', value)
       if (!result.ok || !result.data) throw new Error()
@@ -129,7 +133,7 @@ async function runDesktop(): Promise<void> {
       return result
     } catch {
       if (ownsAutostart && previous.startAtLogin !== value.startAtLogin) {
-        try { syncAutostart(app, process.execPath, previous.startAtLogin) } catch { /* Reconciled on next launch. */ }
+        try { await syncAutostart(loginSettings, process.execPath, previous.startAtLogin) } catch { /* Reconciled on next launch. */ }
       }
       return { id: '', ok: false, data: null, error: null }
     } finally {
@@ -238,8 +242,10 @@ async function runDesktop(): Promise<void> {
       } finally {
         readiness?.cancel()
       }
-      if (ownsAutostart) {
-        try { syncAutostart(app, process.execPath, desktopState.windowBehavior.startAtLogin) } catch { /* Registry access can be restricted. */ }
+      if (ownsAutostart && !savingSettings) {
+        startupAutostart = syncAutostart(loginSettings, process.execPath, desktopState.windowBehavior.startAtLogin)
+          .catch(() => { /* Registry access can be restricted. */ })
+        await startupAutostart
       }
       if (stopPromise || allowQuit) return
       workers.start()

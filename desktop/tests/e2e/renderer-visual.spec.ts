@@ -117,6 +117,8 @@ async function exercise(page: Page, prefix: string) {
   await expect(page.getByRole('progressbar')).toHaveCount(5)
   const logo = page.getByRole('img', { name: 'Svichka', exact: true })
   await expect(logo).toBeInViewport()
+  await expect(logo).toHaveAttribute('src', /svichka-textile.*\.svg$/)
+  await expect(logo).toHaveCSS('width', '48px')
   await logo.evaluate(node => (node as HTMLImageElement).decode())
   const banner = page.locator('.profiles-page > .page-header')
   await verifyArtwork(banner, 'backgroundImage')

@@ -28,11 +28,11 @@ const settings = {
   }
 }
 const limits = [
-  { name: 'personal', displayName: 'Личный Codex', success: true, fiveHour: { percentLeft: 78, resetAt: reset }, weekly: { percentLeft: 42, resetAt: '2026-12-05T13:00:00Z' }, fetchedAt: at, error: null },
-  { name: 'work', displayName: 'Рабочий', success: true, fiveHour: { percentLeft: 12, resetAt: reset }, weekly: { percentLeft: 60, resetAt: '2026-12-02T10:30:00Z' }, fetchedAt: at, error: null },
+  { name: 'personal', displayName: 'Личный Codex', success: true, planName: 'Pro 100', fiveHour: { percentLeft: 78, resetAt: reset }, weekly: { percentLeft: 42, resetAt: '2026-12-05T13:00:00Z' }, fetchedAt: at, error: null },
+  { name: 'work', displayName: 'Рабочий', success: true, planName: 'Plus', fiveHour: { percentLeft: 12, resetAt: reset }, weekly: { percentLeft: 60, resetAt: '2026-12-02T10:30:00Z' }, fetchedAt: at, error: null },
   { name: 'lab', displayName: 'Эксперименты с длинным названием', success: false, fiveHour: null, weekly: { percentLeft: 30, resetAt: null }, fetchedAt: at, error: null }
 ]
-const diagnostics = { backendVersion: '3.1.2', codexHome: 'C:\\Users\\fixture\\.codex', codexShells: 1, codexAppServers: 1, remoteApiConfigured: true, warnings: [] }
+const diagnostics = { backendVersion: '3.2.0', codexHome: 'C:\\Users\\fixture\\.codex', codexShells: 1, codexAppServers: 1, remoteApiConfigured: true, warnings: [] }
 const backups = [
   { id: 'manual-20261129-121400-421', createdAt: at, verified: true, kind: 'manual' },
   { id: 'pre-switch-20261129-120000-000', createdAt: at, verified: true, kind: 'automatic' },
@@ -48,7 +48,7 @@ const keys = [
   { id: 'second', label: 'Локальная автоматизация', access: 'control', createdAt: at }
 ]
 const connections = [{ id: 'integration', displayName: 'Внутренний шлюз', endpoint: 'https://gateway.example/health', type: 'webhook', hasToken: true, createdUtc: at }]
-const update = { supported: true, phase: 'available', currentVersion: '3.1.2', availableVersion: '3.1.3', releaseDate: null, downloadPercent: null, announcement: null }
+const update = { supported: true, phase: 'available', currentVersion: '3.2.0', availableVersion: '3.2.1', releaseDate: null, downloadPercent: null, announcement: null }
 
 let pending
 const switchTickets = new Map()

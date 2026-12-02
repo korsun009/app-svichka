@@ -8,14 +8,14 @@ Svichka is an open-source Windows app for switching multiple OpenAI Codex accoun
 
 Developed by **`korsyn.<div>`** under the [MIT license](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-## Download 3.1.2
+## Download 3.2.0
 
 Get the release from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-x64-Setup.exe` | `Svichka-3.1.2-x64-Setup.msi` | `Svichka-3.1.2-x64-Portable.zip` |
-| 10 x86 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-ia32-Setup.exe` | `Svichka-3.1.2-ia32-Setup.msi` | `Svichka-3.1.2-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-x64-Setup.exe` | `Svichka-3.2.0-x64-Setup.msi` | `Svichka-3.2.0-x64-Portable.zip` |
+| 10 x86 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-ia32-Setup.exe` | `Svichka-3.2.0-ia32-Setup.msi` | `Svichka-3.2.0-ia32-Portable.zip` |
 
 `ia32` means 32-bit x86 Windows. Builds are self-contained. macOS, Linux, Windows 8, and Windows 8.1 are unsupported.
 
@@ -49,7 +49,7 @@ See the [GUI and Telegram setup guide](../TELEGRAM_GUI_SETUP.md), [Remote API](.
 
 Community translations are welcome through a fork and pull request. Edit [`desktop/src/renderer/src/locales/translations.json`](../../desktop/src/renderer/src/locales/translations.json), preserve the key tree and `{{placeholders}}`, validate, and open a PR. See [TRANSLATIONS.md](../TRANSLATIONS.md).
 
-Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v3.1.2 release notes](../RELEASE_NOTES_3.1.2.md).
+Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v3.2.0 release notes](../RELEASE_NOTES_3.2.0.md).
 
 ## Encrypted profile transfer
 

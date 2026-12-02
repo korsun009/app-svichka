@@ -13,14 +13,14 @@ Svichka is an open-source Windows desktop app for safely switching between multi
 
 Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
 
-## Download v3.1.2
+## Download v3.2.0
 
 Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify them with `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-x64-Setup.exe` | `Svichka-3.1.2-x64-Setup.msi` | `Svichka-3.1.2-x64-Portable.zip` |
-| 10 x86 | `Svichka-3.1.2-Setup.exe` | `Svichka-3.1.2-ia32-Setup.exe` | `Svichka-3.1.2-ia32-Setup.msi` | `Svichka-3.1.2-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-x64-Setup.exe` | `Svichka-3.2.0-x64-Setup.msi` | `Svichka-3.2.0-x64-Portable.zip` |
+| 10 x86 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-ia32-Setup.exe` | `Svichka-3.2.0-ia32-Setup.msi` | `Svichka-3.2.0-ia32-Portable.zip` |
 
 `ia32` is the Electron name for 32-bit x86 Windows. The self-contained builds do not require a separate .NET installation. macOS, Linux, Windows 8, and Windows 8.1 are not supported.
 
@@ -92,7 +92,7 @@ pwsh -File .\scripts\build-release.ps1
 
 The production build rejects unsigned executables by default. `-AllowUnsigned` is reserved for explicit local candidates and does not make them signed.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [v3.1.2 release notes](docs/RELEASE_NOTES_3.1.2.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [v3.2.0 release notes](docs/RELEASE_NOTES_3.2.0.md).
 
 ## License
 

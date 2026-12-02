@@ -70,7 +70,8 @@ public sealed class CodexUsageService
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-        var windows = ParseUsageWindows(document.RootElement);
+        var planCode = GetString(document.RootElement, "plan_type");
+        var windows = ParseUsageWindows(document.RootElement, !string.IsNullOrWhiteSpace(planCode));
         if (windows.FiveHour is null && windows.Weekly is null && !windows.ExplicitlyAbsent)
         {
             // A successful HTTP status can carry a changed or incomplete schema.
@@ -79,8 +80,31 @@ public sealed class CodexUsageService
                 with { Retryable = true };
         }
 
-        return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow);
+        return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow)
+            with { PlanName = ReadPlanName(planCode) };
     }
+
+    // Mirrors the Codex status labels for RateLimitStatusPayload.plan_type.
+    private static string? ReadPlanName(string? code) =>
+        code switch
+        {
+            "free" => "Free",
+            "go" => "Go",
+            "plus" => "Plus",
+            "prolite" => "Pro 100",
+            "promax" => "Pro 500",
+            "pro" => "Pro 200",
+            "team" or "self_serve_business_usage_based" => "Business",
+            "self_serve_business_prolite" => "Business Premium",
+            "enterprise_cbp_automation" => "Enterprise (Automation)",
+            "business" or "enterprise" or "ent26" or "enterprise_cbp_usage_based" => "Enterprise",
+            "edu" or "education" => "Edu",
+            "edu_plus" => "Edu Plus",
+            "edu_pro" => "Edu Pro",
+            "sci" => "Academic Researchers",
+            "sci_plus" => "Academic Researchers Plus",
+            _ => null
+        };
 
     private static AuthReadResult ReadAuth(ReadOnlySpan<byte> authDocument)
     {
@@ -107,7 +131,7 @@ public sealed class CodexUsageService
         }
     }
 
-    private static (CodexUsageWindow? FiveHour, CodexUsageWindow? Weekly, bool ExplicitlyAbsent) ParseUsageWindows(JsonElement root)
+    private static (CodexUsageWindow? FiveHour, CodexUsageWindow? Weekly, bool ExplicitlyAbsent) ParseUsageWindows(JsonElement root, bool hasPlanCode)
     {
         var candidates = new List<CandidateWindow>();
         var scope = root;
@@ -115,11 +139,18 @@ public sealed class CodexUsageService
         {
             foreach (var key in new[] { "rate_limit", "rateLimits", "rateLimit" })
             {
-                if (!root.TryGetProperty(key, out var primary) || primary.ValueKind != JsonValueKind.Object)
+                if (!root.TryGetProperty(key, out var primary))
                     continue;
+                if (primary.ValueKind != JsonValueKind.Object)
+                    return (null, null, hasPlanCode && primary.ValueKind == JsonValueKind.Null);
                 scope = primary;
                 break;
             }
+            // WHAM can omit the main limits while returning unrelated model or review quotas.
+            // Keep support for older responses with their main windows directly at the root.
+            if (hasPlanCode && scope.Equals(root) &&
+                !root.EnumerateObject().Any(p => p.Name is "five_hour" or "weekly" or "primary_window" or "secondary_window" or "primary" or "secondary"))
+                return (null, null, true);
         }
         CollectCandidates(scope, "", candidates);
 
@@ -127,9 +158,17 @@ public sealed class CodexUsageService
         var weekly = PickWindow(candidates, TimeSpan.FromDays(7), "weekly", "week");
 
         var explicitlyAbsent = scope.ValueKind == JsonValueKind.Object &&
-            (BothNull(scope, "primary_window", "secondary_window") || BothNull(scope, "primary", "secondary"));
+            (BothNull(scope, "primary_window", "secondary_window") || BothNull(scope, "primary", "secondary") ||
+             (IsBoolean(scope, "allowed") && IsBoolean(scope, "limit_reached") &&
+              IsAbsentOrNull(scope, "primary_window") && IsAbsentOrNull(scope, "secondary_window")));
         return (fiveHour, weekly, explicitlyAbsent);
     }
+
+    private static bool IsBoolean(JsonElement scope, string key) =>
+        scope.TryGetProperty(key, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False;
+
+    private static bool IsAbsentOrNull(JsonElement scope, string key) =>
+        !scope.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null;
 
     private static bool BothNull(JsonElement scope, string primary, string secondary) =>
         scope.TryGetProperty(primary, out var first) && first.ValueKind == JsonValueKind.Null &&
@@ -307,6 +346,7 @@ public sealed record CodexUsageResult(
     DateTimeOffset? FetchedAt,
     string Message)
 {
+    public string? PlanName { get; init; }
     public bool Retryable { get; init; }
 
     public static CodexUsageResult Succeeded(CodexUsageWindow? fiveHour, CodexUsageWindow? weekly, DateTimeOffset fetchedAt)

@@ -105,7 +105,7 @@ code, .secret-field { font-family: "Cascadia Mono", Consolas, monospace; }
   padding: 2px 6px 16px;
   border-bottom: 1px solid var(--line);
 }
-.brand__mark { flex: 0 0 39px; height: 39px; }
+.brand__mark { flex: 0 0 48px; height: 48px; }
 .brand__mark img { display: block; height: 100%; width: 100%; object-fit: contain; }
 .brand__text { display: grid; justify-items: start; gap: 1px; line-height: 1.12; }
 .brand__text strong { font: italic 750 21px/1 var(--display-font); letter-spacing: -.055em; }
@@ -612,7 +612,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .app-shell { grid-template-columns: 115px minmax(0, 1fr); }
   .sidebar { gap: 12px; padding-inline: 5px; }
   .brand { gap: 5px; padding-inline: 1px; }
-  .brand__mark { flex-basis: 27px; height: 27px; }
+  .brand__mark { flex-basis: 33px; height: 33px; }
   .brand__text strong { font-size: 17px; }
   .nav-item { gap: 5px; padding-inline: 5px; }
   .nav-item.is-active::before { display: none; }

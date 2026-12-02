@@ -34,7 +34,8 @@ public sealed record DesktopLimitDto(
     object? FiveHour,
     object? Weekly,
     DateTimeOffset? FetchedAt,
-    string? Error);
+    string? Error,
+    string? PlanName = null);
 
 public sealed record DesktopDiagnosticsDto(
     string BackendVersion,
