@@ -1,5 +1,9 @@
 import { APP_NAME } from '../../../shared/branding'
-import translations from './translations.json'
+import ru from './ru.json'
+import en from './en.json'
+import zh from './zh.json'
+
+export const translations = { ru, en, zh }
 
 export type Language = keyof typeof translations
 

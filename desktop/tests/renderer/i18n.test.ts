@@ -1,9 +1,5 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createTranslator, formatDateTime, localeByLanguage, type TranslationKey } from '../../src/renderer/src/locales/i18n'
-
-const translationsPath = resolve(process.cwd(), 'src/renderer/src/locales/translations.json')
+import { createTranslator, formatDateTime, localeByLanguage, translations, type TranslationKey } from '../../src/renderer/src/locales/i18n'
 
 function flattenKeys(value: unknown, prefix = ''): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return [prefix]
@@ -11,8 +7,7 @@ function flattenKeys(value: unknown, prefix = ''): string[] {
 }
 
 describe('renderer translations', () => {
-  it('keeps RU, EN and ZH in one JSON file with identical keys', () => {
-    const translations = JSON.parse(readFileSync(translationsPath, 'utf8')) as Record<string, unknown>
+  it('keeps RU, EN and ZH in dedicated files with identical keys', () => {
     expect(Object.keys(translations)).toEqual(['ru', 'en', 'zh'])
 
     const russianKeys = flattenKeys(translations.ru).sort()
@@ -26,7 +21,6 @@ it('keeps all message placeholders intact in every language', () => {
   const english = createTranslator('en')
   const chinese = createTranslator('zh')
   const russian = createTranslator('ru')
-  const translations = JSON.parse(readFileSync(translationsPath, 'utf8')) as Record<string, unknown>
   const placeholders = (message: string) => [...message.matchAll(/\{\{(\w+)\}\}/g)].map(([, name]) => name).sort()
   for (const key of flattenKeys(translations.ru) as TranslationKey[]) {
     const expected = placeholders(russian(key))
