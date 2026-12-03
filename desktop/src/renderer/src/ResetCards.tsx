@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Archive, CalendarClock, ExternalLink, History } from 'lucide-react'
 import type { ResetBoard, ResetCard } from '../../shared/reset-announcements'
 import { formatDateTime, localeByLanguage, type Language, type Translator } from './locales/i18n'
@@ -77,8 +77,11 @@ export function ResetCards({ history, language, t, actions, target }: {
 }) {
   const query = useBridgeQuery<ResetBoard>('getResetAnnouncements', 8000)
   const cards = query.data?.[history ? 'history' : 'current'] ?? []
+  const focused = useRef<string | null>(null)
   useEffect(() => {
-    if (target && query.data) document.getElementById('reset-' + target)?.scrollIntoView?.({ block: 'center' })
+    if (!target || target === focused.current) return
+    const card = document.getElementById('reset-' + target)
+    if (card) { card.scrollIntoView?.({ block: 'center' }); focused.current = target }
   }, [target, query.data])
   return <>{query.error !== null && <ErrorMessage t={t} retry={() => void query.reload()}>{t('resets.loadError')}</ErrorMessage>}
     {query.loading && !query.data ? <Pending>{t('common.loadingBackend')}</Pending> : cards.length === 0 && query.error === null ?
