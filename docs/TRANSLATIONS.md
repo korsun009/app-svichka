@@ -15,6 +15,12 @@ Copy `ru.json` to a new file named with the language code and translate all valu
 
 Extend the language union in [desktop contracts](../desktop/src/shared/contracts.ts). Update language normalization and storage in [Localization.cs](../codex-account-switcher/Core/Localization.cs), the desktop bridge, the API language setting and reset announcement translations. Register the embedded locale in the .NET localizer and add it to the native language list. Test that selecting the new language survives restarting the application.
 
+## Windows installers
+
+The EXE and MSI share the welcome, upgrade and shortcut text in `installer`. The MSI also reads the native wizard labels under `installer.msi`. Windows Installer sets the session language from the Windows user locale. Keep MSI fields such as `[LogonUser]` intact. A single ampersand marks a keyboard shortcut on a button. Static captions should use ordinary text.
+
+The native MSI build uses Visual Studio 2022 C++ Build Tools and a Windows SDK to compile the matching x86 or x64 directory action. For an upgrade, verify the first screen, folder selection and confirmation with an earlier fixture installed in a custom path. Switch between the current-user and all-users scopes and back before confirming.
+
 ## Checking translations
 
 From the repository root on Windows:
