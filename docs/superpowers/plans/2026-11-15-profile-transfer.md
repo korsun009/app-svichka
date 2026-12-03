@@ -19,3 +19,9 @@ Implementation steps:
 - [ ] User explicitly authorized merge and GitHub release: merge once into main, check gh auth korsun009 before each GitHub write, push main/tag, upload verified release assets and updater metadata, verify latest/assets. Do not install into user's active profile.
 
 Execution uses subagent-driven-development for implementation and independent requesting-code-review before merge. Existing user request authorizes implementation, merge and publication without additional approval gates. No unrelated Codex unread patch or compatibility changes.
+
+## Перенос оформления и настроек профиля
+
+- [ ] Сохранять в архиве выбранную иконку или эмодзи и все настройки каждого экспортируемого профиля. Если иконка загружена из файла, включать само изображение, чтобы импорт работал на другом ПК.
+- [ ] При импорте восстанавливать оформление и значения для каждого профиля. Для старых архивов применять значения по умолчанию только к отсутствующим полям.
+- [ ] Проверить экспорт и импорт в чистое хранилище на профилях с разным оформлением и нестандартными настройками. Сверить значения и отображение иконок и эмодзи после перезапуска, когда исходные файлы недоступны.
