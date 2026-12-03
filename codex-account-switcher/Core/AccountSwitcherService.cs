@@ -174,6 +174,21 @@ public sealed partial class AccountSwitcherService
         string? backupDirectory = null;
         var stopped = false;
         var launchAttempted = false;
+        ComposerDrafts? drafts = null;
+        bool draftCheckFailed = false;
+        static bool DraftStorageError(Exception ex) => ex is IOException or UnauthorizedAccessException or
+            Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException;
+        void RecoverDrafts(bool running)
+        {
+            try { drafts?.Restore(_layout.CodexHome, afterLaunch: running); }
+            catch (Exception ex) when (DraftStorageError(ex)) { draftCheckFailed = true; }
+        }
+        SwitchResult WithDrafts(SwitchResult result) => result with
+        {
+            AvailableDrafts = drafts?.Available ?? 0,
+            RestoredDrafts = drafts?.Restored ?? 0,
+            DraftsUnverified = draftCheckFailed || drafts?.Incomplete == true
+        };
         try
         {
             ChatSessionSnapshot? chatSnapshot = null;
@@ -213,6 +228,8 @@ public sealed partial class AccountSwitcherService
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
+            try { drafts = ChatMonitorWorker.CaptureDraftsForTransition(_layout.CodexHome); }
+            catch (Exception ex) when (DraftStorageError(ex)) { draftCheckFailed = true; }
             try
             {
                 await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
@@ -225,7 +242,8 @@ public sealed partial class AccountSwitcherService
                 try
                 {
                     await _processService.ReopenCodexAsync(cancellationToken);
-                    return new SwitchResult(false, previousProfile, $"{failure} Окно Codex доступно с прежним входом.", null);
+                    RecoverDrafts(running: true);
+                    return WithDrafts(new SwitchResult(false, previousProfile, $"{failure} Окно Codex доступно с прежним входом.", null));
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -272,10 +290,13 @@ public sealed partial class AccountSwitcherService
                 WriteActiveProfile(profile.Name);
             }
             _chatSessions?.InvalidateColdStart();
+            RecoverDrafts(running: false);
             launchAttempted = true;
             await _processService.LaunchFreshCodexAsync(cancellationToken);
             var windowReady = System.Diagnostics.Stopwatch.GetTimestamp();
             var readyAt = DateTimeOffset.UtcNow;
+            RecoverDrafts(running: true);
+            if (draftCheckFailed || drafts?.Incomplete == true) chatWarning ??= "draftsUnavailable";
 
             if (continueChats && chatSnapshot is not null && _chatSessions is not null)
             {
@@ -323,8 +344,8 @@ public sealed partial class AccountSwitcherService
                     chatWarning = "continuationIncomplete";
                 }
             }
-            return new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory, chatWarning)
-            { Continuation = chatOutcome };
+            return WithDrafts(new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory, chatWarning)
+            { Continuation = chatOutcome });
         }
         catch (Exception ex) when (stopped || ex is not OperationCanceledException)
         {
@@ -342,9 +363,14 @@ public sealed partial class AccountSwitcherService
                     TryRollback("боковая панель", () => _fileSystem.WriteAllBytesAtomic(SidebarPath, previousSidebar), rollbackErrors);
                 if (rendererChanges is { Length: > 0 })
                     TryRollback("боковая панель SQLite", () => new SqliteRendererState(_layout.CodexHome).Rollback(rendererChanges), rollbackErrors);
+                RecoverDrafts(running: false);
                 if (rollbackErrors.Count == 0)
                 {
-                    try { await _processService.LaunchFreshCodexAsync(CancellationToken.None); }
+                    try
+                    {
+                        await _processService.LaunchFreshCodexAsync(CancellationToken.None);
+                        RecoverDrafts(running: true);
+                    }
                     catch { rollbackErrors.Add("повторный запуск Codex"); }
                 }
             }
@@ -352,7 +378,7 @@ public sealed partial class AccountSwitcherService
             var status = rollbackErrors.Contains("вход") ? "не удалось восстановить предыдущий вход"
                 : authWriteAttempted ? "предыдущий вход восстановлен" : "активный вход не менялся";
             if (rollbackErrors.Count > 0) status += $", проверьте: {string.Join(", ", rollbackErrors)}";
-            return new SwitchResult(false, previousProfile, $"Переключение отменено, {status}: {ex.Message}", backupDirectory);
+            return WithDrafts(new SwitchResult(false, previousProfile, $"Переключение отменено, {status}: {ex.Message}", backupDirectory));
         }
     }
 

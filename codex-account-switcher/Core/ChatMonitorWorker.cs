@@ -20,6 +20,8 @@ public static class ChatMonitorWorker
         ".codex-global-state.sqlite", ".codex-global-state.sqlite-wal", ".codex-global-state.json"
     ];
 
+    internal static ComposerDrafts CaptureDraftsForTransition(string home) => ComposerDrafts.Capture(home);
+
     internal static bool IsEnabled(SqliteAppDatabase database) => database.GetSetting("realtimeChats") != "false";
 
     internal static async Task<ChatSessionSnapshot> CaptureForTransitionAsync(IChatSessionService sessions, CodexHomeLayout layout,

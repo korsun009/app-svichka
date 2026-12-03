@@ -45,7 +45,8 @@ public sealed partial class DesktopBridgeServer
                     };
                     var outcome = result.Continuation;
                     ticket.Status = new(phase, Message: result.Success ? null : result.Message, Warning: result.Warning,
-                        Sent: outcome?.Sent, Resumed: outcome?.Resumed, Unconfirmed: outcome?.Unconfirmed);
+                        Sent: outcome?.Sent, Resumed: outcome?.Resumed, Unconfirmed: outcome?.Unconfirmed, RestoredDrafts: result.RestoredDrafts,
+                        AvailableDrafts: result.AvailableDrafts, DraftsUnverified: result.DraftsUnverified);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {

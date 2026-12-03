@@ -64,6 +64,16 @@ describe('profile switch feedback', () => {
     expect(refresh).toHaveBeenCalledOnce()
   })
 
+  it.each(['complete', 'failed'] as const)('reports verified available and restored drafts for %s', async phase => {
+    const invoke = vi.fn(async (command: BackendCommand) =>
+      ok(command === 'startProfileSwitch' ? { operationId: 'draft' } : status(phase, { availableDrafts: 2, restoredDrafts: 1 })))
+    setup(invoke)
+    await click('First')
+    const summary = notices().getByRole(phase === 'complete' ? 'status' : 'alert')
+    expect(summary).toHaveTextContent(t('v4.draftsAvailable', { count: 2 }))
+    expect(summary).toHaveTextContent(t('v4.draftsRestored', { count: 1 }))
+  })
+
   it('keeps a successful launch with unavailable capture distinct from a failed launch', async () => {
     const invoke = vi.fn(async (command: BackendCommand, payload: unknown) => {
       if (command === 'startProfileSwitch') return ok({ operationId: (payload as { name: string }).name })
