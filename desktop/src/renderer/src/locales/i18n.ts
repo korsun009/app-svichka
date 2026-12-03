@@ -1,3 +1,4 @@
+import { appTimeZone } from '../time-zone'
 import { APP_NAME } from '../../../shared/branding'
 import ru from './ru.json'
 import en from './en.json'
@@ -20,6 +21,11 @@ export const localeByLanguage: Record<Language, string> = {
   ru: 'ru-RU',
   en: 'en-US',
   zh: 'zh-CN'
+}
+
+export function resolveLanguage(locale: string): Language {
+  const code = locale.toLowerCase().split(/[-_]/)[0]
+  return code === 'ru' || code === 'zh' ? code : 'en'
 }
 
 function readTranslation(language: Language, key: TranslationKey): string {
@@ -52,6 +58,7 @@ export function formatDateTime(value: string, language: Language): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return new Intl.DateTimeFormat(localeByLanguage[language], {
+    timeZone: appTimeZone(),
     dateStyle: 'medium',
     timeStyle: 'short'
   }).format(date)

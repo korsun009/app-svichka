@@ -41,7 +41,7 @@ Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI C
 
 请查看[图形界面和 Telegram 设置](../TELEGRAM_GUI_SETUP.md)、[Remote API](../REMOTE_API.md)以及独立部署仓库 [bot-codex-remote](https://github.com/korsun009/bot-codex-remote)。
 
-欢迎社区翻译。Fork 本仓库，编辑 [`desktop/src/renderer/src/locales/translations.json`](../../desktop/src/renderer/src/locales/translations.json)，保持所有 key 和 `{{placeholders}}` 一致，运行验证，然后提交 pull request。详细说明见 [TRANSLATIONS.md](../TRANSLATIONS.md)。
+欢迎社区翻译。Fork 本仓库，编辑 [`desktop/src/renderer/src/locales`](../../desktop/src/renderer/src/locales)，保持所有 key 和 `{{placeholders}}` 一致，运行验证，然后提交 pull request。详细说明见 [TRANSLATIONS.md](../TRANSLATIONS.md)。
 
 构建和贡献说明见 [Main README](../../README.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md) 和 [3.2.0 release notes](../RELEASE_NOTES_3.2.0.md)。
 

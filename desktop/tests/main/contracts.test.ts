@@ -17,6 +17,7 @@ describe('desktop contracts', () => {
       'switcher:update:start',
       'switcher:update:dismiss',
       'switcher:renderer-ready',
+      'switcher:window-control',
     ])
   })
 

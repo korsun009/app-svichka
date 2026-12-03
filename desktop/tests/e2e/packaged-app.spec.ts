@@ -1,3 +1,4 @@
+import { chooseOption } from './choose-option'
 import { chromium, expect, test, type Browser, type Page } from '@playwright/test'
 
 const endpoint = process.env.ELECTRON_CDP_URL ?? 'http://127.0.0.1:9224'
@@ -132,11 +133,11 @@ test('switches languages immediately and renders the light theme at supported si
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
   await page.getByRole('button', { name: 'Интерфейс', exact: true }).click()
 
-  await page.getByLabel('Язык интерфейса', { exact: true }).selectOption('en')
+  await chooseOption(page, page.getByLabel('Язык интерфейса', { exact: true }), 'en')
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en')
 
-  await page.getByLabel('Interface theme', { exact: true }).selectOption('light')
+  await chooseOption(page, page.getByLabel('Interface theme', { exact: true }), 'light')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
   for (const size of [
@@ -155,7 +156,7 @@ test('switches languages immediately and renders the light theme at supported si
     await page.screenshot({ path: `test-results/packaged-app-light-${size.name}.png`, fullPage: true })
   }
 
-  await page.getByLabel('Interface language', { exact: true }).selectOption('zh')
+  await chooseOption(page, page.getByLabel('Interface language', { exact: true }), 'zh')
   await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('zh-CN')
   await page.screenshot({ path: 'test-results/packaged-app-light-zh.png', fullPage: true })

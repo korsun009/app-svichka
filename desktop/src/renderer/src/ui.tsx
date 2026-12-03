@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { CircleAlert, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import type { BackendCommand } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
+import { VersionStamp } from './VersionStamp'
 import type { NoticeTone } from './Notifications'
 
 export async function readBridge<T>(command: BackendCommand): Promise<T> {
@@ -106,10 +107,14 @@ export function useBridgeActions(t: Translator, notify: Actions['notify']) {
   return { run, busy, error, reset, notify, fail }
 }
 
-export function PageHeader({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
+export function PageHeader({ title, description, children, tabs }: { title: string; description?: string; children?: ReactNode; tabs?: ReactNode }) {
   return <header className="page-header">
-    <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
-    {children && <div className="header-actions">{children}</div>}
+    <div className="page-header__row">
+      <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
+      {children && <div className="header-actions">{children}</div>}
+    </div>
+    {tabs && <div className="page-header__tabs">{tabs}</div>}
+    <VersionStamp />
   </header>
 }
 

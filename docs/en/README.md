@@ -47,7 +47,7 @@ Tokens are not stored in SQLite, printed in the UI, or returned by the Remote AP
 
 See the [GUI and Telegram setup guide](../TELEGRAM_GUI_SETUP.md), [Remote API](../REMOTE_API.md), and the separate [bot-codex-remote](https://github.com/korsun009/bot-codex-remote) deployment repository.
 
-Community translations are welcome through a fork and pull request. Edit [`desktop/src/renderer/src/locales/translations.json`](../../desktop/src/renderer/src/locales/translations.json), preserve the key tree and `{{placeholders}}`, validate, and open a PR. See [TRANSLATIONS.md](../TRANSLATIONS.md).
+Community translations are welcome through a fork and pull request. Edit [`desktop/src/renderer/src/locales`](../../desktop/src/renderer/src/locales), preserve the key tree and `{{placeholders}}`, validate, and open a PR. See [TRANSLATIONS.md](../TRANSLATIONS.md).
 
 Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v3.2.0 release notes](../RELEASE_NOTES_3.2.0.md).
 

@@ -4,6 +4,7 @@ import { createWindowOptions, isTrustedSender } from '../../src/main/window-secu
 describe('window security', () => {
   it('enforces renderer isolation and sandboxing', () => {
     const options = createWindowOptions('C:\\app\\preload.js')
+    expect(options.frame).toBe(false)
     expect(options.webPreferences).toMatchObject({
       contextIsolation: true,
       nodeIntegration: false,

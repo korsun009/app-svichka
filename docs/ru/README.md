@@ -55,7 +55,7 @@ DPAPI-файлы нельзя использовать для переноса �
 
 ## Переводы
 
-Я принимаю переводы от сообщества. Сделайте fork, измените нужный язык в [`translations.json`](../../desktop/src/renderer/src/locales/translations.json), сохраните ключи и `{{placeholders}}`, выполните тесты и откройте pull request. Подробности: [как добавить перевод](../TRANSLATIONS.md).
+Я принимаю переводы от сообщества. Сделайте fork, измените нужный язык в [`locales/`](../../desktop/src/renderer/src/locales), сохраните ключи и `{{placeholders}}`, выполните тесты и откройте pull request. Подробности: [как добавить перевод](../TRANSLATIONS.md).
 
 ## Сборка
 

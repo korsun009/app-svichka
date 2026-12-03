@@ -8,6 +8,7 @@ export function createWindowOptions(preloadPath: string, backgroundColor = '#0d0
     minWidth: 730,
     minHeight: 480,
     show: false,
+    frame: false,
     autoHideMenuBar: true,
     backgroundColor,
     title: APP_NAME,

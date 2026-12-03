@@ -15,6 +15,7 @@ app.whenReady().then(() => {
     minWidth: 730,
     minHeight: 480,
     show: false,
+    frame: false,
     autoHideMenuBar: true,
     backgroundColor: '#18191c',
     webPreferences: {

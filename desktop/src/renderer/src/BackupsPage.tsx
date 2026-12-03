@@ -78,7 +78,12 @@ export function BackupsPage({ actions, t, language, logDays, refresh }: Props & 
   }
 
   return <section className="page-stack">
-    <PageHeader title={t('archive.title')}>
+    <PageHeader title={t('archive.title')} tabs={
+      <div className="segmented" role="group" aria-label={t('archive.sections')}>
+        <button aria-pressed={tab === 'backups'} onClick={() => { actions.reset(); setTab('backups') }}><Archive size={15} />{t('backups.title')}</button>
+        <button aria-pressed={tab === 'logs'} onClick={() => { actions.reset(); void logs.reload(true); setTab('logs') }}><ScrollText size={15} />{t('activity.title')}</button>
+      </div>
+    }>
       <button className="icon-button" title={t('common.refresh')} aria-label={t('common.refresh')} disabled={query.loading || tab === 'logs' && savedStates.loading} onClick={reload}>
         <RefreshCw size={15} className={query.loading ? 'spin' : ''} />
       </button>
@@ -90,10 +95,6 @@ export function BackupsPage({ actions, t, language, logDays, refresh }: Props & 
         <p>{t(tab === 'backups' ? 'archive.help' : 'activity.help')}</p>
       </HelpPopover>
     </PageHeader>
-    <div className="segmented" role="group" aria-label={t('archive.sections')}>
-      <button aria-pressed={tab === 'backups'} onClick={() => { actions.reset(); setTab('backups') }}><Archive size={15} />{t('backups.title')}</button>
-      <button aria-pressed={tab === 'logs'} onClick={() => { actions.reset(); void logs.reload(true); setTab('logs') }}><ScrollText size={15} />{t('activity.title')}</button>
-    </div>
     {query.error !== null && <ErrorMessage t={t} retry={() => void query.reload()}>{query.error || t(tab === 'backups' ? 'backups.loadError' : 'activity.loadError')}</ErrorMessage>}
     {query.loading && !query.data && <Pending>{t('common.loadingBackend')}</Pending>}
     {tab === 'backups' && backups.data && (backups.data.length === 0 ? <div className="empty-inline">{t('backups.empty')}</div> : <div className="panel">
