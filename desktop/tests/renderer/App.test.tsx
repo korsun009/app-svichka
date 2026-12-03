@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { version } from '../../package.json'
 import App from '../../src/renderer/src/App'
 import type { BackendCommand, BackupSummary, BootstrapData, DesktopApi, ProfileSummary, UpdateState } from '../../src/shared/contracts'
 
@@ -62,8 +63,7 @@ describe('App', () => {
   ] as const)('uses the same product and publisher names in $language', async ({ language, settings, about, maintenance }) => {
     setup(undefined, { ...bootstrap, settings: { ...bootstrap.settings, language } })
     await clickNav(settings)
-    expect(screen.getByText('Svichka', { exact: true })).toBeVisible()
-    expect(screen.getByRole('img', { name: 'Svichka' })).toBeVisible()
+    expect(screen.getByRole('img', { name: /^Svichka ·/ })).toHaveAccessibleName(expect.stringContaining(version))
     expect(screen.getByRole('heading', { name: about })).toBeVisible()
     expect(screen.getByText('korsyn.<div>')).toBeVisible()
     expect(screen.getByText('korsyn.net')).toBeVisible()
@@ -148,10 +148,11 @@ describe('App', () => {
     const { invoke } = setup()
     await clickNav('Настройки')
 
-    fireEvent.change(screen.getByLabelText('Язык интерфейса'), { target: { value: 'en' } })
+    fireEvent.click(screen.getByLabelText('Язык интерфейса'))
+    fireEvent.click(screen.getByRole('option', { name: 'English' }))
     expect(await screen.findByRole('button', { name: 'Accounts' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Interface language')).toHaveValue('en')
+    expect(screen.getByLabelText('Interface language')).toHaveTextContent('English')
     await waitFor(() => expect(document.documentElement.lang).toBe('en'))
     expect(invoke).toHaveBeenCalledWith('setLanguage', { language: 'en' })
   })
@@ -244,8 +245,10 @@ describe('App', () => {
   it('shows the supplied program logo', async () => {
     setup()
     await screen.findByText('Профилей пока нет')
-    const logo = screen.getByRole('img', { name: 'Svichka' })
-    expect(logo).toHaveAttribute('src', expect.stringContaining('svichka-textile.svg'))
+    const stamp = screen.getByRole('img', { name: 'Svichka · Версия ' + version })
+    expect(stamp.querySelector('img')).toHaveAttribute('src', expect.stringContaining('svichka-version.svg'))
+    expect(stamp.closest('.page-header')).toBeTruthy()
+    expect(document.querySelector('.sidebar img')).toBeNull()
   })
 
   it('explains an unavailable restart on the card even when that profile is active', async () => {

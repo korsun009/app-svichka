@@ -1,3 +1,4 @@
+import { chooseOption } from './choose-option'
 import { _electron as electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -85,7 +86,7 @@ const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; downloads: st
       await expect(page.getByRole('heading', { name: 'Аккаунты Codex', exact: true })).toBeVisible({ timeout: 20_000 })
       await expect(page).toHaveURL(pathToFileURL(join(desktop, 'out', 'renderer', 'index.html')).href)
       await expect(page).toHaveTitle('Svichka')
-      await expect(page.getByRole('img', { name: 'Svichka' })).toBeVisible()
+      await expect(page.getByRole('img', { name: /^Svichka · Версия / })).toBeVisible()
       await expect(page.getByRole('heading', { name: 'Профилей пока нет', exact: true })).toBeVisible()
       await use({ app, page, root, home, authPath })
       expect(errors).toEqual([])
@@ -229,7 +230,7 @@ test('shares refreshed profile limits and keeps the cards aligned at the minimum
   })
   for (const theme of ['dark', 'light']) {
     await button(nav, 'Настройки').click()
-    await page.getByLabel('Тема интерфейса', { exact: true }).selectOption(theme)
+    await chooseOption(page, page.getByLabel('Тема интерфейса', { exact: true }), theme)
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     await button(nav, 'Аккаунты').click()
     const geometry = await page.locator('.profile-card').evaluateAll(cards => cards.map(card => {
@@ -359,25 +360,32 @@ test('keeps switcher running after closing to tray and restores the same setting
   const closeAction = page.getByRole('combobox', { name: 'При закрытии окна', exact: true })
   await expect(startup).not.toBeChecked()
   await expect(loginMode).toBeDisabled()
-  await expect(closeAction).toHaveValue('quit')
+  await expect(closeAction).toHaveAttribute('value', 'quit')
   await startup.click()
   await expect(startup).toBeChecked()
   await expect(loginMode).toBeEnabled()
-  await loginMode.selectOption('tray')
-  await expect(loginMode).toHaveValue('tray')
-  await closeAction.selectOption('tray')
-  await expect(closeAction).toHaveValue('tray')
+  await chooseOption(page, loginMode, 'tray')
+  await expect(loginMode).toHaveAttribute('value', 'tray')
+  await chooseOption(page, closeAction, 'tray')
+  await expect(closeAction).toHaveAttribute('value', 'tray')
   await expect.poll(() => readFile(join(root, 'fixture-runtime-starts.txt'), 'utf8')).toMatch(/^\d+\r?\n$/)
 
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  await page.getByRole('button', { name: 'Развернуть окно' }).press('Enter')
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized())).toBe(true)
+  await page.getByRole('button', { name: 'Восстановить размер окна' }).press('Enter')
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized())).toBe(false)
+  await page.getByRole('button', { name: 'Свернуть окно' }).click()
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMinimized())).toBe(true)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].restore())
+  await page.getByRole('button', { name: 'Закрыть окно' }).click()
   await expect.poll(() => app.windows().length).toBe(0)
   await app.evaluate(({ app }) => { app.emit('second-instance', {}, ['Svichka.exe'], '', {}) })
   const reopened = await app.firstWindow()
   await expect(button(reopened, 'Настройки')).toBeVisible()
   await button(reopened, 'Настройки').click()
   await expect(reopened.getByRole('switch', { name: 'Запускать при входе в Windows', exact: true })).toBeChecked()
-  await expect(reopened.getByRole('combobox', { name: 'При входе в Windows', exact: true })).toHaveValue('tray')
-  await expect(reopened.getByRole('combobox', { name: 'При закрытии окна', exact: true })).toHaveValue('tray')
+  await expect(reopened.getByRole('combobox', { name: 'При входе в Windows', exact: true })).toHaveAttribute('value', 'tray')
+  await expect(reopened.getByRole('combobox', { name: 'При закрытии окна', exact: true })).toHaveAttribute('value', 'tray')
   expect(await readFile(join(root, 'fixture-runtime-starts.txt'), 'utf8')).toMatch(/^\d+\r?\n$/)
 })
 

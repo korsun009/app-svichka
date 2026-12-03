@@ -448,5 +448,28 @@
     "quitBusy": "{{appName}} 正在完成操作。请稍后再试。",
     "profilesFile": "Codex 配置文件",
     "logFile": "JSON Lines 日志"
+  },
+  "backendTransport": {
+    "disposed": "后台进程连接已关闭。",
+    "closing": "应用正在关闭。",
+    "timeout": "后台请求超时。",
+    "draining": "后台进程正在结束上一次会话。",
+    "stopped": "后台进程已停止。",
+    "missing": "找不到后台程序文件。",
+    "inputClosed": "后台进程关闭了通信通道。",
+    "exited": "后台进程意外退出。"
+  },
+  "updater": {
+    "title": "Svichka 更新",
+    "preparing": "正在准备更新…",
+    "downloading": "正在下载完整安装包",
+    "differential": "仅下载更改的部分",
+    "installing": "正在安装更新…",
+    "opening": "正在检查新版本能否启动…",
+    "uac": "Windows 未授权安装。是否重试？",
+    "retry": "重试",
+    "cancel": "取消",
+    "failed": "Svichka 更新失败。",
+    "recovered": "正在打开原有版本。"
   }
 }

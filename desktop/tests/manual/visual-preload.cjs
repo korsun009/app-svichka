@@ -11,7 +11,7 @@ const profiles = [
 ]
 const settings = {
   language: 'ru',
-  theme: 'dark',
+  theme: process.env.SVICHKA_VISUAL_THEME === 'light' ? 'light' : 'dark',
   windowBehavior: { startAtLogin: false, loginMode: 'window', closeAction: 'quit' },
   realtimeChats: true,
   continueActiveChats: false,

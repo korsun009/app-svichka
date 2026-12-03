@@ -4,6 +4,7 @@ import { build } from '../../../package.json'
 import type { BootstrapData, RuntimeSummary } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
 import { ProfileTransfer } from './ProfileTransfer'
+import { Dropdown } from './Dropdown'
 import { WindowPreferences } from './WindowPreferences'
 import { UpdateSettingsRow, type ReleaseControls } from './release-controls'
 import { PageHeader, SettingGroup, SettingRow, type Actions } from './ui'
@@ -30,24 +31,27 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
   const settings = data.settings
 
   return <section className="page-stack">
-    <PageHeader title={t('settings.title')} />
-    <div className="segmented settings-tabs" role="group" aria-label={t('settings.title')}>
-      {tabs.map(({ id, label, icon: Icon }) => <button key={id} aria-pressed={tab === id}
-        onClick={() => { actions.reset(); setTab(id) }}><Icon size={15} />{t(label)}</button>)}
-    </div>
+    <PageHeader title={t('settings.title')} tabs={
+      <div className="segmented settings-tabs" role="group" aria-label={t('settings.title')}>
+        {tabs.map(({ id, label, icon: Icon }) => <button key={id} aria-pressed={tab === id}
+          onClick={() => { actions.reset(); setTab(id) }}><Icon size={15} />{t(label)}</button>)}
+      </div>
+    } />
     {tab === 'interface' && <>
       <SettingGroup title={t('preferences.appearance')}>
         <SettingRow title={t('settings.language')}>
-          <select aria-label={t('settings.languageAria')} disabled={actions.busy} value={settings.language} onChange={async event => {
-            const language = event.target.value as BootstrapData['settings']['language']
-            if (await actions.run('setLanguage', { language })) updateSettings({ language })
-          }}><option value="ru">{t('languages.ru')}</option><option value="en">{t('languages.en')}</option><option value="zh">{t('languages.zh')}</option></select>
+          <Dropdown label={t('settings.languageAria')} disabled={actions.busy} value={settings.language}
+            options={(['ru', 'en', 'zh'] as const).map(value => ({ value, label: t(`languages.${value}`) }))}
+            onChange={async language => {
+              if (await actions.run('setLanguage', { language })) updateSettings({ language })
+            }} />
         </SettingRow>
         <SettingRow title={t('settings.theme')}>
-          <select aria-label={t('settings.themeAria')} disabled={actions.busy} value={settings.theme} onChange={async event => {
-            const theme = event.target.value as BootstrapData['settings']['theme']
-            if (await actions.run('setTheme', { theme })) updateSettings({ theme })
-          }}><option value="system">{t('themes.system')}</option><option value="dark">{t('themes.dark')}</option><option value="light">{t('themes.light')}</option></select>
+          <Dropdown label={t('settings.themeAria')} disabled={actions.busy} value={settings.theme}
+            options={(['system', 'dark', 'light'] as const).map(value => ({ value, label: t(`themes.${value}`) }))}
+            onChange={async theme => {
+              if (await actions.run('setTheme', { theme })) updateSettings({ theme })
+            }} />
         </SettingRow>
       </SettingGroup>
       <WindowPreferences settings={settings} updateSettings={updateSettings} actions={actions} t={t} />

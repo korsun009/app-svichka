@@ -448,5 +448,28 @@
     "quitBusy": "{{appName}} is finishing operations. Try quitting again shortly.",
     "profilesFile": "Codex profiles",
     "logFile": "JSON Lines log"
+  },
+  "backendTransport": {
+    "disposed": "Desktop backend is disposed.",
+    "closing": "The app is closing.",
+    "timeout": "Backend request timed out.",
+    "draining": "Desktop backend is finishing a previous shutdown.",
+    "stopped": "Desktop backend stopped.",
+    "missing": "The desktop backend is missing.",
+    "inputClosed": "Desktop backend closed its input.",
+    "exited": "Desktop backend exited unexpectedly."
+  },
+  "updater": {
+    "title": "Svichka update",
+    "preparing": "Preparing the update…",
+    "downloading": "Downloading the full package",
+    "differential": "Downloading changed blocks",
+    "installing": "Installing the update…",
+    "opening": "Checking that the new version opens…",
+    "uac": "Windows did not approve installation. Ask again?",
+    "retry": "Try again",
+    "cancel": "Cancel",
+    "failed": "Svichka could not update.",
+    "recovered": "Reopening the previous version."
   }
 }

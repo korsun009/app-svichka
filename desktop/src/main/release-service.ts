@@ -1,3 +1,4 @@
+import { resolveLanguage, translations } from '../renderer/src/locales/i18n'
 import { app, BrowserWindow, dialog } from 'electron'
 import applicationIcon from '../../build/icon.ico?asset'
 import { spawn } from 'node:child_process'
@@ -270,21 +271,9 @@ async function rememberBaseline(request: Request, download: Awaited<ReturnType<t
   await maintainBaselineCache(request.candidate.version)
 }
 
-const messages = {
-  ru: { title: 'Обновление Svichka', preparing: 'Подготавливаем обновление…', downloading: 'Загружаем установщик', differential: 'Загружаем только изменения',
-    installing: 'Устанавливаем обновление…', opening: 'Проверяем запуск новой версии…', uac: 'Windows не разрешила установить обновление. Повторить запрос?',
-    retry: 'Повторить', cancel: 'Отмена', failed: 'Обновить Svichka не удалось.', recovered: 'Открываем прежнюю версию.' },
-  en: { title: 'Svichka update', preparing: 'Preparing the update…', downloading: 'Downloading the full package', differential: 'Downloading changed blocks',
-    installing: 'Installing the update…', opening: 'Checking that the new version opens…', uac: 'Windows did not approve installation. Ask again?',
-    retry: 'Try again', cancel: 'Cancel', failed: 'Svichka could not update.', recovered: 'Reopening the previous version.' },
-  zh: { title: 'Svichka 更新', preparing: '正在准备更新…', downloading: '正在下载完整安装包', differential: '仅下载更改的部分',
-    installing: '正在安装更新…', opening: '正在检查新版本能否启动…', uac: 'Windows 未授权安装。是否重试？',
-    retry: '重试', cancel: '取消', failed: 'Svichka 更新失败。', recovered: '正在打开原有版本。' }
-}
-
 async function updateWindow(version: string) {
   const locale = (app.getLocale() || 'en').slice(0, 2)
-  const copy = messages[locale as keyof typeof messages] ?? messages.en
+  const copy = translations[resolveLanguage(locale)].updater
   const window = new BrowserWindow({ width: 420, height: 215, resizable: false, maximizable: false, minimizable: false, show: false,
     title: copy.title, icon: applicationIcon, backgroundColor: '#1c1d21', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
   window.on('close', event => event.preventDefault())

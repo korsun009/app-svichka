@@ -13,6 +13,7 @@ import {
   IPC_UPDATE_GET,
   IPC_UPDATE_DISMISS,
 } from '../shared/ipc'
+import { createTranslator, type Translator } from '../renderer/src/locales/i18n'
 import { BackendClient } from './backend-client'
 import { compatibilityIssuesUrl } from './release-download'
 import type { UpdateManager } from './update-manager'
@@ -25,14 +26,14 @@ function assertTrusted(event: IpcMainInvokeEvent, trustedEntryUrl: string): void
 }
 
 export function registerIpc(backend: BackendClient, updates: UpdateManager, trustedEntryUrl: string, reconcileWorkers: () => void,
-  setWindowBehavior?: (value: unknown) => Promise<BridgeResponse<WindowBehavior>>): void {
+  setWindowBehavior?: (value: unknown) => Promise<BridgeResponse<WindowBehavior>>, translator: () => Translator = () => createTranslator('ru')): void {
   ipcMain.handle(IPC_EXPORT_PROFILES, async (event, names: unknown, password: unknown) => {
     assertTrusted(event, trustedEntryUrl)
     validateTransferPassword(password)
     if (!Array.isArray(names) || names.length < 1 || names.length > 1000 ||
         names.some(n => typeof n !== 'string' || n.length < 1 || n.length > 200 || /[\u0000-\u001f\u007f\\/]/.test(n)) || new Set(names).size !== names.length)
       throw new Error('transfer.invalidSelection')
-    const result = await dialog.showSaveDialog({ defaultPath: 'Svichka.codexprofiles', filters: [{ name: 'Codex profiles', extensions: ['codexprofiles'] }], properties: ['dontAddToRecent'] })
+    const result = await dialog.showSaveDialog({ defaultPath: 'Svichka.codexprofiles', filters: [{ name: translator()('window.profilesFile'), extensions: ['codexprofiles'] }], properties: ['dontAddToRecent'] })
     if (result.canceled || !result.filePath) return { canceled: true }
     const response = await backend.invoke<{count: number}>('exportProfiles', { names, password, path: result.filePath })
     return response.ok ? { canceled: false, count: response.data?.count } : { canceled: false, error: response.error }
@@ -40,7 +41,7 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
   ipcMain.handle(IPC_IMPORT_PROFILES, async (event, password: unknown) => {
     assertTrusted(event, trustedEntryUrl)
     validateTransferPassword(password)
-    const result = await dialog.showOpenDialog({ filters: [{ name: 'Codex profiles', extensions: ['codexprofiles'] }], properties: ['openFile', 'dontAddToRecent'] })
+    const result = await dialog.showOpenDialog({ filters: [{ name: translator()('window.profilesFile'), extensions: ['codexprofiles'] }], properties: ['openFile', 'dontAddToRecent'] })
     if (result.canceled || !result.filePaths[0]) return { canceled: true }
     const response = await backend.invoke<{count: number}>('importProfiles', { password, path: result.filePaths[0] })
     return response.ok ? { canceled: false, count: response.data?.count } : { canceled: false, error: response.error }
@@ -72,7 +73,7 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
     assertTrusted(event, trustedEntryUrl)
     const destination = await dialog.showSaveDialog({
       defaultPath: 'svichka-log.jsonl',
-      filters: [{ name: 'JSON Lines', extensions: ['jsonl'] }],
+      filters: [{ name: translator()('window.logFile'), extensions: ['jsonl'] }],
       properties: ['dontAddToRecent']
     })
     if (destination.canceled || !destination.filePath) return { canceled: true }
@@ -89,7 +90,7 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
     assertTrusted(event, trustedEntryUrl)
     const title = typeof requestedTitle === 'string' && requestedTitle.length <= 120 && !/[\u0000-\u001f\u007f]/.test(requestedTitle)
       ? requestedTitle
-      : 'Select Codex Home'
+      : translator()('firstRun.chooseFolder')
     const result = await dialog.showOpenDialog({
       title,
       properties: ['openDirectory', 'dontAddToRecent']

@@ -15,6 +15,8 @@ import {
 } from './release-service'
 import { waitForRendererStartup } from './startup-readiness'
 import { DesktopTray, type DesktopState } from './tray'
+import { registerWindowControls, observeWindowState } from './window-controls'
+import { createTranslator, resolveLanguage } from '../renderer/src/locales/i18n'
 import { createWindowOptions } from './window-security'
 import { Workers } from './workers'
 
@@ -34,8 +36,13 @@ if (!launchUpdateHelperIfRequested()) {
   }
 }
 
+function startupTranslator() {
+  const locale = app.isReady() ? app.getLocale() : Intl.DateTimeFormat().resolvedOptions().locale
+  return createTranslator(resolveLanguage(locale))
+}
+
 function showStartupError(): void {
-  dialog.showErrorBox(APP_NAME, 'Не удалось открыть данные приложения. Проверь доступ к папке данных и снова запусти Svichka.')
+  dialog.showErrorBox(APP_NAME, startupTranslator()('window.startupError'))
 }
 
 async function runDesktop(): Promise<void> {
@@ -71,7 +78,8 @@ async function runDesktop(): Promise<void> {
   let savingSettings = false
   let startupAutostart: Promise<void> | undefined
   let showOnReady = !process.argv.includes(autostartArgument)
-  const backend = new BackendClient()
+  const translate = () => desktopState ? createTranslator(desktopState.language) : startupTranslator()
+  const backend = new BackendClient((key, variables) => translate()(key, variables))
   const workers = new Workers(backend, isE2E)
   const updates = createReleaseManager({ bridge: backend, stopForUpdate: () => stopDesktop(true) })
   const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
@@ -85,6 +93,7 @@ async function runDesktop(): Promise<void> {
     if (confirmStartup && options.webPreferences) options.webPreferences.additionalArguments = [rendererReadinessArgument]
     const window = new BrowserWindow({ ...options, icon: applicationIcon })
     mainWindow = window
+    observeWindowState(window)
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', (event, url) => {
       if (url !== entry) event.preventDefault()
@@ -192,7 +201,7 @@ async function runDesktop(): Promise<void> {
     if (stopPromise) return
     void stopDesktop(false).then(stopped => {
       if (stopped) app.quit()
-      else dialog.showErrorBox(APP_NAME, 'Svichka ещё завершает операции. Попробуй выйти чуть позже.')
+      else dialog.showErrorBox(APP_NAME, createTranslator(desktopState?.language ?? resolveLanguage(app.getLocale()))('window.quitBusy'))
     })
   })
   app.on('window-all-closed', () => {
@@ -220,10 +229,11 @@ async function runDesktop(): Promise<void> {
         refresh: (state) => { if (!savingSettings) desktopState = state }
       })
       stopUpdatesListener = updates.subscribe(() => tray?.update())
+      registerWindowControls(() => mainWindow, entry)
       registerIpc(backend, updates, entry, () => {
         void workers.reconcile()
         void tray?.refresh()
-      }, saveWindowBehavior)
+      }, saveWindowBehavior, translate)
       const currentRenderer = () => mainWindow?.webContents
       const readiness = trial ? waitForRendererStartup(entry, currentRenderer) : undefined
       try {

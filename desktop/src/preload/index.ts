@@ -1,3 +1,4 @@
+import { windowControlChannel, windowStateChannel, type WindowControls, type WindowAction } from '../shared/window-controls'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { BackendCommand, BridgeResponse, DesktopApi } from '../shared/contracts'
 import {
@@ -34,4 +35,18 @@ const api: DesktopApi = Object.freeze({
   })
 })
 
+const control = (action: WindowAction) => ipcRenderer.invoke(windowControlChannel, action)
+const windowControls: WindowControls = {
+  minimize: () => control('minimize'),
+  toggleMaximize: () => control('toggleMaximize'),
+  close: () => control('close'),
+  isMaximized: () => control('state'),
+  onMaximized: change => {
+    const listener = (_event: unknown, value: unknown) => { if (typeof value === 'boolean') change(value) }
+    ipcRenderer.on(windowStateChannel, listener)
+    return () => { ipcRenderer.removeListener(windowStateChannel, listener) }
+  }
+}
+
+contextBridge.exposeInMainWorld('svichkaWindow', Object.freeze(windowControls))
 contextBridge.exposeInMainWorld('codexSwitcher', api)

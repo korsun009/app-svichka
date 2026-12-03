@@ -74,7 +74,7 @@ Svichka is the new name for Codex Account Switcher. The first upgrade to Svichka
 
 ## Community Translations
 
-Community translations are welcome. Fork the repository, edit the language entries in [`desktop/src/renderer/src/locales/translations.json`](desktop/src/renderer/src/locales/translations.json), keep the key structure and `{{placeholders}}` aligned with Russian, run the validation commands, and open a pull request. The complete workflow is in [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md).
+Community translations are welcome. Fork the repository, edit the language entries in [`desktop/src/renderer/src/locales`](desktop/src/renderer/src/locales), keep the key structure and `{{placeholders}}` aligned with Russian, run the validation commands, and open a pull request. The complete workflow is in [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md).
 
 ## Build and Test
 

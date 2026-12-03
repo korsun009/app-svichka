@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Cable, CircleGauge, ExternalLink, FolderOpen, Settings, UsersRound } from 'lucide-react'
-import { APP_NAME } from '../../shared/branding'
+import { setAppTimeZone } from './time-zone'
+import { TitleBar } from './TitleBar'
+import { LanguageContext } from './VersionStamp'
 import type { BootstrapData, ProfileLimits, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
 import { ApiPage } from './ApiPage'
 import { BackupsPage } from './BackupsPage'
 import { LimitsPage } from './LimitsPage'
 import { ProfilesPage } from './ProfilesPage'
 import { SettingsPage } from './SettingsPage'
-import logoUrl from './assets/svichka-textile.svg'
-import { version } from '../../../package.json'
 import { createTranslator, type Translator } from './locales/i18n'
-import { ErrorMessage, HelpPopover, Pending, readBridge, useBridgeActions, useBridgeQuery } from './ui'
+import { ErrorMessage, HelpPopover, PageHeader, Pending, readBridge, useBridgeActions, useBridgeQuery } from './ui'
 
 import { NotificationStack, useNotifications } from './Notifications'
 import { useProfileSwitch } from './useProfileSwitch'
@@ -35,6 +35,7 @@ export default function App() {
   const refreshId = useRef(0)
   const startupConfirmed = useRef(false)
   const workspace = useRef<HTMLElement>(null)
+  setAppTimeZone(data?.settings.timeZone)
   const language = data?.settings.language ?? 'ru'
   const theme = data?.settings.theme ?? 'system'
   const t = useMemo(() => createTranslator(language), [language])
@@ -135,12 +136,9 @@ export default function App() {
   const active = data?.profiles.find(profile => profile.active)
   const runtimeReady = Boolean(data)
 
-  return <div className="app-shell">
+  return <LanguageContext.Provider value={language}><div className="app-shell">
+    <TitleBar t={t} />
     <aside className="sidebar">
-      <div className="brand">
-        <div className="brand__mark"><img src={logoUrl} alt={APP_NAME} /></div>
-        <div className="brand__text"><strong>{APP_NAME}</strong><span>{t('common.version', { version })}</span></div>
-      </div>
       <nav aria-label={t('nav.ariaLabel')}>
         {navigation.map(({ id, label, icon: Icon }) => <button key={id}
           aria-current={page === id ? 'page' : undefined} disabled={!hasHome || bridgeActions.busy}
@@ -168,13 +166,11 @@ export default function App() {
       </div>
       {loading && <Pending>{t('common.loadingBackend')}</Pending>}
       {!loading && data && !hasHome && <section className="page-stack">
-        <div className="empty-state first-run">
-          <span className="empty-icon"><FolderOpen size={25} strokeWidth={1.65} /></span>
-          <h1>{t('firstRun.title')}</h1><p>{t('firstRun.description')}</p>
+        <PageHeader title={t('firstRun.title')} description={t('firstRun.description')}>
           <button className="button button--primary" disabled={actions.busy} onClick={() => void chooseCodexHome()}>
             <FolderOpen size={16} />{t('firstRun.chooseFolder')}
           </button>
-        </div>
+        </PageHeader>
       </section>}
       {!loading && data && hasHome && <>
         {page === 'accounts' && <ProfilesPage switchBusy={bridgeActions.busy || profileSwitch.starting} activate={profile => profileSwitch.activate(profile, runtime)} data={data} limits={limits} runtime={runtime} t={t} language={language} actions={actions} refresh={refresh} />}
@@ -186,7 +182,7 @@ export default function App() {
       </>}
     </main>
     <NotificationStack items={notifications.items} dismiss={notifications.dismiss} t={t} />
-  </div>
+  </div></LanguageContext.Provider>
 }
 
 function RuntimeCard({ ready, runtime, profile, t, onIssues }: { ready: boolean; runtime: RuntimeSummary; profile?: string; t: Translator; onIssues: () => void }) {
