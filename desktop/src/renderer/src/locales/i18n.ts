@@ -29,6 +29,7 @@ export function resolveLanguage(locale: string): Language {
 }
 
 function readTranslation(language: Language, key: TranslationKey): string {
+  if (key.startsWith('legacy.')) return translations[language].legacy[key.slice(7) as keyof typeof ru.legacy]
   const parts = key.split('.')
   let value: unknown = translations[language]
   for (const part of parts) {

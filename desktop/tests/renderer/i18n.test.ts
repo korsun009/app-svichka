@@ -21,7 +21,7 @@ it('keeps all message placeholders intact in every language', () => {
   const english = createTranslator('en')
   const chinese = createTranslator('zh')
   const russian = createTranslator('ru')
-  const placeholders = (message: string) => [...message.matchAll(/\{\{(\w+)\}\}/g)].map(([, name]) => name).sort()
+  const placeholders = (message: string) => [...message.matchAll(/\{\{(\w+)\}\}|\{(\d+)\}/g)].map(([, name, index]) => name ?? index).sort()
   for (const key of flattenKeys(translations.ru) as TranslationKey[]) {
     const expected = placeholders(russian(key))
     expect(placeholders(english(key)), key).toEqual(expected)

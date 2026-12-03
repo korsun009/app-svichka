@@ -20,6 +20,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../desktop/src/renderer/src/locales/*.json" LogicalName="svichka-locale-%(Filename).json" WithCulture="false" />
     <EmbeddedResource Include="../codex-compatibility.json" LogicalName="codex-compatibility.json" />
     <Compile Remove="CodexAccountSwitcher.Tests\**\*.cs" />
     <None Remove="CodexAccountSwitcher.Tests\**\*" />

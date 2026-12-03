@@ -25,6 +25,19 @@ public sealed class LocalizationTests
         Assert.Contains("Svichka", Localizer.Get(language, "instructions.header"));
     }
 
+    [Theory]
+    [InlineData(AppLanguage.Russian, "Русский")]
+    [InlineData(AppLanguage.English, "English")]
+    [InlineData(AppLanguage.Chinese, "中文")]
+    public void LoadsNativeNamesAndMultilineInstructionsFromEmbeddedCatalogs(AppLanguage language, string nativeName)
+    {
+        Assert.Contains(Localizer.Options, option => option.Language == language && option.DisplayName == nativeName);
+        var instructions = Localizer.Get(language, "instructions.service.text");
+        Assert.Contains("\n", instructions);
+        Assert.Contains("Svichka", instructions);
+        Assert.DoesNotContain("{{appName}}", instructions);
+    }
+
     [Fact]
     public void LocalizerFallsBackToRussianForUnknownKeys()
     {
