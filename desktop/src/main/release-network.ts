@@ -21,8 +21,8 @@ export class ReleaseNetworkWorker {
     return this.query({ kind: 'manifest', target: { kind: target.kind, arch: target.arch }, current })
   }
 
-  readCatalog(etag?: string): Promise<CatalogResponse | null> {
-    return this.query({ kind: 'catalog', etag })
+  readCatalog(etag?: string, kind: 'catalog' | 'resets' = 'catalog'): Promise<CatalogResponse | null> {
+    return this.query({ kind, etag })
   }
 
   private start(): UtilityProcess {

@@ -35,7 +35,8 @@ public sealed record DesktopLimitDto(
     object? Weekly,
     DateTimeOffset? FetchedAt,
     string? Error,
-    string? PlanName = null);
+    string? PlanName = null,
+    Core.BankedResets? Banked = null);
 
 public sealed record DesktopDiagnosticsDto(
     string BackendVersion,

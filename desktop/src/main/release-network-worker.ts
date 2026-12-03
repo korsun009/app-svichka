@@ -1,5 +1,5 @@
 import type { NetworkRequest, NetworkResponse } from './release-network-contract'
-import { compatibilityUrl, createUpdateRequest, discoverRelease } from './release-download'
+import { compatibilityUrl, resetAnnouncementsUrl, createUpdateRequest, discoverRelease } from './release-download'
 import { readBounded } from './update-differential'
 
 const port = process.parentPort
@@ -11,7 +11,7 @@ port.on('message', ({ data: message }: { data: NetworkRequest }) => {
     let response: NetworkResponse
     try {
       const data = message.kind === 'manifest' ?
-        await discoverRelease(request, message.target, message.current) : await catalog(message.etag)
+        await discoverRelease(request, message.target, message.current) : await catalog(message.kind === 'resets' ? resetAnnouncementsUrl : compatibilityUrl, message.etag)
       response = { id: message.id, ok: true, data }
     } catch {
       response = { id: message.id, ok: false }
@@ -20,8 +20,8 @@ port.on('message', ({ data: message }: { data: NetworkRequest }) => {
   })()
 })
 
-async function catalog(etag?: string) {
-  const response = await request(compatibilityUrl, etag && etag.length <= 512 ? { 'if-none-match': etag } : undefined)
+async function catalog(url: string, etag?: string) {
+  const response = await request(url, etag && etag.length <= 512 ? { 'if-none-match': etag } : undefined)
   if (response.status === 304 && etag) return null
   if (response.status !== 200) {
     await response.body?.cancel().catch(() => undefined)

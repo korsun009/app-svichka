@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import type { BootstrapData, ProfileLimits, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
 import { formatDateTime, type Language, type TranslationKey, type Translator } from './locales/i18n'
-import { UsageMeters } from './UsageMeters'
+import { exhausted, UsageMeters } from './UsageMeters'
 import { Confirm, Dialog, PageHeader, type Actions } from './ui'
 
 const icons = [
@@ -106,7 +106,7 @@ export function ProfilesPage({ data, limits, language, runtime, actions, refresh
         const ActionIcon = action === 'open' ? Play : action === 'restart' ? RotateCw : ArrowLeftRight
         const credential = t(('credentials.' + profile.credentialStatus) as TranslationKey)
         const usage = limitsByProfile.get(profile.name)
-        return <article key={profile.name} className={'profile-card' + (profile.active ? ' is-active' : '')}>
+        return <article key={profile.name} data-exhausted={exhausted(usage)} className={'profile-card' + (profile.active ? ' is-active' : '')}>
           <header className="profile-card__header">
             <span className="profile-card__icon" role="img" aria-label={credential} tabIndex={0}>
               <ProfileIcon value={profile.icon} />

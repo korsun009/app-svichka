@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace CodexAccountSwitcher.Core;
 
-public sealed class CodexUsageService
+public sealed partial class CodexUsageService
 {
     private static readonly Uri UsageEndpoint = new("https://chatgpt.com/backend-api/wham/usage");
     private static readonly HttpClient DefaultClient = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -41,7 +41,7 @@ public sealed class CodexUsageService
         }
     }
 
-    public async Task<CodexUsageResult> FetchAsync(ReadOnlyMemory<byte> authDocument, CancellationToken cancellationToken)
+    public async Task<CodexUsageResult> FetchAsync(ReadOnlyMemory<byte> authDocument, CancellationToken cancellationToken, bool trackGrants = false)
     {
         var auth = ReadAuth(authDocument.Span);
         if (!auth.Success)
@@ -72,7 +72,8 @@ public sealed class CodexUsageService
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
         var planCode = GetString(document.RootElement, "plan_type");
         var windows = ParseUsageWindows(document.RootElement, !string.IsNullOrWhiteSpace(planCode));
-        if (windows.FiveHour is null && windows.Weekly is null && !windows.ExplicitlyAbsent)
+        var banked = await ReadBankedResetsAsync(document.RootElement, auth, trackGrants, cancellationToken);
+        if (windows.FiveHour is null && windows.Weekly is null && !windows.ExplicitlyAbsent && banked is null)
         {
             // A successful HTTP status can carry a changed or incomplete schema.
             // Keep the last known windows, with a warning, for the same login.
@@ -81,7 +82,9 @@ public sealed class CodexUsageService
         }
 
         return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow)
-            with { PlanName = ReadPlanName(planCode) };
+            with { PlanName = ReadPlanName(planCode), Banked = banked,
+                AccountFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(auth.AccountId))) };
     }
 
     // Mirrors the Codex status labels for RateLimitStatusPayload.plan_type.
@@ -348,6 +351,8 @@ public sealed record CodexUsageResult(
 {
     public string? PlanName { get; init; }
     public bool Retryable { get; init; }
+    public BankedResets? Banked { get; init; }
+    public string? AccountFingerprint { get; init; }
 
     public static CodexUsageResult Succeeded(CodexUsageWindow? fiveHour, CodexUsageWindow? weekly, DateTimeOffset fetchedAt)
     {

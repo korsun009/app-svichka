@@ -2,6 +2,9 @@ import { Clock3 } from 'lucide-react'
 import type { LimitWindow, ProfileLimits } from '../../shared/contracts'
 import { formatDateTime, localeByLanguage, type Language, type Translator } from './locales/i18n'
 
+export const exhausted = (usage?: ProfileLimits) => usage?.fiveHour?.percentLeft === 0 || usage?.weekly?.percentLeft === 0
+export const limitBand = (remaining: number) => remaining >= 40 ? 'green' : remaining >= 10 ? 'yellow' : 'red'
+
 type Appearance = { t: Translator; language: Language; compact?: boolean }
 
 export function UsageMeters({ usage, ...appearance }: Appearance & { usage: ProfileLimits }) {
@@ -22,10 +25,10 @@ function LimitMeter({ title, window, t, language, compact }: Appearance & { titl
     {percent === null
       ? <span className="limit-meter__unknown" title={remaining}>{remaining}</span>
       : <>
-        <strong className="limit-meter__value">{remaining}</strong>
+        <strong className="limit-meter__value" data-band={limitBand(percent)}>{remaining}</strong>
         <div className="limit-meter__track" role="progressbar" aria-label={t('limits.progressLabel', { title, percent: remaining })}
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-          <span data-low={percent < 20} style={{ width: percent + '%' }} />
+          <span data-band={limitBand(percent)} style={{ width: percent + '%' }} />
         </div>
       </>}
     {!compact && <div className="limit-meter__reset">

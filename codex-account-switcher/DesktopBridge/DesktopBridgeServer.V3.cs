@@ -129,7 +129,7 @@ public sealed partial class DesktopBridgeServer
                 return new DesktopLimitDto(profile.Name, profile.DisplayName, false, null, null, null,
                     profile.HasAuthJson ? null : "Вход не сохранён.");
             return new DesktopLimitDto(profile.Name, profile.DisplayName, usage.Success,
-                usage.FiveHour, usage.Weekly, usage.FetchedAt, usage.Success ? null : usage.Message, usage.PlanName);
+                usage.FiveHour, usage.Weekly, usage.FetchedAt, usage.Success ? null : usage.Message, usage.PlanName, usage.Banked);
         }).ToArray();
     }
 

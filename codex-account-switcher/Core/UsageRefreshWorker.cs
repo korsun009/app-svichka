@@ -59,6 +59,7 @@ internal static class UsageRefreshWorker
                 ReadInput(profile.Name, layout, active, credentials, files)).ToList();
         }
         var usage = new CodexUsageService(client);
+        var trackGrants = database.TracksBankedEvents(layout.CodexHome);
         using var concurrency = new SemaphoreSlim(3);
         try
         {
@@ -68,7 +69,7 @@ internal static class UsageRefreshWorker
                 try
                 {
                     var data = input.Bytes is not null
-                        ? await usage.FetchAsync(input.Bytes, cancellationToken)
+                        ? await usage.FetchAsync(input.Bytes, cancellationToken, trackGrants)
                         : CodexUsageResult.Failed(input.Error!);
                     return (input, data);
                 }
@@ -87,7 +88,10 @@ internal static class UsageRefreshWorker
             var written = 0;
             await using (await ApplicationOperationGate.AcquireAsync(database, cancellationToken))
             {
-                var currentProfiles = switcher.ListProfiles().Select(profile => profile.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var profileList = switcher.ListProfiles();
+                var currentProfiles = profileList.Select(profile => profile.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var old = database.ReadLimits(layout.CodexHome);
+                var sampled = new Dictionary<string, ResetSample>(StringComparer.OrdinalIgnoreCase);
                 var active = switcher.ReadActiveProfile();
                 foreach (var (input, data) in outcomes)
                 {
@@ -99,10 +103,16 @@ internal static class UsageRefreshWorker
                     if (!sameCredential)
                         continue;
                     database.SaveLimits(layout.CodexHome, input.Name, input.Version, data, retainPrior: data.Retryable);
+                    old.TryGetValue(input.Name, out var previous);
+                    sampled[input.Name] = new(input.Name, "", input.Bytes != null, previous, data);
                     written++;
                     if (data.Success)
                         accepted++;
                 }
+                var samples = profileList.Select(p => sampled.TryGetValue(p.Name, out var sample)
+                    ? sample with { DisplayName = p.DisplayName }
+                    : new ResetSample(p.Name, p.DisplayName, true, null, null)).ToArray();
+                database.ReconcileResetSamples(layout.CodexHome, samples, DateTimeOffset.UtcNow);
             }
 
             if (written != 0)
