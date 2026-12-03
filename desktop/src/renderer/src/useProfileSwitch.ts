@@ -1,3 +1,4 @@
+import { switchNotice } from '../../shared/switch-notice'
 import { useEffect, useRef, useState } from 'react'
 import type { ProfileSummary, RuntimeSummary, SwitchStatus } from '../../shared/contracts'
 import type { NoticeContent } from './Notifications'
@@ -59,37 +60,12 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
 
     let recovering = false
     function renderStatus(status: SwitchStatus) {
-      const tr = translator.current
-      const switched = tr(resultKey, { name })
-      if (status.phase === 'starting') {
-        put(id, { message: tr('notifications.starting', { name }), tone: 'working', pinned: true })
-      } else if (status.phase === 'waiting' || status.phase === 'checking' || status.phase === 'sending') {
+      const content = switchNotice(status, name, resultKey, recovering, translator.current)
+      if (!content.pinned) { finish(content); return }
+      put(id, content)
+      if (status.phase !== 'starting') {
         recovering = true
-        put(id, {
-          message: switched + ' ' + tr(`notifications.${status.phase}`),
-          tone: 'working', pinned: true,
-          countdown: status.phase === 'waiting' && status.deadline !== null
-            ? { deadline: status.deadline, durationMs: status.durationMs } : undefined
-        })
         syncProfile()
-      } else if (status.phase === 'replaced') {
-        finish({ message: tr('notifications.replaced', { name }), tone: 'info' })
-      } else if (status.phase === 'failed') {
-        finish({ message: status.warning === 'separateWindow' ? tr('notifications.separateWindow') :
-          [tr('notifications.failed', { name }), status.message].filter(Boolean).join(' '), tone: 'error' })
-      } else if (status.phase === 'complete' || status.phase === 'incomplete') {
-        const warning = status.warning === 'captureUnavailable' ? 'profiles.captureUnavailable'
-          : status.phase === 'incomplete' || status.warning === 'continuationIncomplete' ? 'profiles.continuationIncomplete' : null
-        const detail = warning || (recovering ? 'notifications.resumed' : null)
-        const counts = [
-          status.sent != null && tr('notifications.sent', { count: status.sent }),
-          status.resumed != null && tr('notifications.resumedCount', { count: status.resumed }),
-          status.unconfirmed != null && status.unconfirmed > 0 && tr('notifications.unconfirmed', { count: status.unconfirmed })
-        ].filter(Boolean)
-        const message = [switched, detail && tr(detail), counts.join(' · ')].filter(Boolean).join(' ')
-        finish({ message, tone: warning || (status.unconfirmed ?? 0) > 0 ? 'warning' : 'success' })
-      } else {
-        throw new Error()
       }
     }
 

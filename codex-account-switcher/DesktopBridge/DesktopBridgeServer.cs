@@ -10,6 +10,10 @@ public sealed partial class DesktopBridgeServer
 {
     internal const int MaximumRequestLength = 1_048_576;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static string[] RequiredGroups(JsonElement? payload) =>
+        payload is {} element && element.TryGetProperty("groups", out var groups) && groups.ValueKind == JsonValueKind.Array
+        ? ApiCatalog.ValidateGroups(groups.Deserialize<string[]>()!) : throw new ArgumentException("api.invalidGroups");
+
     private static readonly HashSet<string> AllowedCommands = new(StringComparer.Ordinal)
     {
         "exportProfiles",
@@ -32,6 +36,7 @@ public sealed partial class DesktopBridgeServer
         "ensureFileAuth",
         "getDiagnostics",
         "getSettings",
+        "configureApi", "getApiCatalog",
         "setCodexHome",
         "setLanguage",
         "setTheme",
@@ -44,6 +49,7 @@ public sealed partial class DesktopBridgeServer
         "deleteRemoteConnection",
         "updateProfile", "createProfileFromCurrentLogin", "beginProfileLogin", "finishProfileLogin", "cancelProfileLogin",
         "getRuntime", "deleteBackup", "listLogs", "exportLogs",
+        "importResetAnnouncements", "getResetAnnouncements", "archiveResetAnnouncement", "openResetSource", "setTimeZone",
         "importCodexCompatibility", "getDismissedRelease", "dismissRelease", "getReleaseOffer", "saveReleaseOffer",
         "setRealtimeChats", "setRetention", "getApiStatus", "listApiKeys", "createApiKey", "deleteApiKey",
         "getDesktopState", "setWindowBehavior", "prepareDesktopShutdown", "getWorkerConfiguration"
@@ -54,14 +60,12 @@ public sealed partial class DesktopBridgeServer
     private readonly IFileSystem _fileSystem;
     private readonly ICodexProcessService _processService;
     private readonly Func<HttpClient> _httpClientFactory;
-    private readonly Func<string, EnvironmentVariableTarget, string?> _environmentVariableReader;
 
     public DesktopBridgeServer(
         SqliteAppDatabase database,
         IFileSystem? fileSystem = null,
         ICodexProcessService? processService = null,
         Func<HttpClient>? httpClientFactory = null,
-        Func<string, EnvironmentVariableTarget, string?>? environmentVariableReader = null,
         Action<string>? backupCreated = null)
     {
         _database = database;
@@ -72,7 +76,6 @@ public sealed partial class DesktopBridgeServer
         {
             Timeout = TimeSpan.FromSeconds(10)
         });
-        _environmentVariableReader = environmentVariableReader ?? Environment.GetEnvironmentVariable;
     }
 
     public async Task RunAsync(TextReader input, TextWriter output, CancellationToken cancellationToken)
@@ -166,6 +169,21 @@ public sealed partial class DesktopBridgeServer
             case "startProfileSwitch": return StartProfileSwitch(payload, cancellationToken);
             case "getSwitchStatus": return GetSwitchStatus(RequiredString(payload, "operationId"));
             case "getRuntime": return CodexRuntimeWorker.ReadStatus(_database);
+            case "importResetAnnouncements":
+                var changed = _database.ImportResetFeed(OptionalString(payload, "catalog") ?? throw new ArgumentException("Missing reset feed."));
+                if (changed) UsageRefreshWorker.RequestRefresh(_database);
+                return changed;
+            case "getResetAnnouncements": return _database.GetResetBoard(ResolveLayout()?.CodexHome ?? _database.DataDirectory);
+            case "archiveResetAnnouncement": return new { archived = _database.ForceArchiveReset(ResolveLayout()?.CodexHome ?? _database.DataDirectory,
+                RequiredString(payload, "id")) };
+            case "openResetSource": return OpenResetSource(payload);
+            case "setTimeZone":
+                var timeZone = RequiredString(payload, "timeZone");
+                if (timeZone != "system" && (timeZone.Length > 128 || timeZone != "UTC" &&
+                    !TimeZoneInfo.TryConvertIanaIdToWindowsId(timeZone, out _)))
+                    throw new ArgumentException("resets.invalidZone");
+                _database.SetSetting("timeZone", timeZone);
+                return new { timeZone };
             case "importCodexCompatibility": return _database.ApplyCompatibilityCatalog(CodexCompatibilityCatalog.Parse(
                 OptionalString(payload, "catalog") ?? throw new ArgumentException("Codex compatibility catalog is required.")));
             case "getDismissedRelease": return _database.GetDismissedRelease();
@@ -176,9 +194,11 @@ public sealed partial class DesktopBridgeServer
                 version = _database.DismissRelease(OptionalString(payload, "version") ??
                     throw new ArgumentException($"{Localizer.AppName} release version is required."))
             };
+            case "getApiCatalog": return ApiCatalog.Actions;
+            case "configureApi": return _database.ConfigureApi(RequiredBoolean(payload, "enabled"), RequiredInteger(payload, "port"));
             case "getApiStatus": return await ManagedRemoteApi.ReadStatusAsync(_database, cancellationToken);
             case "listApiKeys": return _database.ListApiKeys();
-            case "createApiKey": return _database.CreateApiKey(RequiredString(payload, "label"), RequiredString(payload, "access"));
+            case "createApiKey": return _database.CreateApiKey(RequiredString(payload, "label"), RequiredString(payload, "access"), RequiredGroups(payload));
             case "deleteApiKey": return new { deleted = _database.DeleteApiKey(RequiredString(payload, "id")) };
             case "listLogs": return _database.ListLogs();
             case "exportLogs": return ExportLogs(RequiredString(payload, "path"));
@@ -188,7 +208,7 @@ public sealed partial class DesktopBridgeServer
             case "getWorkerConfiguration": return new
             {
                 realtimeChats = _database.GetSetting("realtimeChats") != "false",
-                hasApiKeys = _database.HasApiKeys()
+                apiWorkerEnabled = _database.ApiConfiguration.Enabled || _database.CompanionLinks().Count > 0
             };
             case "setRealtimeChats":
                 var enabled = RequiredBoolean(payload, "enabled");
@@ -253,7 +273,8 @@ public sealed partial class DesktopBridgeServer
         {
             return remoteConnections.Create(
                 RequiredString(payload, "displayName"),
-                RequiredString(payload, "type"),
+                RequiredString(payload, "access"),
+                RequiredGroups(payload),
                 RequiredString(payload, "endpoint"),
                 RequiredString(payload, "token"));
         }
@@ -403,9 +424,7 @@ public sealed partial class DesktopBridgeServer
         var processes = _processService.FindRunningCodexProcesses();
         var appServers = processes.Count(process =>
             Path.GetFileNameWithoutExtension(process.ProcessName).Equals("codex", StringComparison.OrdinalIgnoreCase));
-        var remoteApiConfigured =
-            !string.IsNullOrWhiteSpace(_environmentVariableReader("CODEX_REMOTE_API_TOKEN", EnvironmentVariableTarget.Process)) ||
-            !string.IsNullOrWhiteSpace(_environmentVariableReader("CODEX_REMOTE_API_TOKEN", EnvironmentVariableTarget.User));
+        var remoteApiConfigured = _database.ApiConfiguration.Enabled;
         return new DesktopDiagnosticsDto(
             Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "unknown",
             layout?.CodexHome,
@@ -430,6 +449,7 @@ public sealed partial class DesktopBridgeServer
         {
             language = language is "en" or "zh" ? language : "ru",
             theme = theme is "dark" or "light" ? theme : "system",
+            timeZone = _database.GetSetting("timeZone") ?? "system",
             windowBehavior = ReadWindowBehavior(),
             continueActiveChats = _database.GetSetting("continueActiveChats") == "true",
             realtimeChats = _database.GetSetting("realtimeChats") != "false",
@@ -439,6 +459,20 @@ public sealed partial class DesktopBridgeServer
             logDays = _database.GetLogDays(),
             chatSnapshot = snapshot
         };
+    }
+
+    private object OpenResetSource(JsonElement? payload)
+    {
+        var id = RequiredString(payload, "id");
+        var language = RequiredString(payload, "language");
+        var index = RequiredInteger(payload, "index");
+        var board = _database.GetResetBoard(ResolveLayout()?.CodexHome ?? _database.DataDirectory);
+        var card = board.Current.Concat(board.History).FirstOrDefault(c => c.Announcement.Id == id);
+        if (card is null || !card.Announcement.Messages.TryGetValue(language, out var blocks) || index < 0 ||
+            index >= blocks.Length || blocks[index].Href is not { } href || !ResetFeed.SafeSource(href))
+            throw new ArgumentException("resets.invalidSource");
+        Process.Start(new ProcessStartInfo(href) { UseShellExecute = true });
+        return new { opened = true };
     }
 
     private async Task<object> OpenCodexAsync(CancellationToken cancellationToken)

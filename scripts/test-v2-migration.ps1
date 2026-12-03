@@ -125,8 +125,12 @@ $results = foreach ($architecture in 'win-unpacked', 'win-ia32-unpacked') {
         Assert-Result ($state.settings.language -eq 'zh' -and $state.settings.theme -eq 'dark' -and
             $state.settings.continueActiveChats) 'Switcher settings changed'
         $connections = @(Invoke-TestBridge $new listRemoteConnections)
-        Assert-Result ($connections.Count -eq 1 -and $connections[0].id -eq $remote.id -and
-            $connections[0].hasToken) 'Legacy remote connection was lost'
+        if ([version]$CandidateVersion -ge [version]'4.0.0') {
+            Assert-Result ($connections.Count -eq 0) 'Legacy connection unexpectedly enabled'
+        } else {
+            Assert-Result ($connections.Count -eq 1 -and $connections[0].id -eq $remote.id -and
+                $connections[0].hasToken) 'Legacy remote connection was lost'
+        }
         $backups = @(Invoke-TestBridge $new getBackups)
         Assert-Result ($backups.Count -eq 1 -and $backups[0].id -eq (Split-Path -Leaf $backup.path) -and
             $backups[0].verified) 'Version 2 backup failed validation after migration'

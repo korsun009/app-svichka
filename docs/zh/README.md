@@ -4,9 +4,11 @@
 
 [Main README](../../README.md) | [Русский](../ru/README.md) | [English](../en/README.md)
 
-Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI Codex 账号、查看 5 小时和每周限额，并可通过 Telegram 远程控制。切换配置文件时会保留本地项目、聊天归属和侧边栏分组。
+Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI Codex 账号、查看 5 小时和每周限额，并可通过授权 API 连接客户端。切换配置文件时会保留本地项目、聊天归属和侧边栏分组。
 
 开发者为 **`korsyn.<div>`**。应用采用 [MIT 许可证](../../LICENSE)。 [korsyn.net](https://korsyn.net/)
+
+4.0.0 正在准备签名。 [4.0.0 更新说明](../RELEASE_NOTES_4.0.0.md).
 
 ## 下载 3.2.0
 
@@ -29,17 +31,17 @@ Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI C
 - 显示各配置文件的 5 小时和每周 Codex 限额，不显示 token。
 - 支持系统托盘中的后台监控和诊断日志导出。
 - 俄语、英语、中文界面和四种主题。
-- 可选的认证 Remote API 和 Telegram 按钮控制。
+- 可按功能组授权的本地 API 以及连接自托管 Linux 服务端的出站连接。
 
 ## 使用与安全
 
 安装推荐的 NSIS EXE、MSI，或解压便携版。通过应用向导创建配置文件，打开 Codex 手动登录，然后返回应用保存。不要在已保存配置文件之间使用 Codex 普通 logout，因为它可能撤销 refresh token。
 
-切换已保存的账号时，应用会合并本地项目、聊天归属和侧边栏分组。云项目和草稿保留在各自的账号中。保存的登录以 `auth.dpapi` 加密，并绑定当前 Windows 用户。它不能作为账号凭据复制到另一台电脑或另一个 Windows 用户。同步后可能看到配置文件名称，但必须在新电脑上重新保存登录。
+切换已保存的账号时，应用会合并本地项目、聊天归属和侧边栏分组。云项目和云端聊天与登录账号关联。Svichka 可以恢复受支持的本地聊天草稿，并保留对磁盘上现有附件的引用。保存的登录以 `auth.dpapi` 加密，并绑定当前 Windows 用户。它不能作为账号凭据复制到另一台电脑或另一个 Windows 用户。同步后可能看到配置文件名称，但必须在新电脑上重新保存登录。
 
-## Telegram 与社区翻译
+## API 与社区翻译
 
-请查看[图形界面和 Telegram 设置](../TELEGRAM_GUI_SETUP.md)、[Remote API](../REMOTE_API.md)以及独立部署仓库 [bot-codex-remote](https://github.com/korsun009/bot-codex-remote)。
+参阅[本地 API 和 Linux 服务端设置](../LOCAL_API.md)。
 
 欢迎社区翻译。Fork 本仓库，编辑 [`desktop/src/renderer/src/locales`](../../desktop/src/renderer/src/locales)，保持所有 key 和 `{{placeholders}}` 一致，运行验证，然后提交 pull request。详细说明见 [TRANSLATIONS.md](../TRANSLATIONS.md)。
 

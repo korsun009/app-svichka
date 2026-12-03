@@ -10,7 +10,7 @@ import { backendCommandTimeout } from '../shared/timeouts'
 import { WORKER_EXECUTABLE } from '../shared/branding'
 
 type InternalCommand = 'getWorkerConfiguration' | 'exportLogs' | 'getDesktopState' | 'prepareDesktopShutdown'
-  | 'importCodexCompatibility' | 'getDismissedRelease' | 'dismissRelease' | 'getReleaseOffer' | 'saveReleaseOffer'
+  | 'importResetAnnouncements' | 'importCodexCompatibility' | 'getDismissedRelease' | 'dismissRelease' | 'getReleaseOffer' | 'saveReleaseOffer'
 
 interface PendingRequest {
   resolve: (response: BridgeResponse) => void

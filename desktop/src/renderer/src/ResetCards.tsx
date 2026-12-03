@@ -35,7 +35,8 @@ function ScheduledTime({ when, language, t }: { when: string; language: Language
   return <time dateTime={when}>{t('resets.dayRange', { start: formatted(start), end: formatted(start + 86_399_999) })}</time>
 }
 
-function Announcement({ card, t, language, actions, reload }: {
+function Announcement({ card, t, language, actions, reload, onArchived }: {
+  onArchived?: (id: string) => void
   card: ResetCard; t: Translator; language: Language; actions: Actions; reload: () => Promise<void>
 }) {
   const [confirm, setConfirm] = useState(false)
@@ -65,14 +66,19 @@ function Announcement({ card, t, language, actions, reload }: {
     {!card.archivedAt && a.placement === 'history' && <div className="reset-archive">
       {confirm ? <><span>{t('resets.freezeWarning')}</span><button className="button" onClick={() => setConfirm(false)}>{t('common.cancel')}</button>
         <button className="button button--danger" disabled={actions.busy} onClick={async () => {
-          if (await actions.run('archiveResetAnnouncement', { id: a.id })) { await reload(); setConfirm(false) }
+          if (await actions.run('archiveResetAnnouncement', { id: a.id })) {
+            onArchived?.(a.id)
+            setConfirm(false)
+            await reload()
+          }
         }}>{t('resets.confirmArchive')}</button></> :
         <button className="button" onClick={() => setConfirm(true)}><Archive size={14} />{t('resets.forceArchive')}</button>}
     </div>}
   </article>
 }
 
-export function ResetCards({ history, language, t, actions, target }: {
+export function ResetCards({ history, language, t, actions, target, onArchived }: {
+  onArchived?: (id: string) => void
   history: boolean; language: Language; t: Translator; actions: Actions; target: string | null
 }) {
   const query = useBridgeQuery<ResetBoard>('getResetAnnouncements', 8000)
@@ -87,7 +93,7 @@ export function ResetCards({ history, language, t, actions, target }: {
     {query.loading && !query.data ? <Pending>{t('common.loadingBackend')}</Pending> : cards.length === 0 && query.error === null ?
       <div className="empty-state"><span className="empty-icon">{history ? <History /> : <CalendarClock />}</span>
         <h2>{t(history ? 'resets.emptyHistory' : 'resets.emptyCurrent')}</h2></div> : null}
-    {cards.map(card => <Announcement key={card.announcement.id} card={card} t={t} language={language} actions={actions} reload={query.reload} />)}
+    {cards.map(card => <Announcement onArchived={onArchived} key={card.announcement.id} card={card} t={t} language={language} actions={actions} reload={query.reload} />)}
   </>
 }
 

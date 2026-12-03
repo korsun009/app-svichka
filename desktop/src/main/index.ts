@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, nativeImage, nativeTheme } from 'electron'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dirname, join } from 'node:path'
 import applicationIcon from '../../build/icon.ico?asset'
@@ -14,6 +14,7 @@ import {
   isUpdatedTrialLaunch, launchUpdateHelperIfRequested, retryUpdateCleanup
 } from './release-service'
 import { waitForRendererStartup } from './startup-readiness'
+import { desktopNotices } from './desktop-notices'
 import { DesktopTray, type DesktopState } from './tray'
 import { registerWindowControls, observeWindowState } from './window-controls'
 import { createTranslator, resolveLanguage } from '../renderer/src/locales/i18n'
@@ -29,8 +30,8 @@ if (!launchUpdateHelperIfRequested()) {
       app.quit()
     }).catch(() => app.exit(1))
   } else {
-    void runDesktop().catch(() => {
-      if (!isUpdatedTrialLaunch()) showStartupError()
+    void runDesktop().catch(error => {
+      if (!isUpdatedTrialLaunch()) showStartupError('initialize desktop', error)
       app.exit(1)
     })
   }
@@ -41,8 +42,11 @@ function startupTranslator() {
   return createTranslator(resolveLanguage(locale))
 }
 
-function showStartupError(): void {
-  dialog.showErrorBox(APP_NAME, startupTranslator()('window.startupError'))
+function showStartupError(stage: string, reason: unknown, key: 'window.startupError' | 'window.reopenError' = 'window.startupError'): void {
+  if (!app.isPackaged && process.env.CODEX_SWITCHER_E2E === '1') {
+    console.error(`[Svichka fixture] ${stage}`, reason)
+  }
+  dialog.showErrorBox(APP_NAME, startupTranslator()(key))
 }
 
 async function runDesktop(): Promise<void> {
@@ -53,6 +57,7 @@ async function runDesktop(): Promise<void> {
   // Keep the existing Electron state and singleton identity across the rename.
   const legacyUserData = join(app.getPath('appData'), 'codex-account-switcher-desktop')
   const userData = (isE2E && process.env.CODEX_SWITCHER_E2E_USER_DATA) || legacyUserData
+  const hasOlderDesktopState = existsSync(join(userData, 'Preferences'))
   mkdirSync(userData, { recursive: true })
   app.setPath('userData', userData)
 
@@ -62,7 +67,7 @@ async function runDesktop(): Promise<void> {
     app.exit(0)
     return
   }
-  const hasLock = isE2E || app.requestSingleInstanceLock()
+  const hasLock = app.requestSingleInstanceLock()
   if (!hasLock) {
     app.quit()
     return
@@ -70,6 +75,7 @@ async function runDesktop(): Promise<void> {
 
   let mainWindow: BrowserWindow | null = null
   let tray: DesktopTray | undefined
+  let notices: ReturnType<typeof desktopNotices> | undefined
   let stopUpdatesListener: (() => void) | undefined
   let desktopState: DesktopState
   let stopPromise: Promise<boolean> | undefined
@@ -85,12 +91,23 @@ async function runDesktop(): Promise<void> {
   const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
   const entry = developmentUrl ?? pathToFileURL(join(currentDirectory, '../renderer/index.html')).toString()
 
+  // Electron can destroy the native window before delivering its 'closed' callback.
+  function currentMainWindow(): BrowserWindow | null {
+    return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+  }
+
   async function createMainWindow(confirmStartup = false): Promise<void> {
-    if (mainWindow || stopPromise || allowQuit) return
+    if (currentMainWindow() || stopPromise || allowQuit) return
     nativeTheme.themeSource = desktopState.theme
     const preload = join(currentDirectory, '../preload/index.cjs')
     const options = createWindowOptions(preload, nativeTheme.shouldUseDarkColors ? '#0d0f0e' : '#f3f5f2')
     if (confirmStartup && options.webPreferences) options.webPreferences.additionalArguments = [rendererReadinessArgument]
+    if (app.isPackaged && !isE2E && options.webPreferences) {
+      const flags = options.webPreferences.additionalArguments ?? []
+      options.webPreferences.additionalArguments = [
+        ...flags, '--svichka-welcome', ...(trial || hasOlderDesktopState ? ['--svichka-upgrade'] : [])
+      ]
+    }
     const window = new BrowserWindow({ ...options, icon: applicationIcon })
     mainWindow = window
     observeWindowState(window)
@@ -99,10 +116,12 @@ async function runDesktop(): Promise<void> {
       if (url !== entry) event.preventDefault()
     })
     window.once('ready-to-show', () => {
-      if (!confirmStartup && window === mainWindow && !stopPromise) window.show()
+      if (!confirmStartup && window === currentMainWindow() && !stopPromise) window.show()
     })
     window.on('closed', () => {
-      if (window === mainWindow) mainWindow = null
+      if (window !== mainWindow) return
+      mainWindow = null
+      if (initialized && !stopPromise && !allowQuit && desktopState.windowBehavior.closeAction === 'quit') app.quit()
     })
     if (developmentUrl) await window.loadURL(entry)
     else await window.loadFile(join(currentDirectory, '../renderer/index.html'))
@@ -114,13 +133,14 @@ async function runDesktop(): Promise<void> {
       showOnReady = true
       return
     }
-    if (!mainWindow) {
+    const window = currentMainWindow()
+    if (!window) {
       await createMainWindow()
       return
     }
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
   }
 
   async function saveWindowBehavior(value: unknown): Promise<BridgeResponse<WindowBehavior>> {
@@ -171,6 +191,7 @@ async function runDesktop(): Promise<void> {
       }
       if (!await backend.shutdown()) return false
       allowQuit = true
+      notices?.stop()
       unregisterIpc()
       stopUpdatesListener?.()
       backend.dispose()
@@ -190,10 +211,11 @@ async function runDesktop(): Promise<void> {
     }
   }
 
+  const reopen = (stage: string) => void showMainWindow().catch(error => showStartupError(stage, error, 'window.reopenError'))
   app.on('second-instance', (_event, args) => {
-    if (!args.includes(autostartArgument)) void showMainWindow().catch(showStartupError)
+    if (!args.includes(autostartArgument)) reopen('reopen on second instance')
   })
-  app.on('activate', () => { void showMainWindow().catch(showStartupError) })
+  app.on('activate', () => { reopen('reopen on activate') })
 
   app.on('before-quit', (event) => {
     if (allowQuit) return
@@ -221,20 +243,27 @@ async function runDesktop(): Promise<void> {
       if (icon.isEmpty()) icon = await app.getFileIcon(process.execPath, { size: 'small' })
       if (stopPromise || allowQuit) return
       tray = new DesktopTray(icon, backend, desktopState, {
-        open: () => void showMainWindow().catch(showStartupError),
+        open: () => reopen('reopen from tray'),
         quit: () => app.quit(),
         checkUpdate: () => { void updates.check().catch(() => {}) },
         applyUpdate: () => { void updates.start().catch(() => {}) },
         updateState: () => updates.get(),
+        switchFailed: name => notices?.switchFailed(name),
+        watchSwitch: async (id, name, key) => { await notices?.watchSwitch(id, name, key) },
         refresh: (state) => { if (!savingSettings) desktopState = state }
       })
       stopUpdatesListener = updates.subscribe(() => tray?.update())
-      registerWindowControls(() => mainWindow, entry)
+      registerWindowControls(currentMainWindow, entry)
       registerIpc(backend, updates, entry, () => {
         void workers.reconcile()
         void tray?.refresh()
-      }, saveWindowBehavior, translate)
-      const currentRenderer = () => mainWindow?.webContents
+      }, saveWindowBehavior, translate, (id, name) => {
+        const profile = desktopState.profiles.find(row => row.name === name)
+        const key = desktopState.runtime.state === 'closed' ? 'profiles.opened' : profile?.active ? 'profiles.restarted' : 'profiles.switched'
+        void notices?.watchSwitch(id, profile?.displayName ?? name, key)
+      })
+      const currentRenderer = () => currentMainWindow()?.webContents
+      notices = desktopNotices(userData,currentRenderer,()=>desktopState.language,backend,updates,showMainWindow,!isE2E)
       const readiness = trial ? waitForRendererStartup(entry, currentRenderer) : undefined
       try {
         if (trial || showOnReady || !desktopState.windowBehavior.startAtLogin || desktopState.windowBehavior.loginMode !== 'tray') {
@@ -262,8 +291,8 @@ async function runDesktop(): Promise<void> {
       tray.start()
       initialized = true
       if (!isE2E || process.env.CODEX_SWITCHER_E2E_UPDATE_URL) updates.beginPolling()
-    } catch {
-      if (!trial) showStartupError()
+    } catch (error) {
+      if (!trial) showStartupError('start desktop window', error)
       app.quit()
     }
   })

@@ -5,6 +5,11 @@ using CodexAccountSwitcher.Core;
 
 namespace CodexAccountSwitcher.Tests;
 
+// These integration tests measure real Windows pipe deadlines, including a separate server process.
+[CollectionDefinition(nameof(WindowsPipeTimingCollection), DisableParallelization = true)]
+public sealed class WindowsPipeTimingCollection { }
+
+[Collection(nameof(WindowsPipeTimingCollection))]
 public sealed class CodexAppToolsConnectionTests
 {
     [Fact]

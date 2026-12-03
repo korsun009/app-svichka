@@ -1,6 +1,5 @@
-import { resolveLanguage, translations } from '../renderer/src/locales/i18n'
-import { app, BrowserWindow, dialog } from 'electron'
-import applicationIcon from '../../build/icon.ico?asset'
+import { updateWindow } from './update-window'
+import { app, dialog } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
@@ -9,7 +8,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { copyOwnedFiles, createOwnedUpdateDirectory, removeUpdateDirectory, replacePortableFiles, snapshotSwitcherDatabase } from './portable-update-files'
 import { createUpdateRequest, downloadRelease, githubAsset, type Candidate } from './release-download'
-import { readBounded, verifyFile, type Baseline, type TransferProgress } from './update-differential'
+import { readBounded, verifyFile, type Baseline } from './update-differential'
 import { compareVersions, MANIFEST_NAME, validVersion, verifyUpdateManifest, type SignedManifest } from './update-manifest'
 import {
   assertMachineNsisTarget, assertPlainWindowsPath, assertWindowsSignature, encodedScript, executableName, getInstallation, getRegistrations,
@@ -181,7 +180,7 @@ async function handoff(candidate: Candidate, installation: Installation, drain: 
 export function createReleaseManager({ bridge, stopForUpdate }: { bridge: BackendClient; stopForUpdate: () => Promise<boolean> }): UpdateManager {
   if (!app.isPackaged && process.env.CODEX_SWITCHER_E2E === '1' && process.env.CODEX_SWITCHER_E2E_UPDATE_URL) return createFixtureReleaseManager(bridge)
   const network = new ReleaseNetworkWorker()
-  let catalogTag: string | undefined
+  const catalogTags: Partial<Record<'catalog' | 'resets', string>> = {}
   let installation: Installation | undefined
   const currentVersion = app.getVersion()
   return new UpdateManager({
@@ -191,15 +190,20 @@ export function createReleaseManager({ bridge, stopForUpdate }: { bridge: Backen
     discover: async () => { installation = await getInstallation(); return network.discover(installation, currentVersion) },
     handoff: candidate => handoff(candidate, installation!, stopForUpdate),
     refreshCatalog: async () => {
-      const next = await network.readCatalog(catalogTag)
-      if (!next) return
-      if (!(await bridge.invoke('importCodexCompatibility', { catalog: next.catalog })).ok) throw new Error('Invalid compatibility catalog')
-      catalogTag = next.etag
+      const results = await Promise.allSettled((['catalog', 'resets'] as const).map(async kind => {
+        const next = await network.readCatalog(catalogTags[kind], kind)
+        if (!next) return
+        const command = kind === 'catalog' ? 'importCodexCompatibility' : 'importResetAnnouncements'
+        if (!(await bridge.invoke(command, { catalog: next.catalog })).ok) throw new Error('Invalid catalog')
+        catalogTags[kind] = next.etag
+      }))
+      if (results.some(result => result.status === 'rejected')) throw new Error('Could not update catalogs')
     },
     stopNetwork: () => network.stop(),
     loadDismissal: async () => {
       const response = await bridge.invoke<string>('getDismissedRelease')
-      return response.ok ? response.data : null
+      if (!response.ok) throw new Error('Cannot read update reminder')
+      return response.data
     },
     saveDismissal: async version => {
       if (!(await bridge.invoke('dismissRelease', { version })).ok) throw new Error('Cannot save update dismissal')
@@ -269,40 +273,6 @@ async function rememberBaseline(request: Request, download: Awaited<ReturnType<t
     throw error
   }
   await maintainBaselineCache(request.candidate.version)
-}
-
-async function updateWindow(version: string) {
-  const locale = (app.getLocale() || 'en').slice(0, 2)
-  const copy = translations[resolveLanguage(locale)].updater
-  const window = new BrowserWindow({ width: 420, height: 215, resizable: false, maximizable: false, minimizable: false, show: false,
-    title: copy.title, icon: applicationIcon, backgroundColor: '#1c1d21', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
-  window.on('close', event => event.preventDefault())
-  window.setMenuBarVisibility(false)
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', event => event.preventDefault())
-  const svgFree = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-    <style>body{margin:24px;font:15px system-ui;color:#f2f1f1;background:#1c1d21}
-    h1{font-size:23px;margin:0 0 13px}p{margin:12px 0;color:#c6c6cd}
-    progress{width:100%;height:12px;accent-color:#ffa675}small{color:#c6c6cd}</style></head>
-    <body><h1>${copy.title} ${version}</h1><p id="step">${copy.preparing}</p><progress max="100"></progress><p><small id="bytes"></small></p></body></html>`
-  await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(svgFree))
-  window.show()
-  let last = 0
-  function show(step: string, percent: number | null = null, stats = '') {
-    if (!window.isDestroyed()) void window.webContents.executeJavaScript(`
-      document.querySelector('#step').textContent = ${JSON.stringify(step)};
-      document.querySelector('#bytes').textContent = ${JSON.stringify(stats)};
-      const bar = document.querySelector('progress');
-      ${percent === null ? "bar.removeAttribute('value')" : 'bar.value = ' + Math.max(0, Math.min(100, percent))}
-    `).catch(() => undefined)
-  }
-  function report(progress: TransferProgress) {
-    if (Date.now() - last < 150 && progress.written !== progress.total && progress.written !== 0) return
-    last = Date.now()
-    show(copy[progress.mode === 'full' ? 'downloading' : 'differential'], progress.written / progress.total * 100,
-      new Intl.NumberFormat(locale, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 1 }).format(progress.network / 1_000_000))
-  }
-  return { window, copy, show, report }
 }
 
 interface PackageFile { candidate: Candidate; path: string }

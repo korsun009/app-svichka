@@ -105,6 +105,16 @@ describe('release detection and one-click handoff', () => {
     expect(saveOffer).toHaveBeenCalledTimes(1)
   })
 
+  it('retains a snooze on a failed read and shows the release again once its deadline expires', async () => {
+    const { manager, options } = setup()
+    await manager.check()
+    await manager.dismiss('3.1.1')
+    options.loadDismissal.mockRejectedValueOnce(new Error('Bridge unavailable'))
+    expect((await manager.check()).announcement).toBeNull()
+    options.loadDismissal.mockResolvedValueOnce(null)
+    expect((await manager.check()).announcement).toBe('3.1.1')
+  })
+
   it('remembers only the dismissed version across restarts and shows a new release', async () => {
     const { manager, options, discover, saveDismissal } = setup()
     await manager.check()

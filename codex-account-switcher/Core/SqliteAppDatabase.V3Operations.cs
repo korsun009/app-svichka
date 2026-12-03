@@ -5,8 +5,8 @@ using Microsoft.Data.Sqlite;
 
 namespace CodexAccountSwitcher.Core;
 
-internal sealed record ManagedApiKey(string Id, string Label, DateTimeOffset CreatedAt, string Access);
-internal sealed record IssuedApiKey(string Id, string Label, DateTimeOffset CreatedAt, string Access, string Secret);
+internal sealed record ManagedApiKey(string Id, string Label, DateTimeOffset CreatedAt, string Access, string[] Groups);
+internal sealed record IssuedApiKey(string Id, string Label, DateTimeOffset CreatedAt, string Access, string Secret, string[] Groups);
 internal sealed record OperationLog(DateTimeOffset At, string Event, string Result);
 
 internal enum OperationEvent
@@ -50,8 +50,9 @@ public sealed partial class SqliteAppDatabase
         command.ExecuteNonQuery();
     }
 
-    internal IssuedApiKey CreateApiKey(string label, string access)
+    internal IssuedApiKey CreateApiKey(string label, string access, string[]? groups = null)
     {
+        groups = Remote.ApiCatalog.ValidateGroups(groups ?? Remote.ApiCatalog.LegacyGroups);
         label = label.Trim();
         if (label.Length is < 1 or > 100 || label.Any(char.IsControl))
             throw new ArgumentException("API key name must have 1–100 characters.");
@@ -63,28 +64,29 @@ public sealed partial class SqliteAppDatabase
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            insert into ManagedApiKeys(Id, Label, CreatedUtc, Access, SecretHash)
-            values($id, $label, $created, $access, $hash)
+            insert into ManagedApiKeys(Id, Label, CreatedUtc, Access, SecretHash, GroupsJson)
+            values($id, $label, $created, $access, $hash, $groups)
             """;
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$label", label);
         command.Parameters.AddWithValue("$created", now.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("$access", access);
+        command.Parameters.AddWithValue("$groups", JsonSerializer.Serialize(groups));
         command.Parameters.AddWithValue("$hash", HashApiKey(secret));
         command.ExecuteNonQuery();
-        return new(id, label, now, access, secret);
+        return new(id, label, now, access, secret, groups);
     }
 
     internal IReadOnlyList<ManagedApiKey> ListApiKeys()
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "select Id, Label, CreatedUtc, Access from ManagedApiKeys order by CreatedUtc desc, Id";
+        command.CommandText = "select Id, Label, CreatedUtc, Access, GroupsJson from ManagedApiKeys order by CreatedUtc desc, Id";
         using var reader = command.ExecuteReader();
         var keys = new List<ManagedApiKey>();
         while (reader.Read())
             keys.Add(new(reader.GetString(0), reader.GetString(1),
-                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)), reader.GetString(3)));
+                DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)), reader.GetString(3), reader.GetString(4) == "[]" ? Remote.ApiCatalog.LegacyGroups : JsonSerializer.Deserialize<string[]>(reader.GetString(4))!));
         return keys;
     }
 
@@ -105,17 +107,20 @@ public sealed partial class SqliteAppDatabase
         return command.ExecuteNonQuery() > 0;
     }
 
-    internal string? AuthenticateApiKey(string secret)
+    internal string? AuthenticateApiKey(string secret) => ApiGrant(secret)?.Access;
+
+    internal Remote.ApiGrant? ApiGrant(string secret)
     {
         if (secret.Length != 85 || !secret.StartsWith("cas_", StringComparison.Ordinal) || secret[20] != '_')
             return null;
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "select SecretHash, Access from ManagedApiKeys where Id = $id";
+        command.CommandText = "select SecretHash, Access, GroupsJson from ManagedApiKeys where Id = $id";
         command.Parameters.AddWithValue("$id", secret.Substring(4, 16));
         using var reader = command.ExecuteReader();
         return reader.Read() && CryptographicOperations.FixedTimeEquals((byte[])reader[0], HashApiKey(secret))
-            ? reader.GetString(1)
+            ? reader.GetString(2) == "[]" ? new Remote.ApiGrant(reader.GetString(1), Remote.ApiCatalog.LegacyGroups, true)
+                : new Remote.ApiGrant(reader.GetString(1), JsonSerializer.Deserialize<string[]>(reader.GetString(2))!)
             : null;
     }
 
@@ -265,7 +270,8 @@ public sealed partial class SqliteAppDatabase
             command.Parameters.AddWithValue("$name", name);
             command.Parameters.AddWithValue("$credential", credentialVersion);
             if (command.ExecuteScalar() is string raw && JsonSerializer.Deserialize<CodexUsageResult>(raw) is { } old)
-                data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, FetchedAt = old.FetchedAt, PlanName = old.PlanName };
+                data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, FetchedAt = old.FetchedAt, PlanName = old.PlanName,
+                    Banked = old.Banked, AccountFingerprint = old.AccountFingerprint };
             command.Parameters.Clear();
         }
         command.CommandText = """

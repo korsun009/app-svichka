@@ -179,6 +179,8 @@ public sealed partial class SqliteAppDatabase
     internal string? GetDismissedRelease()
     {
         var value = GetSetting(DismissedReleaseKey);
+        var deadline = GetSetting("releaseRemindAfter");
+        if (DateTimeOffset.TryParse(deadline, out var until) && until <= DateTimeOffset.UtcNow) return null;
         return ParseSwitcherRelease(value) is not null ? value : null;
     }
 
@@ -192,13 +194,26 @@ public sealed partial class SqliteAppDatabase
         command.Parameters.AddWithValue("$key", DismissedReleaseKey);
         command.CommandText = "SELECT Value FROM Settings WHERE Key = $key";
         var previous = command.ExecuteScalar() as string;
-        if (ParseSwitcherRelease(previous) is { } parsed && parsed >= next)
+        if (ParseSwitcherRelease(previous) is { } parsed && parsed > next)
             return previous!;
+        if (previous == version)
+        {
+            command.CommandText = "SELECT Value FROM Settings WHERE Key='releaseRemindAfter'";
+            if (DateTimeOffset.TryParse(command.ExecuteScalar() as string, out var until) && until > DateTimeOffset.UtcNow)
+                return version;
+        }
         command.CommandText = """
             INSERT INTO Settings(Key, Value) VALUES ($key, $version)
             ON CONFLICT (Key) DO UPDATE SET Value = excluded.Value;
             """;
         command.Parameters.AddWithValue("$version", version);
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT Value FROM Settings WHERE Key='releaseReminderCount'";
+        var count = previous == version && int.TryParse(command.ExecuteScalar() as string, out var saved)
+            ? Math.Clamp(saved, 0, 36500) + 1 : 1;
+        command.CommandText = "INSERT OR REPLACE INTO Settings(Key,Value) VALUES ('releaseReminderCount',$count),('releaseRemindAfter',$until)";
+        command.Parameters.AddWithValue("$count", count.ToString());
+        command.Parameters.AddWithValue("$until", DateTimeOffset.UtcNow.AddDays(count).ToString("O"));
         command.ExecuteNonQuery();
         transaction.Commit();
         return version;

@@ -9,6 +9,7 @@ export interface NoticeContent {
   tone: NoticeTone
   pinned?: boolean
   action?: { label: string; run: () => void }
+  secondary?: { label: string; run: () => void }
   onDismiss?: () => void
   countdown?: { deadline: number; durationMs: number }
 }
@@ -114,6 +115,7 @@ export function NotificationStack({ items, dismiss, t }: {
                   <Icon size={17} strokeWidth={1.8} aria-hidden="true" />
                   <div className="notification-copy" key={item.message}>
                     <p role={item.tone === 'error' ? 'alert' : 'status'}>{item.message}</p>
+                    {item.secondary && <button className="button" onClick={item.secondary.run}>{item.secondary.label}</button>}
                     {item.action && <button className="button button--primary" onClick={item.action.run}>{item.action.label}</button>}
                     {item.countdown && <Countdown countdown={item.countdown} t={t} />}
                   </div>

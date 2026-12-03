@@ -3,7 +3,7 @@ import { createPublicKey } from 'node:crypto'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join } from 'node:path'
 import type { BackendClient } from './backend-client'
-import { discoverRelease, downloadRelease, readCompatibilityCatalog } from './release-download'
+import { discoverRelease, downloadRelease, readCompatibilityCatalog, readResetCatalog } from './release-download'
 import { type UpdateRequest } from './update-differential'
 import { verifyUpdateManifest } from './update-manifest'
 import { UpdateManager } from './update-manager'
@@ -39,7 +39,10 @@ export function createFixtureReleaseManager(bridge: BackendClient) {
       await writeFile(join(root, 'fixture-release-result.json'), JSON.stringify({ version: candidate.version, ...download }))
       return true
     },
-    refreshCatalog: async () => bridge.invoke('importCodexCompatibility', { catalog: await readCompatibilityCatalog(request) }),
+    refreshCatalog: async () => Promise.all([
+      bridge.invoke('importCodexCompatibility', { catalog: await readCompatibilityCatalog(request) }),
+      bridge.invoke('importResetAnnouncements', { catalog: await readResetCatalog(request) }),
+    ]),
     loadDismissal: async () => (await bridge.invoke<string>('getDismissedRelease')).data,
     saveDismissal: async version => {
       if (!(await bridge.invoke('dismissRelease', { version })).ok) throw new Error('Fixture dismissal failed')

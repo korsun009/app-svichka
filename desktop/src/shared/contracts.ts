@@ -16,6 +16,10 @@ export const backendCommands = [
   'getRuntime',
   'getLimits',
   'refreshLimits',
+  'getResetAnnouncements',
+  'archiveResetAnnouncement',
+  'openResetSource',
+  'setTimeZone',
   'createBackup',
   'getBackups',
   'restoreBackup',
@@ -39,6 +43,8 @@ export const backendCommands = [
   'testRemoteConnection',
   'deleteRemoteConnection',
   'getApiStatus',
+  'getApiCatalog',
+  'configureApi',
   'listApiKeys',
   'createApiKey',
   'deleteApiKey'
@@ -65,6 +71,7 @@ export interface ProfileLimits {
   displayName: string
   success: boolean
   planName?: string | null
+  banked?: { availableCount: number; credits: { grantedAt: string | null; expiresAt: string | null }[] | null } | null
   fiveHour: LimitWindow | null
   weekly: LimitWindow | null
   fetchedAt: string | null
@@ -91,6 +98,9 @@ export interface SwitchProfileResult {
 }
 
 export interface SwitchStatus {
+  draftsUnverified?: boolean
+  availableDrafts?: number
+  restoredDrafts?: number
   phase: 'starting' | 'waiting' | 'checking' | 'sending' | 'complete' | 'incomplete' | 'replaced' | 'failed'
   deadline: number | null
   durationMs: number
@@ -107,7 +117,12 @@ export interface ActivityLogEntry {
   result: string
 }
 
+export type ApiGroup = 'runtime' | 'profiles' | 'limits' | 'settings' | 'backups' | 'logs'
+export interface ApiAction { id: string; group: ApiGroup; command: string; route: string; write: boolean }
+
 export interface LocalApiStatus {
+  enabled: boolean
+  port: number
   endpoint: string
   running: boolean
 }
@@ -115,6 +130,7 @@ export interface LocalApiStatus {
 export type LocalApiAccess = 'read' | 'control'
 
 export interface LocalApiKey {
+  groups: ApiGroup[]
   id: string
   label: string
   createdAt: string
@@ -159,6 +175,7 @@ export interface BootstrapData {
   settings: {
     language: 'ru' | 'en' | 'zh'
     theme: 'system' | 'dark' | 'light'
+    timeZone?: string
     windowBehavior?: WindowBehavior
     continueActiveChats?: boolean
     realtimeChats?: boolean
@@ -187,6 +204,7 @@ export interface BridgeResponse<T = unknown> {
 }
 
 export interface UpdateState {
+  notes?: string
   supported: boolean
   phase: 'disabled' | 'idle' | 'checking' | 'available' | 'handing-off' | 'up-to-date' | 'error'
   currentVersion: string
@@ -199,9 +217,9 @@ export interface UpdateState {
 export interface RemoteConnectionSummary {
   id: string
   displayName: string
-  type: 'generic' | 'telegram' | 'webhook'
+  access: LocalApiAccess
+  groups: ApiGroup[]
   endpoint: string
-  hasToken: boolean
   createdUtc: string
 }
 
@@ -221,6 +239,9 @@ export interface UpdateApi {
 export type TransferCommand = 'exportProfiles' | 'importProfiles'
 export interface TransferResult { canceled: boolean; count?: number; error?: string }
 export interface DesktopApi {
+  welcomeEnabled?: boolean
+  welcomeUpgrade?: boolean
+  desktopNotices?: import('./desktop-notices').NoticeSettingsApi
   exportProfiles(names: string[], password: string): Promise<TransferResult>
   importProfiles(password: string): Promise<TransferResult>
   invoke<T>(command: BackendCommand, payload?: unknown): Promise<BridgeResponse<T>>

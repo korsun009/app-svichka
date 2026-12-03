@@ -11,6 +11,25 @@ public sealed class CompatibilityCatalogTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "codex-compatibility-tests", Guid.NewGuid().ToString("N"));
     private string DatabasePath => Path.Combine(_root, "switcher.db");
 
+    [Fact]
+    public void SnoozeOncePerDeliveryAndExtendOnlyAfterExpiry()
+    {
+        var db = new SqliteAppDatabase(DatabasePath);
+        db.DismissRelease("4.1.0");
+        var first = DateTimeOffset.Parse(db.GetSetting("releaseRemindAfter")!);
+        Assert.InRange(first - DateTimeOffset.UtcNow, TimeSpan.FromHours(23.99), TimeSpan.FromHours(24));
+        db.DismissRelease("4.1.0");
+        Assert.Equal("1", db.GetSetting("releaseReminderCount"));
+        db.SetSetting("releaseRemindAfter", DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O"));
+        Assert.Null(db.GetDismissedRelease());
+        db.DismissRelease("4.1.0");
+        Assert.Equal("2", db.GetSetting("releaseReminderCount"));
+        var second = DateTimeOffset.Parse(db.GetSetting("releaseRemindAfter")!);
+        Assert.InRange(second - DateTimeOffset.UtcNow, TimeSpan.FromHours(47.99), TimeSpan.FromHours(48));
+        db.DismissRelease("4.2.0");
+        Assert.Equal("1", db.GetSetting("releaseReminderCount"));
+    }
+
     private static string Catalog(int revision, string version, bool verified, int seconds)
     {
         object entry = verified

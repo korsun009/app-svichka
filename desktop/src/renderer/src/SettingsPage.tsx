@@ -3,6 +3,8 @@ import { Database, FolderOpen, MessagesSquare, Monitor, Settings2 } from 'lucide
 import { build } from '../../../package.json'
 import type { BootstrapData, RuntimeSummary } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
+import { TimeZoneSetting } from './TimeZoneSetting'
+import { DesktopNoticeSettings } from './DesktopNoticeSettings'
 import { ProfileTransfer } from './ProfileTransfer'
 import { Dropdown } from './Dropdown'
 import { WindowPreferences } from './WindowPreferences'
@@ -23,6 +25,7 @@ const tabs = [
   { id: 'interface', label: 'preferences.interface', icon: Monitor },
   { id: 'chats', label: 'preferences.chats', icon: MessagesSquare },
   { id: 'storage', label: 'preferences.storage', icon: Database },
+  { id: 'notices', label: 'v4.desktopNotifications', icon: MessagesSquare },
   { id: 'maintenance', label: 'preferences.maintenance', icon: Settings2 }
 ] as const
 
@@ -37,6 +40,7 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
           onClick={() => { actions.reset(); setTab(id) }}><Icon size={15} />{t(label)}</button>)}
       </div>
     } />
+    {tab === 'notices' && <DesktopNoticeSettings t={t}/>}
     {tab === 'interface' && <>
       <SettingGroup title={t('preferences.appearance')}>
         <SettingRow title={t('settings.language')}>
@@ -53,6 +57,7 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
               if (await actions.run('setTheme', { theme })) updateSettings({ theme })
             }} />
         </SettingRow>
+        <TimeZoneSetting settings={settings} actions={actions} t={t} updateSettings={updateSettings} />
       </SettingGroup>
       <WindowPreferences settings={settings} updateSettings={updateSettings} actions={actions} t={t} />
       <SettingGroup title={t('settings.about')}>

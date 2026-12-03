@@ -9,9 +9,11 @@
 
 [Русский](docs/ru/README.md) | **English** | [中文](docs/zh/README.md)
 
-Svichka is an open-source Windows desktop app for safely switching between multiple OpenAI Codex accounts, viewing 5-hour and weekly usage limits, and controlling Codex from an optional Telegram bot. It keeps one shared Codex Home for chats, projects, MCP servers, plugins, skills, and settings and carries the local sidebar layout when switching saved sign-ins.
+Svichka is an open-source Windows desktop app for safely switching between multiple OpenAI Codex accounts, viewing 5-hour and weekly usage limits, and connecting authorized API clients. It keeps one shared Codex Home for chats, projects, MCP servers, plugins, skills, and settings and carries the local sidebar layout when switching saved sign-ins.
 
 Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
+
+Version 4.0.0 is being prepared for signing. [Changes in 4.0.0](docs/RELEASE_NOTES_4.0.0.md).
 
 ## Download v3.2.0
 
@@ -36,7 +38,7 @@ Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/
 - Find and start Codex desktop processes from installed and packaged Windows locations.
 - Store app settings and profile metadata in a local SQLite database.
 - Keep limits and Codex monitoring active from the Windows tray, and export diagnostics from the backups and logs page.
-- Provide an optional authenticated Remote API and a button-first Telegram control plane.
+- Provide scoped local API keys and a self-hosted companion for PCs behind NAT.
 - Support automatic, dark, gray, and light themes.
 
 ## Quick Start
@@ -51,22 +53,18 @@ The NSIS installer is recommended because the in-app updater downloads that form
 
 ## Security Model
 
-- Switching a saved profile also merges local projects, chat assignments, pins and sections into its Codex sidebar. Codex keeps its shared chat database and files in place. Cloud-backed projects, cloud chats and drafts stay with their account.
+- Switching a saved profile also merges local projects, chat assignments, pins and sections into its Codex sidebar. Codex keeps its shared chat database and files in place. Cloud projects and cloud chats belong to the signed-in account. Svichka restores supported drafts for local chats, including references to attachments that are still on disk.
 - Saved profile credentials and credential backups are encrypted as `auth.dpapi` with Windows DPAPI `CurrentUser`.
 - A legacy plaintext profile is migrated only after encrypted write, decrypt, validation, and byte comparison succeed; the legacy file is then deleted.
 - DPAPI files are bound to the Windows user profile. Do not sync or copy them to another PC as a credential-transfer mechanism. Profile names may appear on another synchronized PC, but encrypted sign-ins are not portable.
-- Tokens are never stored in SQLite, returned by the Remote API, or printed in the interface.
+- Codex sign-ins stay outside the API. Local API keys are stored as hashes, and companion device keys are encrypted with Windows DPAPI.
 - The app does not bypass subscriptions, rate limits, account controls, or OpenAI access rules.
 
 See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
 
-## Telegram Remote Control
+## API and outbound connections
 
-The app includes a sanitized direct-bot template in [`integrations/telegram-bot`](integrations/telegram-bot). A separate deployment repository, [bot-codex-remote](https://github.com/korsun009/bot-codex-remote), contains the recommended VPS bot, LAN gateway, reverse SSH tunnel, and systemd units.
-
-Available buttons cover PC status and Wake-on-LAN, accounts and limits, Codex start/stop, V2RayTun status/start/Proxy Mode/restart, sleep, reboot, and shutdown. Power actions require a short-lived one-time confirmation. The bot reads account names and limits from the current desktop API, so account additions and removals stay synchronized.
-
-Use [the GUI and Telegram setup guide](docs/TELEGRAM_GUI_SETUP.md) and [Remote API reference](docs/REMOTE_API.md). Never expose the Windows Remote API directly to the public internet.
+Create scoped local keys and manage the loopback port on the API page. For PCs behind NAT, run the matching Linux companion in Docker and pair each PC through an outbound HTTPS connection. [Setup, routes and client authorization](docs/LOCAL_API.md).
 
 ## Updates
 
@@ -78,21 +76,18 @@ Community translations are welcome. Fork the repository, edit the language entri
 
 ## Build and Test
 
-Requirements: Windows 10/11, PowerShell 7.4+, Node.js 22+, pnpm 11+, and .NET 8 SDK.
+Use Windows 10/11, PowerShell 7.4+, .NET 8 SDK, Python 3.11+ and Node.js 22.12+ with the pnpm version pinned in `desktop/package.json`. MSI packaging also uses the Visual Studio C++ Build Tools and Windows SDK for x64 and x86.
 
 ```powershell
-dotnet test .\codex-account-switcher\CodexAccountSwitcher.sln --configuration Release
-Push-Location .\desktop
-pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm test
-Pop-Location
-pwsh -File .\scripts\build-release.ps1
+pnpm --dir desktop install --frozen-lockfile
+pwsh -NoProfile -File .\scripts\test-local.ps1
 ```
+
+To build release packages, run `pwsh -NoProfile -File .\scripts\build-release.ps1`. The build runs the full local test suite.
 
 The production build rejects unsigned executables by default. `-AllowUnsigned` is reserved for explicit local candidates and does not make them signed.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [v3.2.0 release notes](docs/RELEASE_NOTES_3.2.0.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [4.0.0 release notes](docs/RELEASE_NOTES_4.0.0.md).
 
 ## License
 
@@ -101,7 +96,3 @@ The [MIT license](LICENSE) allows commercial use, modification, and redistributi
 ## Encrypted profile transfer
 
 In Settings, choose **Export profiles**, select saved accounts, then enter and confirm a password. Move the `.codexprofiles` file to the other computer and choose **Import profiles** there. Imports add profiles without replacing existing accounts or changing the current Codex login. Keep the password separately; it cannot be recovered. Chats, projects and remote-control settings are not included.
-
-## Encrypted profile transfer
-
-In Settings, choose **Export profiles**, select saved accounts, then enter and confirm a password. Move the `.codexprofiles` file to another computer and choose **Import profiles**. Imports add accounts without replacing existing profiles or changing the current Codex login. Keep the password separately; it cannot be recovered. Chats, projects and remote-control settings are not included.

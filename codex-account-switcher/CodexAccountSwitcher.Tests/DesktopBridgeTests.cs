@@ -320,18 +320,12 @@ public sealed class DesktopBridgeTests : IDisposable
     }
 
     [Fact]
-    public async Task DiagnosticsReadRemoteApiTokenFromUserEnvironment()
+    public async Task DiagnosticsReadManagedListenerConfiguration()
     {
         var database = new SqliteAppDatabase(_databasePath);
         database.SetSelectedCodexHome(_root);
-        string? ReadEnvironment(string name, EnvironmentVariableTarget target) =>
-            name == "CODEX_REMOTE_API_TOKEN" && target == EnvironmentVariableTarget.User
-                ? "configured-without-exposing-value"
-                : null;
-        var server = new DesktopBridgeServer(
-            database,
-            processService: new FakeProcessService(),
-            environmentVariableReader: ReadEnvironment);
+        database.ConfigureApi(true, 8766);
+        var server = new DesktopBridgeServer(database, processService: new FakeProcessService());
 
         var response = await server.HandleLineAsync(
             """{"id":"diagnostics-remote","command":"getDiagnostics"}""",
@@ -347,14 +341,14 @@ public sealed class DesktopBridgeTests : IDisposable
     public async Task RemoteConnectionsNeverReturnPlaintextToken()
     {
         var server = CreateServer();
-        const string token = "bridge-secret-token-value";
+        var token = "svd_" + new string('a',32) + "_" + new string('x',43);
 
         var created = await server.HandleLineAsync(
             JsonSerializer.Serialize(new
             {
                 id = "connection",
                 command = "createRemoteConnection",
-                payload = new { displayName = "Gateway", type = "telegram", endpoint = "https://gateway.example/health", token }
+                payload = new { displayName = "Gateway", groups = new[]{"runtime"}, access = "read", endpoint = "https://gateway.example", token }
             }),
             CancellationToken.None);
         var listed = await server.HandleLineAsync(
@@ -365,7 +359,7 @@ public sealed class DesktopBridgeTests : IDisposable
         Assert.True(listed.Ok);
         Assert.DoesNotContain(token, JsonSerializer.Serialize(created));
         Assert.DoesNotContain(token, JsonSerializer.Serialize(listed));
-        Assert.Contains("\"HasToken\":true", JsonSerializer.Serialize(listed));
+        Assert.Contains("Gateway", JsonSerializer.Serialize(listed));
     }
 
     [Fact]

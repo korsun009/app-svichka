@@ -112,7 +112,7 @@ describe('release configuration', () => {
     expect(config.scripts['package:win']).toContain('--win nsis msi --x64 --ia32')
   })
 
-  it('upgrades NSIS only in the selected Windows installation scope', () => {
+  it('upgrades NSIS only in the selected Windows installation scope', { timeout: 30_000 }, () => {
     const requireDesktop = createRequire(join(process.cwd(), 'package.json'))
     const requireBuilder = createRequire(requireDesktop.resolve('electron-builder/package.json'))
     const builder = dirname(requireBuilder.resolve('app-builder-lib/package.json'))

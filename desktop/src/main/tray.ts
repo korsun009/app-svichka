@@ -1,6 +1,7 @@
+import type { SwitchResultKey } from '../shared/switch-notice'
 import { dialog, Menu, Tray, type MenuItemConstructorOptions, type NativeImage } from 'electron'
 import { APP_NAME } from '../shared/branding'
-import type { BootstrapData, ProfileSummary, RuntimeSummary, SwitchStatus, UpdateState, WindowBehavior } from '../shared/contracts'
+import type { BootstrapData, ProfileSummary, RuntimeSummary, UpdateState, WindowBehavior } from '../shared/contracts'
 import { createTranslator, type Translator } from '../renderer/src/locales/i18n'
 import type { BackendClient } from './backend-client'
 
@@ -19,6 +20,8 @@ interface TrayActions {
   checkUpdate: () => void
   applyUpdate: () => void
   updateState: () => UpdateState
+  switchFailed?: (name: string) => void
+  watchSwitch?: (id: string, name: string, resultKey: SwitchResultKey) => Promise<void>
   refresh: (state: DesktopState) => void
 }
 
@@ -158,27 +161,10 @@ export class DesktopTray {
       const result = await this.backend.invoke<{ operationId: string }>('startProfileSwitch', { name: latest.name })
       if (!result.ok || !result.data?.operationId) throw new Error()
       const operationId = result.data.operationId
-      // A request to quit can still use the C# operation ticket to wait for a safe point.
-      while (!this.stopped) {
-        const result = await this.backend.invoke<SwitchStatus>('getSwitchStatus', { operationId })
-        if (!result.ok || !result.data) throw new Error()
-        const phase = result.data.phase
-        if (phase === 'failed') throw new Error()
-        if (phase === 'complete' || phase === 'incomplete' || phase === 'replaced') {
-          if (!this.stopped) this.tray.displayBalloon({
-            title: APP_NAME,
-            content: phase === 'complete' ? t('profiles.switched', { name: latest.displayName })
-              : phase === 'replaced' ? t('notifications.replaced', { name: latest.displayName })
-                : t('profiles.continuationIncomplete')
-          })
-          break
-        }
-        await new Promise(resolve => setTimeout(resolve, 700))
-      }
+      const resultKey = check.data?.runtime.state === 'closed' ? 'profiles.opened' : latest.active ? 'profiles.restarted' : 'profiles.switched'
+      await this.actions.watchSwitch?.(operationId, latest.displayName, resultKey)
     } catch {
-      if (!this.stopped) this.tray.displayBalloon({
-        title: APP_NAME, content: t('notifications.failed', { name: profile.displayName })
-      })
+      if (!this.stopped) this.actions.switchFailed?.(profile.displayName)
     } finally {
       this.switching = false
       await this.refresh()

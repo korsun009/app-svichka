@@ -8,10 +8,12 @@ const repositoryPage = `https://github.com/${repository}`
 export const releasePage = `${repositoryPage}/releases`
 export const compatibilityIssuesUrl = `${repositoryPage}/issues`
 export const compatibilityUrl = `https://raw.githubusercontent.com/${repository}/main/codex-compatibility.json`
+export const resetAnnouncementsUrl = `https://raw.githubusercontent.com/${repository}/main/codex-reset-announcements.json`
 const latestUrl = `https://api.github.com/repos/${repository}/releases/latest`
 const trustedHosts = new Set(['github.com', 'api.github.com', 'raw.githubusercontent.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'])
 
 export interface Candidate {
+  notes?: string
   version: string
   date: string | null
   asset: UpdateAsset
@@ -54,6 +56,7 @@ async function readUpdateText(request: UpdateRequest, url: string, limit: number
   return new TextDecoder('utf-8', { fatal: true }).decode(await readBounded(response, limit))
 }
 
+export const readResetCatalog = (request: UpdateRequest) => readUpdateText(request, resetAnnouncementsUrl, 65_536)
 export const readCompatibilityCatalog = (request: UpdateRequest) => readUpdateText(request, compatibilityUrl, 65_536)
 
 export async function discoverRelease(request: UpdateRequest, target: InstallationTarget, current: string,
@@ -72,7 +75,7 @@ export async function discoverRelease(request: UpdateRequest, target: Installati
   const asset = manifest.artifacts.find(item => item.kind === target.kind && item.arch === target.arch)
   if (!asset || names.get(asset.name) !== asset.size) throw new Error('No artifact for this installation')
   const date = typeof release.published_at === 'string' && Number.isFinite(Date.parse(release.published_at)) ? release.published_at : null
-  return { version, date, asset, envelope }
+  return { version, date, asset, envelope, ...(typeof release.body === 'string' ? { notes: release.body.slice(0, 16000) } : {}) }
 }
 
 async function streamAsset(request: UpdateRequest, url: string, asset: Asset, path: string,

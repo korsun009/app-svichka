@@ -26,7 +26,8 @@ function assertTrusted(event: IpcMainInvokeEvent, trustedEntryUrl: string): void
 }
 
 export function registerIpc(backend: BackendClient, updates: UpdateManager, trustedEntryUrl: string, reconcileWorkers: () => void,
-  setWindowBehavior?: (value: unknown) => Promise<BridgeResponse<WindowBehavior>>, translator: () => Translator = () => createTranslator('ru')): void {
+  setWindowBehavior?: (value: unknown) => Promise<BridgeResponse<WindowBehavior>>, translator: () => Translator = () => createTranslator('ru'),
+  switchStarted?: (operationId: string, name: string) => void): void {
   ipcMain.handle(IPC_EXPORT_PROFILES, async (event, names: unknown, password: unknown) => {
     assertTrusted(event, trustedEntryUrl)
     validateTransferPassword(password)
@@ -53,7 +54,15 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
     }
     if (command === 'setWindowBehavior' && setWindowBehavior) return setWindowBehavior(payload)
     const response = await backend.invoke(command, payload)
-    if (response.ok && (command === 'createApiKey' || command === 'deleteApiKey' || command === 'setRealtimeChats' ||
+    if (response.ok && command === 'startProfileSwitch' && payload && typeof payload === 'object' &&
+        'name' in payload && typeof payload.name === 'string') {
+      const result = response.data
+      if (result && typeof result === 'object' && 'operationId' in result && typeof result.operationId === 'string') {
+        switchStarted?.(result.operationId, payload.name)
+      }
+    }
+    if (response.ok && (command === 'createApiKey' || command === 'deleteApiKey' || command === 'configureApi' ||
+        command === 'createRemoteConnection' || command === 'deleteRemoteConnection' || command === 'setRealtimeChats' ||
         command === 'setLanguage' || command === 'startProfileSwitch')) reconcileWorkers()
     if (command === 'setTheme' && response.ok && payload && typeof payload === 'object' && 'theme' in payload) {
       const theme = (payload as { theme?: unknown }).theme

@@ -31,7 +31,7 @@ export function createReleaseDiscoveryCache(bridge: Pick<BackendClient, 'invoke'
         const asset = manifest.artifacts.find(item => item.kind === installation.kind && item.arch === installation.arch)
         if (!asset) return null
         const date = typeof saved.date === 'string' && Number.isFinite(Date.parse(saved.date)) ? saved.date : null
-        return { version: saved.version, date, asset, envelope: saved.envelope }
+        return { version: saved.version, date, asset, envelope: saved.envelope, ...(typeof saved.notes === 'string' ? {notes:saved.notes.slice(0,16000)} : {}) }
       } catch { return null }
     },
 
@@ -41,7 +41,7 @@ export function createReleaseDiscoveryCache(bridge: Pick<BackendClient, 'invoke'
         const { kind, arch, scope, executable } = await getInstallation()
         const { version, date, asset, envelope } = candidate
         if (asset.kind !== kind || asset.arch !== arch || compareVersions(version, currentVersion) <= 0) return
-        offer = JSON.stringify({ schema: 1, currentVersion, target: { kind, arch, scope, executable }, version, date, envelope })
+        offer = JSON.stringify({ schema: 1, currentVersion, target: { kind, arch, scope, executable }, version, date, envelope, notes: candidate.notes })
         if (offer.length > maximumOfferLength) throw new Error('Release offer exceeds storage limit')
       }
       const result = await bridge.invoke('saveReleaseOffer', { offer })

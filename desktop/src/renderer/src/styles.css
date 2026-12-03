@@ -727,3 +727,27 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .notification-stack, .notification-stack *, .notification-frame::before, .notification-frame::after { transition: none; animation: none; }
 }
+
+.release-notes-dialog{width:min(640px,85vw);max-height:80vh;padding:24px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:inherit;overflow:auto}
+.release-notes-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.release-notes-dialog header { display: flex; align-items: center; justify-content: space-between; }
+.release-notes-dialog header, .release-notes-dialog footer { flex: 0 0 auto; }
+.release-notes-dialog > div {
+  min-height: 0;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.release-notes-dialog::backdrop{background:#0009}
+
+.api-grant-groups { min-width: 0; margin: 0; padding: 6px 12px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.api-grant-groups legend { padding: 0 4px; font-weight: 590; }
+.api-grant-groups .check-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.api-grant-groups input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px; min-height: 0; margin: 0; }

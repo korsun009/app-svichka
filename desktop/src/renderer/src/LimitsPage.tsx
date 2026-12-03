@@ -8,7 +8,8 @@ import './limits.css'
 import { exhausted, UsageMeters } from './UsageMeters'
 import { ErrorMessage, PageHeader, Pending, type Actions } from './ui'
 
-export function LimitsPage({ profiles, limits, query, t, language, actions }: {
+export function LimitsPage({ profiles, limits, query, t, language, actions, onArchived }: {
+  onArchived?: (id: string) => void
   profiles: ProfileSummary[]; limits: ProfileLimits[]; t: Translator; language: Language; actions: Actions
   query: { loading: boolean; error: string | null; reload: () => Promise<void> }
 }) {
@@ -44,7 +45,7 @@ export function LimitsPage({ profiles, limits, query, t, language, actions }: {
         <RefreshCw size={15} />{t('common.refresh')}
       </button>}
     </PageHeader>
-    {tab === 'resets' ? <ResetCards history={history} language={language} t={t} actions={actions} target={target} /> : <>
+    {tab === 'resets' ? <ResetCards onArchived={onArchived} history={history} language={language} t={t} actions={actions} target={target} /> : <>
     {query.error !== null && <ErrorMessage t={t} retry={() => void query.reload()}>{query.error || t('limits.loadError')}</ErrorMessage>}
     {query.loading && limits.length === 0 ? <Pending>{t('limits.loading')}</Pending> : limits.length === 0 && query.error === null ? <div className="empty-state">
       <span className="empty-icon"><CircleGauge size={25} strokeWidth={1.65} /></span>

@@ -13,7 +13,7 @@ function setup() {
   const asset = { name: assetName(version, target), kind: target.kind, arch: target.arch, size: 100, sha256: 'a'.repeat(64) }
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
   const payload = Buffer.from(JSON.stringify({ schema: 1, product: PRODUCT_ID, version, artifacts: [asset] }))
-  const candidate: Candidate = { version, date: '2026-11-30T10:03:00Z', asset,
+  const candidate: Candidate = { version, date: '2026-11-30T10:03:00Z', notes: 'Первая строка.\nSecond line.', asset,
     envelope: { schema: 1, keyId: 'test', payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') } }
   const verify: typeof verifyUpdateManifest = (value, version) => verifyUpdateManifest(value, version, { id: 'test', key: publicKey })
   let saved: string | null = null

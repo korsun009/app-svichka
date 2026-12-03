@@ -45,16 +45,17 @@ export class UpdateManager {
 
   private showCandidate(candidate: Candidate | null) {
     if (!candidate) {
-      this.publish({ phase: 'up-to-date', availableVersion: null, releaseDate: null, announcement: null })
+      this.publish({ phase: 'up-to-date', notes: undefined, availableVersion: null, releaseDate: null, announcement: null })
       return
     }
     const version = candidate.version
-    this.publish({ phase: 'available', availableVersion: version, releaseDate: candidate.date,
+    this.publish({ phase: 'available', notes: candidate.notes, availableVersion: version, releaseDate: candidate.date,
       announcement: !this.dismissed || compareVersions(version, this.dismissed) > 0 ? version : null })
   }
 
   private async acceptDismissal() {
-    const dismissed = await this.options.loadDismissal().catch(() => null)
+    const dismissed = await this.options.loadDismissal().catch(() => this.dismissed)
+    if (dismissed === null) this.dismissed = null
     if (validVersion(dismissed) && (!this.dismissed || compareVersions(dismissed, this.dismissed) > 0)) this.dismissed = dismissed
   }
 

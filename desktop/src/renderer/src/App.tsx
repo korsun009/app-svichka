@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Cable, CircleGauge, ExternalLink, FolderOpen, Settings, UsersRound } from 'lucide-react'
 import { setAppTimeZone } from './time-zone'
+import { Welcome } from './Welcome'
 import { TitleBar } from './TitleBar'
 import { LanguageContext } from './VersionStamp'
 import type { BootstrapData, ProfileLimits, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
@@ -14,6 +15,7 @@ import { ErrorMessage, HelpPopover, PageHeader, Pending, readBridge, useBridgeAc
 
 import { NotificationStack, useNotifications } from './Notifications'
 import { useProfileSwitch } from './useProfileSwitch'
+import { useResetNotices } from './useResetNotices'
 import { useReleaseControls } from './release-controls'
 
 const navigation = [
@@ -40,6 +42,13 @@ export default function App() {
   const theme = data?.settings.theme ?? 'system'
   const t = useMemo(() => createTranslator(language), [language])
   const notifications = useNotifications()
+  const [resetTarget,setResetTarget] = useState<string|null>(null)
+  useEffect(()=>window.codexSwitcher.desktopNotices?.onOpenReset(id=>{setPage('limits');setResetTarget(id)}),[])
+  useEffect(()=>{if(page==='limits'&&data&&resetTarget){
+    window.dispatchEvent(new CustomEvent('svichka:open-reset',{detail:resetTarget}));setResetTarget(null)
+  }},[page,data,resetTarget])
+  const openReset=useCallback((id:string)=>{setPage('limits');setResetTarget(id)},[])
+  useResetNotices(Boolean(data?.diagnostics.codexHome),language,t,notifications.put,notifications.dismiss,openReset)
   const release = useReleaseControls(notifications, t)
   const bridgeActions = useBridgeActions(t, notifications.notify)
 
@@ -137,6 +146,7 @@ export default function App() {
   const runtimeReady = Boolean(data)
 
   return <LanguageContext.Provider value={language}><div className="app-shell">
+    <Welcome ready={Boolean(data)} upgrade={Boolean(data?.profiles.length)} t={t}/>
     <TitleBar t={t} />
     <aside className="sidebar">
       <nav aria-label={t('nav.ariaLabel')}>
@@ -174,7 +184,7 @@ export default function App() {
       </section>}
       {!loading && data && hasHome && <>
         {page === 'accounts' && <ProfilesPage switchBusy={bridgeActions.busy || profileSwitch.starting} activate={profile => profileSwitch.activate(profile, runtime)} data={data} limits={limits} runtime={runtime} t={t} language={language} actions={actions} refresh={refresh} />}
-        {page === 'limits' && <LimitsPage profiles={data.profiles} query={limitsQuery} limits={limits} t={t} language={language} actions={actions} />}
+        {page === 'limits' && <LimitsPage onArchived={id => notifications.dismiss(`reset:${id}`)} profiles={data.profiles} query={limitsQuery} limits={limits} t={t} language={language} actions={actions} />}
         {page === 'api' && <ApiPage actions={actions} t={t} language={language} diagnostics={data.diagnostics} />}
         {page === 'backups' && <BackupsPage actions={actions} t={t} language={language} logDays={data.settings.logDays ?? 7} refresh={refresh} />}
         {page === 'settings' && <SettingsPage data={data} runtime={runtime} t={t} actions={actions} refresh={refresh}

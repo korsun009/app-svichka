@@ -29,16 +29,16 @@ function Copy-SourceTree {
         [Parameter(Mandatory)] [string[]]$ExcludedDirectoryNames
     )
 
-    Get-ChildItem -LiteralPath $Source -Recurse -File -Force | ForEach-Object {
-        $sourcePrefix = $Source.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-        $relative = $_.FullName.Substring($sourcePrefix.Length)
-        $segments = $relative -split "[\\/]"
-        if (@($segments | Where-Object { $_ -in $ExcludedDirectoryNames }).Count -gt 0) {
-            return
+    [IO.Directory]::CreateDirectory($Destination) | Out-Null
+    foreach ($item in Get-ChildItem -LiteralPath $Source -Force) {
+        $target = Join-Path $Destination $item.Name
+        if ($item.PSIsContainer) {
+            if ($item.Name -notin $ExcludedDirectoryNames -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Copy-SourceTree -Source $item.FullName -Destination $target -ExcludedDirectoryNames $ExcludedDirectoryNames
+            }
+        } else {
+            Copy-Item -LiteralPath $item.FullName -Destination $target -Force
         }
-        $target = Join-Path $Destination $relative
-        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-        Copy-Item -LiteralPath $_.FullName -Destination $target -Force
     }
 }
 
@@ -76,7 +76,12 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid desktop version" }
 
 Copy-SourceTree -Source $backendSource -Destination $backendStage -ExcludedDirectoryNames @("bin", "obj", ".vs")
 Copy-SourceTree -Source $desktopSource -Destination $desktopStage -ExcludedDirectoryNames @("node_modules", "out", "release", "test-results", "playwright-report", "bin", "obj")
+$companionStage = New-Item -ItemType Directory -Path (Join-Path $StageRoot "companion") -Force
+foreach ($file in "catalog.json", "service.py", "test_service.py", "Dockerfile", ".dockerignore", "compose.yaml") {
+    Copy-Item -LiteralPath (Join-Path $root "companion/$file") -Destination $companionStage.FullName
+}
 Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination (Join-Path $StageRoot "LICENSE")
+Copy-Item -LiteralPath (Join-Path $root "codex-reset-announcements.json") -Destination (Join-Path $StageRoot "codex-reset-announcements.json")
 Copy-Item -LiteralPath (Join-Path $root "codex-compatibility.json") -Destination (Join-Path $StageRoot "codex-compatibility.json")
 New-Item -ItemType Directory -Path (Join-Path $StageRoot "scripts") -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "test-local.ps1") -Destination (Join-Path $StageRoot "scripts")

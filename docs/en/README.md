@@ -4,9 +4,11 @@
 
 [Main README](../../README.md) | [Русский](../ru/README.md) | [中文](../zh/README.md)
 
-Svichka is an open-source Windows app for switching multiple OpenAI Codex accounts, viewing 5-hour and weekly limits, and optionally controlling Codex through Telegram. Saved profiles share the local project and chat sidebar on this computer.
+Svichka is an open-source Windows app for switching multiple OpenAI Codex accounts, viewing 5-hour and weekly limits, and connecting scoped API clients. Saved profiles share the local project and chat sidebar on this computer.
 
 Developed by **`korsyn.<div>`** under the [MIT license](../../LICENSE). [korsyn.net](https://korsyn.net/)
+
+Version 4.0.0 is being prepared for signing. [Changes in 4.0.0](../RELEASE_NOTES_4.0.0.md).
 
 ## Download 3.2.0
 
@@ -29,7 +31,7 @@ Get the release from [GitHub Releases](https://github.com/korsun009/app-svichka/
 - 5-hour and weekly Codex usage limits without token output.
 - Background monitoring from the Windows tray and exportable diagnostic logs.
 - Russian, English, and Chinese UI plus four themes.
-- Optional authenticated Remote API and button-first Telegram bot.
+- Scoped PC API and outbound connections to a self-hosted Linux companion.
 
 ## Use
 
@@ -41,11 +43,11 @@ For upgrades from 2.3.1 or 2.3.2, follow the [3.1 upgrade instructions](../UPDAT
 
 Switching a saved sign-in carries local projects, chat assignments, pins and sections into the destination sidebar. Cloud items stay with their account. Saved sign-ins are encrypted as `auth.dpapi` with Windows DPAPI for the current Windows user. They are intentionally not portable to another PC or Windows user. A synchronized profile name can appear elsewhere, but its encrypted credentials cannot be decrypted there and must be recorded again.
 
-Tokens are not stored in SQLite, printed in the UI, or returned by the Remote API. The app does not bypass OpenAI limits, subscriptions, or access controls.
+Codex sign-ins stay outside the API. SQLite stores only a hash for each local API key and a Windows DPAPI-encrypted credential for each companion connection. The app does not bypass OpenAI limits, subscriptions, or access controls.
 
-## Telegram and translations
+## API and translations
 
-See the [GUI and Telegram setup guide](../TELEGRAM_GUI_SETUP.md), [Remote API](../REMOTE_API.md), and the separate [bot-codex-remote](https://github.com/korsun009/bot-codex-remote) deployment repository.
+See [API and Linux companion setup](../LOCAL_API.md).
 
 Community translations are welcome through a fork and pull request. Edit [`desktop/src/renderer/src/locales`](../../desktop/src/renderer/src/locales), preserve the key tree and `{{placeholders}}`, validate, and open a PR. See [TRANSLATIONS.md](../TRANSLATIONS.md).
 

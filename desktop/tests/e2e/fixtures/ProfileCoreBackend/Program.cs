@@ -35,8 +35,7 @@ switch (args)
         if (database.GetSelectedCodexHome() != home)
             throw new InvalidOperationException("Core E2E database points outside the fixture.");
         var bridge = new DesktopBridgeServer(database, processService: new FixtureCodex(root, home, database),
-            httpClientFactory: () => new HttpClient(new FixtureUsage(root)),
-            environmentVariableReader: (_, _) => null);
+            httpClientFactory: () => new HttpClient(new FixtureUsage(root)));
         await bridge.RunAsync(Console.In, Console.Out, CancellationToken.None);
         break;
     case ["--worker", "runtime"]:
@@ -46,6 +45,17 @@ switch (args)
         {
             UpdateRuntime(installFixture: false);
             await Task.WhenAny(parentExit, Task.Delay(1000));
+        }
+        break;
+    case ["--worker", "managed-api"]:
+        var apiDb = SqliteAppDatabase.CreateDefault();
+        var apiBridge = new DesktopBridgeServer(apiDb, processService: new FixtureCodex(root, home, apiDb),
+            httpClientFactory: () => new HttpClient(new FixtureUsage(root)));
+        using (var stopApi = new CancellationTokenSource())
+        {
+            _ = Task.Run(async () => { await Console.In.ReadToEndAsync(); await stopApi.CancelAsync(); });
+            await new CodexAccountSwitcher.Remote.ConnectionWorker(apiDb, apiBridge,
+                () => new HttpClient(new FixtureUsage(root))).RunAsync(stopApi.Token);
         }
         break;
     case ["--worker", "logs"]:
@@ -129,6 +139,15 @@ sealed class FixtureCodex(string root, string home, SqliteAppDatabase database) 
             Record("launch-failed");
             throw new TimeoutException("Synthetic window failed to start.");
         }
+        var clearDraft = Path.Combine(root, "clear-draft-on-next-launch");
+        if (File.Exists(clearDraft))
+        {
+            File.Delete(clearDraft);
+            var file = Path.Combine(home, ".codex-global-state.json");
+            var state = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+            state["electron-persisted-atom-state"]!["composer-prompt-drafts-v2"] = new JsonObject();
+            File.WriteAllText(file, state.ToJsonString());
+        }
         Record("launch");
         _open = true;
         return Task.CompletedTask;
@@ -156,6 +175,10 @@ sealed class FixtureUsage(string root) : HttpMessageHandler
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri == "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits")
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new StringContent("""{"available_count":1,"credits":[{"status":"available","granted_at":"2026-11-29T10:00:00Z","expires_at":null}]}""")
+            });
         if (request.Method != HttpMethod.Get || request.RequestUri?.AbsoluteUri != "https://chatgpt.com/backend-api/wham/usage" ||
             !request.Headers.TryGetValues("ChatGPT-Account-Id", out var accountIds))
             throw new InvalidOperationException("Only synthetic usage requests are enabled in core E2E.");

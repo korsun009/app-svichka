@@ -1,6 +1,6 @@
 {
   "name": "svichka",
-  "version": "3.2.0",
+  "version": "4.0.0",
   "description": "Secure Windows account switcher for Codex",
   "main": "out/main/index.js",
   "license": "MIT",
@@ -124,7 +124,21 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "deleteAppDataOnUninstall": false,
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "installerLanguages": [
+        "en_US",
+        "ru_RU",
+        "zh_CN"
+      ]
+    },
+    "msi": {
+      "oneClick": false,
+      "runAfterFinish": false,
+      "additionalLightArgs": [
+        "-cultures:en-us",
+        "-loc",
+        "svichka-installer.wxl"
+      ]
     }
   }
 }

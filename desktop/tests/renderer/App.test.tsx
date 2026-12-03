@@ -262,7 +262,7 @@ describe('App', () => {
   it('reveals an API secret only in the one-time dialog', async () => {
     const { invoke } = setup(command => {
       if (command === 'listApiKeys') return []
-      if (command === 'getApiStatus') return { endpoint: 'http://127.0.0.1:8766/v1', running: false }
+      if (command === 'getApiStatus') return { enabled: false, port: 8766, endpoint: 'http://127.0.0.1:8766/v1', running: false }
       if (command === 'createApiKey') return { id: 'api-one', label: 'Dashboard', secret: 'synthetic-key', createdAt: '2026-08-05T12:00:00Z', access: 'read' }
     })
     await clickNav('API')
@@ -271,28 +271,27 @@ describe('App', () => {
     selectTab('Создать')
 
     expect(await screen.findByLabelText('Секретный ключ')).toHaveValue('synthetic-key')
-    expect(invoke).toHaveBeenCalledWith('createApiKey', { label: 'Dashboard', access: 'read' })
+    expect(invoke).toHaveBeenCalledWith('createApiKey', { label: 'Dashboard', access: 'read', groups: ['runtime'] })
     selectTab('Готово')
     expect(screen.queryByDisplayValue('synthetic-key')).not.toBeInTheDocument()
   })
 
-  it('preserves integrations without exposing their tokens', async () => {
+  it('pairs the scoped companion without exposing its device key', async () => {
     setup(command => command === 'createRemoteConnection' ? {
-      id: 'connection-1234567890abcdef1234567890abcdef', displayName: 'Office gateway', type: 'telegram',
+      id: 'connection-1234567890abcdef1234567890abcdef', displayName: 'Office gateway', groups: ['runtime'], access: 'read',
       endpoint: 'https://gateway.example/health', hasToken: true, createdUtc: '2026-08-07T10:00:00Z'
     } : undefined)
     await clickNav('API')
     selectTab('Подключения')
     selectTab('Добавить подключение')
     fireEvent.change(screen.getByLabelText('Название подключения'), { target: { value: 'Office gateway' } })
-    fireEvent.change(screen.getByLabelText('Тип подключения'), { target: { value: 'telegram' } })
-    fireEvent.change(screen.getByLabelText('URL проверки состояния'), { target: { value: 'https://gateway.example/health' } })
-    fireEvent.change(screen.getByLabelText('Секретный токен'), { target: { value: 'private-test-token' } })
+    fireEvent.change(screen.getByLabelText('HTTPS-адрес сервера'), { target: { value: 'https://gateway.example' } })
+    fireEvent.change(screen.getByLabelText('Ключ устройства'), { target: { value: 'svd_' + 'a'.repeat(32) + '_' + 'x'.repeat(43) } })
     selectTab('Создать')
 
     expect(await screen.findByText('Office gateway')).toBeInTheDocument()
-    expect(screen.getByText('Токен защищен')).toBeInTheDocument()
-    expect(screen.queryByDisplayValue('private-test-token')).not.toBeInTheDocument()
+    expect(screen.getByText(/Состояние и запуск Codex/)).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('svd_' + 'a'.repeat(32) + '_' + 'x'.repeat(43))).not.toBeInTheDocument()
   })
 
   it('leaves first-run setup open after canceling or rejecting a folder and reloads on a valid selection', async () => {
@@ -404,14 +403,14 @@ describe('App', () => {
     await clickNav('Лимиты Codex')
     expect(await screen.findByText('Последние доступные данные')).toBeVisible()
     expect(screen.getByText('Ждём первой проверки')).toBeVisible()
-    expect(screen.getByText('Подписка · Pro 100')).toBeVisible()
-    expect(screen.getByText('Подписка неизвестна')).toBeVisible()
+    expect(screen.getByText('Pro 100')).toBeVisible()
+    expect(screen.getByText('Неизвестно')).toBeVisible()
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '12')
     selectTab('Обновить')
     await waitFor(() => expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '72'))
     expect(invoke).toHaveBeenCalledWith('refreshLimits', undefined)
     expect(screen.queryByText('Последние доступные данные')).toBeNull()
-    expect(screen.getByText('Подписка · Plus')).toBeVisible()
+    expect(screen.getByText('Plus')).toBeVisible()
   })
 
   it('shares weekly-only limits by profile ID and updates the cards after a manual refresh', async () => {
@@ -493,7 +492,7 @@ describe('App', () => {
       if (command === 'listApiKeys') return revoked ? [] : [
         { id: 'fixture-key', label: 'Dashboard control', createdAt: '2026-08-05T12:00:00Z', access: 'control' }
       ]
-      if (command === 'getApiStatus') return { endpoint: 'http://127.0.0.1:8766/v1', running: !revoked }
+      if (command === 'getApiStatus') return { enabled: false, port: 8766, endpoint: 'http://127.0.0.1:8766/v1', running: !revoked }
     })
     await clickNav('API')
     fireEvent.click(await screen.findByRole('button', { name: 'Отозвать ключ «Dashboard control»' }))
