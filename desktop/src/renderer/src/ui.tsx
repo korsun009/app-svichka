@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { CircleAlert, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import type { BackendCommand } from '../../shared/contracts'
-import type { Translator } from './locales/i18n'
+import { translateServiceMessage, type Translator } from './locales/i18n'
 import { VersionStamp } from './VersionStamp'
 import type { NoticeTone } from './Notifications'
 
@@ -76,8 +76,9 @@ export function useBridgeActions(t: Translator, notify: Actions['notify']) {
   const [error, setError] = useState<string | null>(null)
   const reset = useCallback(() => setError(null), [])
   function fail(message: string) {
-    setError(message)
-    notify(message, 'error')
+    const localized = translateServiceMessage(message, t)
+    setError(localized)
+    notify(localized, 'error')
   }
 
   const run: RunCommand = async <T,>(command: BackendCommand, payload?: unknown, success?: string, allowFailedData = false) => {
@@ -124,7 +125,7 @@ export function Pending({ children }: { children: ReactNode }) {
 
 export function ErrorMessage({ children, retry, t }: { children: ReactNode; retry?: () => void; t: Translator }) {
   return <div className="error-banner" role="alert">
-    <TriangleAlert size={16} /><span>{children}</span>
+    <TriangleAlert size={16} /><span>{typeof children === 'string' ? translateServiceMessage(children, t) : children}</span>
     {retry && <button className="button button--quiet" onClick={retry}>{t('common.retry')}</button>}
   </div>
 }

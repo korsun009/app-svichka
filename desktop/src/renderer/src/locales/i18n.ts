@@ -29,11 +29,14 @@ export function resolveLanguage(locale: string): Language {
 }
 
 function readTranslation(language: Language, key: TranslationKey): string {
-  if (key.startsWith('legacy.')) return translations[language].legacy[key.slice(7) as keyof typeof ru.legacy]
+  if (key.startsWith('legacy.')) {
+    const name = key.slice(7) as keyof typeof ru.legacy
+    return Object.hasOwn(translations[language].legacy, name) ? translations[language].legacy[name] : key
+  }
   const parts = key.split('.')
   let value: unknown = translations[language]
   for (const part of parts) {
-    if (!value || typeof value !== 'object' || !(part in value)) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, part)) {
       value = undefined
       break
     }
@@ -53,6 +56,11 @@ export function createTranslator(language: Language): Translator {
       return Object.hasOwn(variables, variable) ? String(variables[variable]) : match
     })
   }
+}
+
+// Backend validation codes share the same keys as the controls that raised them.
+export function translateServiceMessage(message: string, t: Translator): string {
+  return /^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)+$/.test(message) ? t(message as TranslationKey) : message
 }
 
 export function formatDateTime(value: string, language: Language): string {
