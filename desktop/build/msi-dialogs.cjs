@@ -115,8 +115,8 @@ function addDialogTranslations(source) {
     <Control Id="PathLabel" Type="Text" X="25" Y="190" Width="320" Height="10" Text="[SvUiFolderName]"/>
     <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" TabSkip="yes"/>
     <Control Id="Line" Type="Line" X="0" Y="44" Width="370" Height="0"/><Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
-    <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Text="[SvUiBrowseHelp]"/>
-    <Control Id="Title" Type="Text" X="15" Y="6" Width="300" Height="15" Text="{\\WixUI_Font_Title}[SvUiBrowseTitle]"/>
+    <Control Id="Description" Type="Text" X="25" Y="23" Width="275" Height="15" Transparent="yes" NoPrefix="yes" Text="[SvUiBrowseHelp]"/>
+    <Control Id="Title" Type="Text" X="15" Y="6" Width="275" Height="15" Transparent="yes" NoPrefix="yes" Text="{\\WixUI_Font_Title}[SvUiBrowseTitle]"/>
     </Dialog><Publish Dialog="InstallDirDlg" Control="ChangeFolder" Event="SpawnDialog" Value="SvBrowseDlg" Order="3">1</Publish></UI>`
   const end = '  </Product>'
   if (!source.includes(end)) throw new Error('Missing WiX Product element.')
