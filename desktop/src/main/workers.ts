@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import type { BackendClient } from './backend-client'
 
 type WorkerMode = 'runtime' | 'chat' | 'usage' | 'managed-api'
-interface WorkerConfiguration { realtimeChats: boolean; hasApiKeys: boolean }
+interface WorkerConfiguration { realtimeChats: boolean; apiWorkerEnabled: boolean }
 interface WorkerChild { process: ChildProcess; done: Promise<void>; stopping: boolean }
 
 export class Workers {
@@ -67,7 +67,7 @@ export class Workers {
       if (this.paused || !response.ok || !response.data) return
       if (response.data.realtimeChats && !this.fixtures) this.ensure('chat')
       else this.stopChild('chat')
-      if (response.data.hasApiKeys) this.ensure('managed-api')
+      if (response.data.apiWorkerEnabled) this.ensure('managed-api')
       else this.stopChild('managed-api')
     } catch {
       // Retry after a transient backend/startup failure.

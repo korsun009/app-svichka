@@ -1,0 +1,25 @@
+name: svichka-companion
+services:
+  companion:
+    build: .
+    image: svichka-companion:4.0.0
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=8m
+    ports:
+      - "127.0.0.1:8780:8080"
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready',timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  data:

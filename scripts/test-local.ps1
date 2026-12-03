@@ -17,6 +17,10 @@ function Invoke-TestStep {
     }
 }
 
+Invoke-TestStep "Companion queue, permissions and transport tests" {
+    python -B -m unittest discover -s (Join-Path $root "companion") -p "test_*.py"
+}
+
 Invoke-TestStep "Backend unit, integration and regression tests" {
     $project = Join-Path $root "codex-account-switcher/CodexAccountSwitcher.Tests/CodexAccountSwitcher.Tests.csproj"
     dotnet test $project --configuration Release --verbosity minimal --results-directory $results --logger "trx;LogFileName=backend.trx"

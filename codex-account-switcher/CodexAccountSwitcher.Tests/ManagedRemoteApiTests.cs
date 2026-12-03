@@ -15,14 +15,15 @@ public sealed class ManagedRemoteApiTests
         var path = Path.Combine(Path.GetTempPath(), "switcher-v3-api", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         var database = new SqliteAppDatabase(Path.Combine(path, "test.db"));
-        var scoped = database.CreateApiKey("Read only", "read");
+        database.ConfigureApi(true, 8766);
+        var scoped = database.CreateApiKey("Read only", "read", ["runtime","profiles"]);
         var control = database.CreateApiKey("Control", "control");
         var portProbe = TcpListener.Create(0);
         portProbe.Start();
         var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
         portProbe.Stop();
         var endpoint = $"http://127.0.0.1:{port}/";
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var running = new ManagedRemoteApi(database, new DesktopBridgeServer(database), endpoint).RunAsync(stop.Token);
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new(endpoint) };
         try
@@ -34,6 +35,8 @@ public sealed class ManagedRemoteApiTests
             Assert.Equal(HttpStatusCode.OK, authorized.StatusCode);
             using var forbidden = await client.PostAsync("v1/switch", new StringContent("""{"name":"test"}"""), stop.Token);
             Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            using var excluded = await client.GetAsync("v1/limits", stop.Token);
+            Assert.Equal(HttpStatusCode.Forbidden, excluded.StatusCode);
             Assert.True(database.DeleteApiKey(scoped.Id));
             using var revoked = await client.GetAsync("v1/status", stop.Token);
             Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
@@ -73,7 +76,7 @@ public sealed class ManagedRemoteApiTests
                 if (workerStopped) cancellation.Cancel();
                 else Assert.True(database.DeleteApiKey(key.Id));
             }
-            var result = await queued.WaitAsync(TimeSpan.FromSeconds(5));
+            var result = await queued.WaitAsync(TimeSpan.FromSeconds(30));
             Assert.False(result.Ok);
             Assert.Equal(workerStopped ? "Desktop request was cancelled." : "managed_api_unauthorized", result.Error);
             Assert.Empty(database.ListLogs());

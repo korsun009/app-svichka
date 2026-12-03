@@ -1,0 +1,204 @@
+[
+  {
+    "id": "runtime.status",
+    "group": "runtime",
+    "command": "getRuntime",
+    "route": "status",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "runtime.open",
+    "group": "runtime",
+    "command": "openCodex",
+    "route": "open",
+    "write": true,
+    "args": {}
+  },
+  {
+    "id": "profiles.list",
+    "group": "profiles",
+    "command": "listProfiles",
+    "route": "profiles",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "profiles.switch",
+    "group": "profiles",
+    "command": "switchProfile",
+    "route": "switch",
+    "write": true,
+    "args": {
+      "name": "id"
+    }
+  },
+  {
+    "id": "profiles.rename",
+    "group": "profiles",
+    "command": "updateProfile",
+    "route": "profiles/rename",
+    "write": true,
+    "args": {
+      "name": "id",
+      "displayName": "text",
+      "icon": "icon?"
+    }
+  },
+  {
+    "id": "limits.list",
+    "group": "limits",
+    "command": "getLimits",
+    "route": "limits",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "limits.refresh",
+    "group": "limits",
+    "command": "refreshLimits",
+    "route": "limits/refresh",
+    "write": true,
+    "args": {}
+  },
+  {
+    "id": "settings.read",
+    "group": "settings",
+    "command": "getSettings",
+    "route": "settings",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "settings.theme",
+    "group": "settings",
+    "command": "setTheme",
+    "route": "settings/theme",
+    "write": true,
+    "args": {
+      "theme": "theme"
+    }
+  },
+  {
+    "id": "settings.language",
+    "group": "settings",
+    "command": "setLanguage",
+    "route": "settings/language",
+    "write": true,
+    "args": {
+      "language": "language"
+    }
+  },
+  {
+    "id": "settings.chat-monitor",
+    "group": "settings",
+    "command": "setRealtimeChats",
+    "route": "settings/chat-monitor",
+    "write": true,
+    "args": {
+      "enabled": "boolean"
+    }
+  },
+  {
+    "id": "settings.continue-chats",
+    "group": "settings",
+    "command": "setContinueActiveChats",
+    "route": "settings/continue-chats",
+    "write": true,
+    "args": {
+      "enabled": "boolean"
+    }
+  },
+  {
+    "id": "backups.list",
+    "group": "backups",
+    "command": "getBackups",
+    "route": "backups",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "backups.create",
+    "group": "backups",
+    "command": "createBackup",
+    "route": "backups/create",
+    "write": true,
+    "args": {}
+  },
+  {
+    "id": "logs.list",
+    "group": "logs",
+    "command": "listLogs",
+    "route": "logs",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "limits.resets",
+    "group": "limits",
+    "command": "getResetAnnouncements",
+    "route": "limits/resets",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "limits.archive-reset",
+    "group": "limits",
+    "command": "archiveResetAnnouncement",
+    "route": "limits/resets/archive",
+    "write": true,
+    "args": {
+      "id": "id"
+    }
+  },
+  {
+    "id": "settings.zone",
+    "group": "settings",
+    "command": "setTimeZone",
+    "route": "settings/time-zone",
+    "write": true,
+    "args": {
+      "timeZone": "zone"
+    }
+  },
+  {
+    "id": "backups.restore",
+    "group": "backups",
+    "command": "restoreBackup",
+    "route": "backups/restore",
+    "write": true,
+    "args": {
+      "id": "id"
+    }
+  },
+  {
+    "id": "backups.delete",
+    "group": "backups",
+    "command": "deleteBackup",
+    "route": "backups/delete",
+    "write": true,
+    "args": {
+      "id": "id"
+    }
+  },
+  {
+    "id": "profiles.add",
+    "group": "profiles",
+    "command": "addProfile",
+    "route": "profiles/add",
+    "write": true,
+    "args": {
+      "displayName": "text"
+    }
+  },
+  {
+    "id": "profiles.delete",
+    "group": "profiles",
+    "command": "deleteProfile",
+    "route": "profiles/delete",
+    "write": true,
+    "args": {
+      "name": "id"
+    }
+  }
+]

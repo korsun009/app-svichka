@@ -186,83 +186,16 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         transaction.Commit();
     }
 
-    public IReadOnlyList<RemoteConnectionSummary> ListRemoteConnections()
-    {
-        using var connection = OpenConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            select Id, DisplayName, Type, Endpoint, length(ProtectedToken), CreatedUtc
-            from RemoteConnections
-            order by DisplayName collate nocase, CreatedUtc;
-            """;
-        var result = new List<RemoteConnectionSummary>();
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            result.Add(new RemoteConnectionSummary(
-                reader.GetString(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                reader.GetInt64(4) > 0,
-                DateTimeOffset.Parse(reader.GetString(5))));
-        }
-        return result;
-    }
-
-    internal StoredRemoteConnection? GetRemoteConnection(string id)
-    {
-        using var connection = OpenConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            select Id, DisplayName, Type, Endpoint, ProtectedToken, CreatedUtc
-            from RemoteConnections where Id = $id;
-            """;
-        command.Parameters.AddWithValue("$id", id);
-        using var reader = command.ExecuteReader();
-        return reader.Read()
-            ? new StoredRemoteConnection(
-                reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-                (byte[])reader[4], DateTimeOffset.Parse(reader.GetString(5)))
-            : null;
-    }
-
-    internal void SaveRemoteConnection(StoredRemoteConnection connectionRecord)
-    {
-        using var connection = OpenConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            insert into RemoteConnections(Id, DisplayName, Type, Endpoint, ProtectedToken, CreatedUtc)
-            values ($id, $displayName, $type, $endpoint, $protectedToken, $createdUtc);
-            """;
-        command.Parameters.AddWithValue("$id", connectionRecord.Id);
-        command.Parameters.AddWithValue("$displayName", connectionRecord.DisplayName);
-        command.Parameters.AddWithValue("$type", connectionRecord.Type);
-        command.Parameters.AddWithValue("$endpoint", connectionRecord.Endpoint);
-        command.Parameters.Add("$protectedToken", SqliteType.Blob).Value = connectionRecord.ProtectedToken;
-        command.Parameters.AddWithValue("$createdUtc", connectionRecord.CreatedUtc.ToString("O"));
-        command.ExecuteNonQuery();
-    }
-
-    public bool DeleteRemoteConnection(string id)
-    {
-        using var connection = OpenConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = "delete from RemoteConnections where Id = $id;";
-        command.Parameters.AddWithValue("$id", id);
-        return command.ExecuteNonQuery() == 1;
-    }
-
     private void Initialize()
     {
         using var connection = OpenConnection();
         if (ReadSchemaVersion(connection) == SchemaVersion && HasContinuationOwner(connection) &&
-            HasCompatibilityTables(connection)) return;
+            HasCompatibilityTables(connection) && HasApiSchema(connection)) return;
 
         using var transaction = connection.BeginTransaction();
         var version = ReadSchemaVersion(connection, transaction);
         if (version == SchemaVersion && HasContinuationOwner(connection, transaction) &&
-            HasCompatibilityTables(connection, transaction)) return;
+            HasCompatibilityTables(connection, transaction) && HasApiSchema(connection, transaction)) return;
         if (version > SchemaVersion)
             throw new InvalidDataException("База данных создана более новой версией Svichka.");
 
@@ -317,6 +250,7 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         }
         InitializeV3Operations(connection, transaction);
         InitializeCompatibility(connection, transaction);
+        InitializeApiSchema(connection, transaction);
         command.CommandText = $"pragma user_version = {SchemaVersion};";
         command.ExecuteNonQuery();
         transaction.Commit();

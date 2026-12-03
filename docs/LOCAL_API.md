@@ -1,18 +1,20 @@
-# Локальный API Switcher 3.0
+# Svichka API and companion
 
-Открой «API» и создай ключ. Switcher покажет секрет один раз. Выбери доступ «Только чтение» для панелей состояния или «Управление» для запуска Codex и смены профиля.
+On the API page, choose a loopback port (1024–65535), enable the PC API, then create a key. Choose an access mode and the groups that the caller needs. The secret appears once. Revocation takes effect on subsequent requests and on queued actions before admission. The worker starts with Svichka, stays available in the tray, and exits when Svichka quits. Outbound connections can run with the listener disabled.
 
-Рабочий адрес по умолчанию — `http://127.0.0.1:8766/v1`. API слушает только адрес этого компьютера при запущенном Switcher и наличии ключей. Для подключения с другого компьютера нужен туннель с аутентификацией. Удаление ключа блокирует следующие запросы с ним. Передавай его как `Authorization: Bearer <ключ>`.
+The local API accepts a bearer token in the Authorization header. Get the live routes and argument types from `GET /v1/catalog`. Prefix each catalog route with `/v1/`. Read actions use GET, mutations use POST with a JSON object. A settings-only read/write key can use `GET /v1/settings` and `POST /v1/settings/theme` with `{"theme":"dark"}`. Keep the key in your client's secret store.
 
-| Метод | Путь после `/v1` | Доступ | Действие |
-| --- | --- | --- | --- |
-| GET | `/health` | Без ключа | Готовность локального процесса |
-| GET | `/status` | Чтение | Состояние окна и версия Codex |
-| GET | `/profiles` | Чтение | Профили и состояние сохранённого входа |
-| GET | `/limits` | Чтение | Последние данные лимитов |
-| POST | `/open` | Управление | Открыть Codex и дождаться окна |
-| POST | `/switch` | Управление | Открыть, переключить или перезапустить выбранный профиль |
+The PC listener binds to 127.0.0.1. For a private network, put an authenticated HTTPS reverse proxy or Tailscale Serve on the PC in front of this listener. For public access, terminate TLS on a reverse proxy, forward only the HTTPS port on the router and restrict inbound sources. A dynamic public address needs dynamic DNS or a private network. Carrier-grade NAT typically requires an outbound connection, overlay network or tunnel. Keep the loopback HTTP port private.
 
-Для `/switch` передай JSON `{"name":"<id профиля>"}`. Идентификаторы видны в ответе `/profiles`. Код 401 означает, что ключ недействителен. Код 403 указывает на недостаточный доступ, 409 — что Switcher не смог выполнить операцию. Сетевые ответы защищены от кэширования.
+## Linux companion
 
-Интеграции, использующие прежние маршруты и переменные окружения, описаны в [руководстве прежнего Remote API](REMOTE_API.md).
+From the repository's `companion` directory, run `docker compose up -d --build`. The process runs as UID 10001. Its persistent `data` volume holds the SQLite database. Point an HTTPS reverse proxy with a trusted certificate at `127.0.0.1:8780`; verify `GET /ready`. Each Windows PC initiates outgoing HTTPS. No incoming port is needed on those PCs.
+
+1. For each installation, run `docker compose exec companion python service.py device Office`. Store the returned ID and one-time device key privately. Each enrollment binds to the first desktop installation that uses it.
+2. In Svichka open **API → Connections → Add connection**. Enter the HTTPS base URL and device key. Choose the groups and mode. The device key stays encrypted under the current Windows user. The worker sends its authorized state immediately, polls for queued actions and reconciles the complete state after reconnecting.
+3. Issue a separate client credential for one enrollment, for example `docker compose exec companion python service.py client DEVICE_ID control settings`. Share just this client key with the intended caller. Clients can use only the intersection of their grants and the desktop connection's grants.
+4. Send HTTPS requests with `Authorization: Bearer CLIENT_KEY`. `GET /v1/devices` lists the enrollment for that key. `GET /v1/devices/DEVICE_ID/catalog` lists its available actions. `GET /v1/devices/DEVICE_ID/state` returns the last permitted snapshot, with Unix `lastSeen`. A null group value means the desktop could not obtain a fresh reading.
+5. To change a setting, POST `{"action":"settings.theme","args":{"theme":"dark"},"requestId":"theme-change-1"}` to `/v1/devices/DEVICE_ID/jobs`. Read `GET /v1/devices/DEVICE_ID/jobs/JOB_ID` until the job reaches a terminal outcome. `pending` waits for delivery, and `dispatched` means the desktop has been authorized to receive it. Revoking a client cancels pending work. An already dispatched job can finish and acknowledge its real outcome. Retrying the identical request with the same client and request ID returns the existing job. Reusing the ID for different arguments returns 409. An offline desktop will process the queue on reconnect. After a crash mid-action, `uncertain` requires checking the state before issuing a new request.
+6. Revoke a client or an entire enrollment with `docker compose exec companion python service.py revoke ID`. Removing a connection on the PC stops future exchanges. Revoke its enrollment on the server to erase its cached snapshot, attached clients and queue. A client can see only its own jobs. Keep the persistent volume when updating to the matching desktop release.
+
+Raw credentials, authentication archives, unrestricted file paths, OS commands, legacy Telegram/power controls and API key administration have no remote actions. Perform credential transfers and enrollment locally in Svichka. Legacy external-service connections stay inactive after an upgrade. Retire a separately installed older gateway or scheduled task on its own host.

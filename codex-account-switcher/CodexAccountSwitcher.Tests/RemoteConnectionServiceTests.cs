@@ -1,95 +1,155 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using CodexAccountSwitcher.Core;
+using CodexAccountSwitcher.DesktopBridge;
+using CodexAccountSwitcher.Remote;
 
 namespace CodexAccountSwitcher.Tests;
 
 public sealed class RemoteConnectionServiceTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "codex-remote-connection-tests", Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "svichka-connections", Guid.NewGuid().ToString("N"));
+    private static readonly string Token = "svd_" + new string('a',32) + "_" + new string('x',43);
 
     [Fact]
-    public void StoresSecretProtectedAndReturnsOnlyMetadata()
+    public void StoresScopedCredentialAndNeverRevivesLegacyEntries()
     {
-        Directory.CreateDirectory(_root);
-        var databasePath = Path.Combine(_root, "switcher.db");
-        var service = new RemoteConnectionService(new SqliteAppDatabase(databasePath), new PrefixProtector());
-
-        var created = service.Create("My Telegram gateway", "telegram", "https://gateway.example/health", "secret-token-value");
+        var database = new SqliteAppDatabase(Path.Combine(_root,"test.db"));
+        var service = new RemoteConnectionService(database);
+        var created = service.Create("Office", "read", ["limits"], "https://gateway.example/",Token);
         var listed = Assert.Single(service.List());
-
-        Assert.Equal(created, listed);
-        Assert.True(listed.HasToken);
-        Assert.DoesNotContain("secret-token-value", File.ReadAllText(databasePath));
-        Assert.DoesNotContain("secret-token-value", System.Text.Json.JsonSerializer.Serialize(listed));
+        Assert.Equal(created.Id, listed.Id);
+        Assert.Equal(new[]{"limits"},listed.Groups);
+        Assert.DoesNotContain(Token, JsonSerializer.Serialize(listed));
+        Assert.DoesNotContain(Token, Encoding.Latin1.GetString(File.ReadAllBytes(database.DatabasePath)));
+        Assert.True(service.Delete(created.Id));
+        Assert.Empty(service.List());
+        Assert.Throws<ArgumentException>(() => service.Create("Old","telegram",["limits"],"https://gateway.example/", Token));
+        Assert.Throws<ArgumentException>(() => service.Create("Wrong scope","read",["secrets"],"https://gateway.example/", Token));
     }
 
     [Theory]
-    [InlineData("http://example.com/health")]
-    [InlineData("ftp://example.com/health")]
-    [InlineData("https://user:password@example.com/health")]
-    [InlineData("https://example.com/health#fragment")]
-    public void RejectsUnsafeRemoteEndpoints(string endpoint)
+    [InlineData("http://gateway.example")]
+    [InlineData("http://127.0.0.1/")]
+    [InlineData("https://user:password@example.com/")]
+    [InlineData("https://example.com/?token=test")]
+    [InlineData("https://example.com/#fragment")]
+    public void RequiresExplicitHttpsEndpoint(string endpoint)
     {
-        Directory.CreateDirectory(_root);
-        var service = new RemoteConnectionService(new SqliteAppDatabase(Path.Combine(_root, Guid.NewGuid() + ".db")), new PrefixProtector());
-
-        Assert.Throws<InvalidOperationException>(() => service.Create("Gateway", "generic", endpoint, "token"));
-    }
-
-    [Theory]
-    [InlineData("http://localhost:8080/health")]
-    [InlineData("http://127.0.0.1:8080/health")]
-    [InlineData("http://[::1]:8080/health")]
-    [InlineData("https://gateway.example/health")]
-    public void AcceptsHttpsAndLoopbackDevelopmentEndpoints(string endpoint)
-    {
-        Directory.CreateDirectory(_root);
-        var service = new RemoteConnectionService(new SqliteAppDatabase(Path.Combine(_root, Guid.NewGuid() + ".db")), new PrefixProtector());
-
-        var created = service.Create("Gateway", "generic", endpoint, "test-token");
-
-        Assert.Equal(endpoint, created.Endpoint);
+        var service = new RemoteConnectionService(new SqliteAppDatabase(Path.Combine(_root,"test.db")));
+        Assert.Throws<ArgumentException>(() => service.Create("Office","read",["settings"],endpoint,Token));
     }
 
     [Fact]
-    public async Task TestSendsBearerTokenWithoutReturningResponseBody()
+    public async Task OutboundSessionFiltersBothDirectionsAndRestoresReceiptAfterRestart()
     {
-        Directory.CreateDirectory(_root);
-        var service = new RemoteConnectionService(new SqliteAppDatabase(Path.Combine(_root, "test.db")), new PrefixProtector());
-        var created = service.Create("Gateway", "generic", "https://gateway.example/health", "test-bearer");
-        var handler = new CapturingHandler();
+        var db = new SqliteAppDatabase(Path.Combine(_root,"test.db"));
+        db.SetSelectedCodexHome(_root);
+        var service = new RemoteConnectionService(db);
+        var link = service.Create("Office","control",["settings"],"https://fixture.example/path/",Token);
+        var jobId = Guid.NewGuid().ToString("N");
+        var handler = new ExchangeHandler(jobId);
+        using var client = new HttpClient(handler);
+        var session = new CompanionSession(db,new DesktopBridgeServer(db), db.CompanionLinks(link.Id).Single(), client);
+        Assert.True(await session.ExchangeAsync(default));
+        Assert.Equal("dark",db.GetSetting("theme"));
+        db.SetSetting("theme","light");
+        // The server received no ACK. The owner then removed and paired the same enrollment again.
+        Assert.True(service.Delete(link.Id));
+        link = service.Create("Reconnected","control",["settings"],"https://fixture.example/path/",Token);
+        var restarted = new CompanionSession(db,new DesktopBridgeServer(db), db.CompanionLinks(link.Id).Single(), client);
+        Assert.True(await restarted.ExchangeAsync(default));
+        Assert.Equal("light",db.GetSetting("theme"));
+        handler.Action = "profiles.delete";
+        handler.JobId = Guid.NewGuid().ToString("N");
+        Assert.True(await restarted.ExchangeAsync(default));
+        Assert.Equal("done",handler.LastAck);
+        handler.Action = null;
+        Assert.False(await restarted.ExchangeAsync(default));
+        Assert.Equal("forbidden",handler.LastAck);
+        Assert.True(service.Delete(link.Id));
+        var calls = handler.Calls;
+        Assert.False(await restarted.ExchangeAsync(default));
+        Assert.Equal(calls,handler.Calls);
+    }
 
-        var result = await service.TestAsync(created.Id, new HttpClient(handler), CancellationToken.None);
+    [Fact]
+    public void RelinkingAfterLostAcknowledgmentKeepsReceiptsPerServerAndDevice()
+    {
+        var db = new SqliteAppDatabase(Path.Combine(_root,"test.db"));
+        var service = new RemoteConnectionService(db);
+        var link = service.Create("PC","control",["settings"],"https://fixture.example/first",Token);
+        var job = Guid.NewGuid().ToString("N");
+        Assert.Null(db.ReserveJob(link,job));
+        db.FinishJob(link,job,"done");
+        Assert.True(service.Delete(link.Id));
+        var reconnected = service.Create("PC","read",["settings"],"https://fixture.example/first/",Token);
+        Assert.Equal("done",db.ReadReceipt(reconnected,job));
+        Assert.Equal("done",db.ReserveJob(reconnected,job));
+        Assert.True(service.Delete(reconnected.Id));
+        var otherService = service.Create("Other","control",["settings"],"https://fixture.example/other/",Token);
+        Assert.Null(db.ReadReceipt(otherService,job));
+        Assert.Null(db.ReserveJob(otherService,job));
+    }
 
-        Assert.True(result.Success);
-        Assert.Equal("test-bearer", handler.Authorization);
-        Assert.DoesNotContain("private-response-body", System.Text.Json.JsonSerializer.Serialize(result));
+    [Fact]
+    public async Task BackupProjectionIsSharedUntilMutationExpiryOrReconnection()
+    {
+        var reads = 0;
+        var revision = "before";
+        var clock = new TestClock();
+        var cache = new CompanionSnapshotCache((_,_) => Task.FromResult(JsonSerializer.SerializeToElement(++reads)),
+            _ => revision,clock);
+        var action = ApiCatalog.Actions.Single(a => a.Id == "backups.list");
+        var firstLink = clock.Utc;
+        Assert.Equal(1,(await cache.Read(action,firstLink,default))!.Value.GetInt32());
+        clock.Utc = clock.Utc.AddSeconds(10);
+        Assert.Equal(1,(await cache.Read(action,firstLink,default))!.Value.GetInt32());
+        revision = "changed";
+        Assert.Equal(2,(await cache.Read(action,firstLink,default))!.Value.GetInt32());
+        clock.Utc = clock.Utc.AddMinutes(3);
+        Assert.Equal(3,(await cache.Read(action,firstLink,default))!.Value.GetInt32());
+        clock.Utc = clock.Utc.AddSeconds(1);
+        Assert.Equal(4,(await cache.Read(action,clock.Utc,default))!.Value.GetInt32());
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        internal DateTimeOffset Utc = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Utc;
+    }
+
+    private sealed class ExchangeHandler(string id) : HttpMessageHandler
+    {
+        public string JobId = id;
+        public string? Action = "settings.theme";
+        public string? LastAck;
+        public int Calls;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            Calls++;
+            Assert.Equal("https://fixture.example/path/v1/device/sync",request.RequestUri!.AbsoluteUri);
+            Assert.Equal(Token,request.Headers.Authorization?.Parameter);
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+            var state = body.GetProperty("state");
+            if (state.ValueKind == JsonValueKind.Object)
+            {
+                var field = Assert.Single(state.EnumerateObject());
+                Assert.Equal("settings.read",field.Name);
+                Assert.False(field.Value.TryGetProperty("chatSnapshot",out _));
+                Assert.False(field.Value.TryGetProperty("codexHome",out _));
+            }
+            var ack = body.GetProperty("ack");
+            LastAck = ack.ValueKind == JsonValueKind.Object ? ack.GetProperty("outcome").GetString() : null;
+            var job = Action == null ? null : new { id = JobId, action = Action, args = new { theme = "dark" } };
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { protocol = 1, needState = false, job }) };
+        }
     }
 
     public void Dispose()
     {
-        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
-    }
-
-    private sealed class PrefixProtector : ISecretProtector
-    {
-        private static readonly byte[] Prefix = [0x52, 0x43, 0x32];
-        public byte[] Protect(ReadOnlySpan<byte> plaintext) => Prefix.Concat(plaintext.ToArray().Select(value => (byte)(value ^ 0xA5))).ToArray();
-        public byte[] Unprotect(ReadOnlySpan<byte> protectedData) => protectedData[Prefix.Length..].ToArray().Select(value => (byte)(value ^ 0xA5)).ToArray();
-    }
-
-    private sealed class CapturingHandler : HttpMessageHandler
-    {
-        public string? Authorization { get; private set; }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Authorization = request.Headers.Authorization?.Parameter;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("private-response-body")
-            });
-        }
+        if (Directory.Exists(_root)) Directory.Delete(_root,true);
     }
 }
