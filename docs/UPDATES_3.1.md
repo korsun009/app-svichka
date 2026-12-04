@@ -22,9 +22,9 @@
 
 ```powershell
 pwsh -NoProfile -File .\scripts\test-local.ps1
-pwsh -NoProfile -File .\scripts\build-release.ps1 -StageRoot X:\DevData\Builds\cas-31-stage -OutputDirectory X:\DevData\Builds\cas-31-artifacts -AllowUnsigned
-pwsh -NoProfile -File .\scripts\test-updater-feed.ps1 -PreviousArtifacts X:\DevData\Builds\cas-30-artifacts -Artifacts X:\DevData\Builds\cas-31-artifacts -PreviousVersion 3.0.0 -Version 3.1.0 -OutputDirectory X:\DevData\Tests\cas-31-transfer -PreviousUsesLegacyMap
-pwsh -NoProfile -File .\scripts\test-v2-migration.ps1 -PreviousRelease X:\DevData\Builds\cas-232-stage\desktop\release -CandidateRelease X:\DevData\Builds\cas-31-stage\desktop\release -OutputDirectory X:\DevData\Tests\cas-232-to-310
+pwsh -NoProfile -File .\scripts\build-release.ps1 -StageRoot .\artifacts\cas-31-stage -OutputDirectory .\artifacts\cas-31-artifacts -AllowUnsigned
+pwsh -NoProfile -File .\scripts\test-updater-feed.ps1 -PreviousArtifacts .\artifacts\cas-30-artifacts -Artifacts .\artifacts\cas-31-artifacts -PreviousVersion 3.0.0 -Version 3.1.0 -OutputDirectory .\test-results\cas-31-transfer -PreviousUsesLegacyMap
+pwsh -NoProfile -File .\scripts\test-v2-migration.ps1 -PreviousRelease .\artifacts\cas-232-stage\desktop\release -CandidateRelease .\artifacts\cas-31-stage\desktop\release -OutputDirectory .\test-results\cas-232-to-310
 ```
 
 Встроенный набор E2E использует синтетическую БД и локальный канал. Доставка через loopback проверяет точный SHA-256 настоящих пакетов, считает сетевые и повторно использованные байты и воспроизводит ошибки карты, диапазона, загрузки и локальной базы. Тест миграции использует упакованные x64 и x86 бэкенды обеих версий, синтетические профили и новый каталог для каждого прогона. Добавь `-PreviousVersion 2.3.1` и укажи каталог упакованной 2.3.1, чтобы проверить переход с неё. Установка и проверка отказа UAC относятся к испытанию в изолированной Windows. Опция `-AllowUnsigned` предназначена для локальной сборки. Она не даёт разрешения на запуск неподписанного файла обновлятором и не создаёт подписанный манифест.
