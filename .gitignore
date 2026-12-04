@@ -32,3 +32,5 @@ Thumbs.db
 Desktop.ini
 *.user
 *.suo
+/AGENTS.md
+/docs/superpowers/plans/
