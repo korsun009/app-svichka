@@ -1,3 +1,4 @@
+import { CatalogContentError, GithubUnavailable } from './github-catalog'
 import { compareVersions, validVersion } from './update-manifest'
 import type { Candidate } from './release-download'
 import type { UpdateState } from '../shared/contracts'
@@ -22,9 +23,11 @@ export class UpdateManager {
   private checking: Promise<UpdateState> | null = null
   private handoff: Promise<UpdateState> | null = null
   private timer: ReturnType<typeof setTimeout> | undefined
+  private catalogTimer: ReturnType<typeof setTimeout> | undefined
   private pollGeneration: symbol | null = null
   private dismissed: string | null = null
   private offerRestored = false
+  private unavailableEndpoints = new Set<'catalogs' | 'releases'>()
 
   constructor(private options: UpdateManagerOptions) {
     this.state = { supported: options.supported, currentVersion: options.currentVersion, availableVersion: null,
@@ -41,6 +44,13 @@ export class UpdateManager {
   private publish(patch: Partial<UpdateState>) {
     this.state = { ...this.state, ...patch }
     for (const listener of this.listeners) listener()
+  }
+
+  private setAvailability(endpoint: 'catalogs' | 'releases', unavailable: boolean) {
+    if (unavailable) this.unavailableEndpoints.add(endpoint)
+    else this.unavailableEndpoints.delete(endpoint)
+    const offline = this.unavailableEndpoints.size > 0
+    if (Boolean(this.state.githubUnavailable) !== offline) this.publish({ githubUnavailable: offline })
   }
 
   private showCandidate(candidate: Candidate | null) {
@@ -71,7 +81,16 @@ export class UpdateManager {
   }
 
   private async refreshOffer() {
-    const candidate = await this.options.discover()
+    let candidate: Candidate | null
+    try {
+      candidate = await this.options.discover()
+      this.setAvailability('releases', false)
+    } catch (error) {
+      if (error instanceof GithubUnavailable || error instanceof CatalogContentError) {
+        this.setAvailability('releases', error instanceof GithubUnavailable)
+      }
+      throw error
+    }
     this.offerRestored = true
     this.showCandidate(candidate)
     await this.options.saveOffer?.(candidate).catch(() => undefined)
@@ -133,16 +152,32 @@ export class UpdateManager {
     if (this.pollGeneration || !this.options.supported) return
     const generation = Symbol()
     this.pollGeneration = generation
-    const poll = async () => {
-      await Promise.allSettled([this.options.refreshCatalog(), this.handoff ?? this.checkRelease(false)])
-      if (this.pollGeneration === generation) this.timer = setTimeout(() => void poll(), this.options.pollIntervalMs ?? 30 * 60_000)
+    const catalogs = async () => {
+      let unavailable: boolean
+      try {
+        await this.options.refreshCatalog()
+        unavailable = false
+      } catch (error) {
+        unavailable = error instanceof GithubUnavailable || this.unavailableEndpoints.has('catalogs')
+      }
+      if (this.pollGeneration !== generation) return
+      const recovered = this.unavailableEndpoints.has('catalogs') && !unavailable
+      this.setAvailability('catalogs', unavailable)
+      if (recovered && !this.handoff) void this.checkRelease(false)
+      this.catalogTimer = setTimeout(() => void catalogs(), this.options.pollIntervalMs ?? 60_000)
     }
-    void poll()
+    const releases = async () => {
+      await (this.handoff ?? this.checkRelease(false))
+      if (this.pollGeneration === generation) this.timer = setTimeout(() => void releases(), this.options.pollIntervalMs ?? 5 * 60_000)
+    }
+    void catalogs()
+    void releases()
   }
 
   stopPolling(): void {
     this.pollGeneration = null
     clearTimeout(this.timer)
+    clearTimeout(this.catalogTimer)
     this.options.stopNetwork?.()
   }
 }

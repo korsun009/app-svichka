@@ -49,6 +49,42 @@ public sealed class ProfileTransferIntegrationTests : IDisposable
         Assert.False(File.Exists(b.Layout.ActiveProfilePath));
         Assert.Empty(Directory.GetFiles(b.Layout.ProfilesDirectory, "auth.json", SearchOption.AllDirectories));
     }
+    [Theory]
+    [InlineData("emoji:🧵")]
+    [InlineData("lucide:briefcase-business")]
+    [InlineData(null)]
+    public void RestoresPresentationAcrossFreshStoresAndRestart(string? icon)
+    {
+        var source = Create("source");
+        var target = Create("target", key: 0x34);
+        var id = Save(source.Service, source.Layout, source.Protector, "First");
+        source.Service.UpdateProfile(id, "Updated", icon);
+        target.Service.ImportProfiles(source.Service.ExportProfiles([id], Password), Password);
+        var reopened = Create("target", key: 0x34);
+        var profile = Assert.Single(reopened.Service.ListProfiles());
+        Assert.Equal("Updated", profile.DisplayName);
+        Assert.Equal(icon, profile.Icon);
+        Assert.False(File.Exists(target.Layout.AuthJsonPath));
+    }
+
+    [Fact] public void ImportsLegacyDisplayNameAndLogin()
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new BinaryWriter(buffer, Encoding.UTF8, true))
+        {
+            writer.Write(1);
+            writer.Write("Legacy");
+            writer.Write(Auth.Length);
+            writer.Write(Auth);
+        }
+        var target = Create("target");
+        target.Service.ImportProfiles(ProfileTransferArchive.Encrypt(buffer.ToArray(), Password), Password);
+        var profile = Assert.Single(target.Service.ListProfiles());
+        Assert.Equal("Legacy", profile.DisplayName);
+        Assert.Null(profile.Icon);
+        Assert.Equal(Auth, new ProfileCredentialStore(target.Layout, files, target.Protector).Read(profile.Name));
+    }
+
     [Fact] public void RollsBackAllNewVaultsWhenSecondProtectionFails()
     {
         var a = Create("source"); var b = Create("target");

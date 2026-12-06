@@ -1,3 +1,4 @@
+import { CatalogContentError, GithubUnavailable } from './github-catalog'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { fileURLToPath } from 'node:url'
 import type { Candidate } from './release-download'
@@ -47,7 +48,12 @@ export class ReleaseNetworkWorker {
     const worker = this.start()
     const id = ++this.serial
     return new Promise((resolve, reject) => {
-      const complete = (reply: NetworkResponse) => reply.ok ? resolve(reply.data as T | null) : reject(new Error('Update checks unavailable'))
+      const complete = (reply: NetworkResponse) => {
+        if (reply.ok) resolve(reply.data as T | null)
+        else if (reply.github === 'unavailable') reject(new GithubUnavailable('GitHub unavailable'))
+        else if (reply.github === 'reachable') reject(new CatalogContentError('GitHub catalog could not be read'))
+        else reject(new Error('Update checks unavailable'))
+      }
       const timer = setTimeout(() => {
         if (this.child === worker) this.stop()
       }, 100_000)

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { GithubUnavailable } from '../../src/main/github-catalog'
 import { UpdateManager } from '../../src/main/update-manager'
 import type { Candidate } from '../../src/main/release-download'
 
@@ -41,6 +42,48 @@ describe('release detection and one-click handoff', () => {
     manager.stopPolling()
     await vi.advanceTimersByTimeAsync(1000)
     expect(discover).toHaveBeenCalledTimes(3)
+  })
+
+  it('holds one outage status through retries and rechecks the release on recovery', async () => {
+    vi.useFakeTimers()
+    const { manager, refreshCatalog, discover } = setup()
+    refreshCatalog.mockRejectedValue(new GithubUnavailable())
+    manager.beginPolling()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(manager.get().githubUnavailable).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(manager.get().githubUnavailable).toBe(true)
+    refreshCatalog.mockResolvedValue(undefined)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(manager.get().githubUnavailable).toBe(false)
+    expect(discover.mock.calls.length).toBeGreaterThanOrEqual(3)
+    manager.stopPolling()
+  })
+
+  it('keeps the warning while only the release endpoint is unreachable', async () => {
+    vi.useFakeTimers()
+    const { manager, discover } = setup()
+    discover.mockRejectedValue(new GithubUnavailable())
+    manager.beginPolling()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(manager.get().githubUnavailable).toBe(true)
+    discover.mockResolvedValue(null)
+    await manager.check()
+    expect(manager.get().githubUnavailable).toBe(false)
+    manager.stopPolling()
+  })
+
+  it('does not mistake a healthy catalog for repeated release API recoveries', async () => {
+    vi.useFakeTimers()
+    const { options, discover } = setup()
+    const manager = new UpdateManager({ ...options, pollIntervalMs: undefined })
+    discover.mockRejectedValue(new GithubUnavailable())
+    manager.beginPolling()
+    await vi.advanceTimersByTimeAsync(240_000)
+    expect(discover).toHaveBeenCalledTimes(1)
+    expect(options.refreshCatalog).toHaveBeenCalledTimes(5)
+    expect(manager.get().githubUnavailable).toBe(true)
+    manager.stopPolling()
   })
 
   it('does not schedule a stale heartbeat after an interrupted application shutdown', async () => {

@@ -20,7 +20,7 @@ The entire 41-byte header is AES-GCM associated data. AES-256-GCM uses a 32-byte
 
 ## Encrypted payload
 
-.NET BinaryWriter representation: Int32 record count (1–1000), followed by each profile's UTF-8 display-name string with a 7-bit encoded byte-length prefix, Int32 auth-document byte length, and original validated auth-document bytes. There are no filesystem paths or source-machine DPAPI blobs. Trailing data is rejected.
+Svichka 4.1 adds a version to the encrypted payload. With .NET BinaryWriter, write Int32 marker -2, Int32 record count (1–1000), then each profile’s display name, icon string (empty for default, otherwise a built-in icon key or emoji), Int32 auth-document byte length and validated auth bytes. Strings use UTF-8 with a 7-bit encoded byte-length prefix. The size limit covers all metadata. Readers also accept the legacy payload beginning with a positive record count, where each record omits the icon. Unknown markers and trailing data are rejected. Import 4.1 exports with Svichka 4.1 or later.
 
 All records must validate before registry publication. Destination profile names are generated locally; display-name collisions receive a numeric suffix. The destination wraps credentials with Windows CurrentUser DPAPI. Existing profiles and live auth remain untouched. The archive is an account snapshot, not synchronization; exporting again is necessary after changing saved credentials.
 

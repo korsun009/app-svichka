@@ -7,6 +7,6 @@ export type NetworkRequest =
 
 export type NetworkResponse =
   | { id: number; ok: true; data: Candidate | CatalogResponse | null }
-  | { id: number; ok: false }
+  | { id: number; ok: false; github?: 'unavailable' | 'reachable' }
 
 export interface CatalogResponse { catalog: string; etag?: string }
