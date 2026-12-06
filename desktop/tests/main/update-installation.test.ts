@@ -1,10 +1,12 @@
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertMachineNsisTarget, identifyInstallation, installerArguments, msiRemovalArguments, nsisProduct, electronMsiUpgradeCode, versionFromRegistration,
+  assertWindowsSignature, invokeWindows, verifyWindowsExecutable, machineNsisTargetProbe, plainWindowsPathProbe,
   executableName, type RegistryEntry, type Installation
 } from '../../src/main/windows-installation'
 import { ownedPortablePath, removeUpdateDirectory, replacePortableFiles, snapshotSwitcherDatabase } from '../../src/main/portable-update-files'
@@ -17,6 +19,37 @@ const nsis: RegistryEntry = { key: nsisProduct, directory, scope: 'machine', msi
 const msi: RegistryEntry = { key: msiProduct, directory, scope: 'user', msi: true, version: '3.0.0.0', upgradeCode: electronMsiUpgradeCode }
 
 describe('Windows installer identity', () => {
+  it('uses the system Windows PowerShell security module for the real NotSigned result', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'switcher-win-signature-'))
+    const path = join(root, 'unsigned.ps1')
+    try {
+      await writeFile(path, 'Write-Output fixture')
+      await expect(verifyWindowsExecutable(path, true)).resolves.toBeDefined()
+      await expect(verifyWindowsExecutable(path)).rejects.toThrow()
+    } finally { await rm(root, { force: true, recursive: true }) }
+  }, 30_000)
+  it('enforces the Windows signature policy in the installer PowerShell process', async () => {
+    const probe = (allowed: boolean) => assertWindowsSignature("'package.exe'", allowed)
+    const result = await invokeWindows(`
+      function Get-AuthenticodeSignature([string]$LiteralPath) {
+        return [pscustomobject]@{ Status=$status; SignerCertificate=$certificate }
+      }
+      $certificate = New-Object PSObject
+      $certificate | Add-Member ScriptMethod GetNameInfo { return $publisher }
+      foreach ($status in 'Valid','NotSigned','HashMismatch','NotTrusted','UnknownError') {
+        foreach ($publisher in 'SignPath Foundation','Another publisher') {
+          try { ${probe(true)}; $optional = 'accept' } catch { $optional = 'reject' }
+          try { ${probe(false)}; $strict = 'accept' } catch { $strict = 'reject' }
+          Write-Output "$status|$publisher|$optional|$strict"
+        }
+      }
+    `)
+    for (const line of result.stdout.trim().split(/\r?\n/)) {
+      const [status, publisher, optional, strict] = line.split('|')
+      const trusted = status === 'Valid' && publisher === 'SignPath Foundation'
+      expect([optional, strict], line).toEqual([trusted || status === 'NotSigned' ? 'accept' : 'reject', trusted ? 'accept' : 'reject'])
+    }
+  })
   it('keeps the unbraced NSIS machine registration and recognizes duplicate registry views', () => {
     const selected = identifyInstallation(executable, 'x64', [nsis, { ...nsis, key: nsisProduct.toUpperCase() }])
     expect(selected).toMatchObject({ directory, executable, scope: 'machine', kind: 'nsis', arch: 'x64' })
@@ -34,6 +67,34 @@ describe('Windows installer identity', () => {
     expect(script).toContain('Get-AuthenticodeSignature -LiteralPath')
     expect(script).toContain('ReparsePoint')
   })
+
+  it('pins an unsigned machine uninstaller to the installed package and accepts the new digest only during rollback', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'switcher-uninstaller-'))
+    const uninstaller = join(root, 'Uninstall Svichka.exe')
+    const target = identifyInstallation(join(root, executableName), 'ia32', [{ ...nsis, directory: root, uninstaller }])
+    const digest = (data: string) => createHash('sha256').update(data).digest('hex')
+    const probe = machineNsisTargetProbe(target, [digest('old')], [digest('new')])
+    const script = `
+      function Get-Acl([string]$LiteralPath) {
+        $acl = New-Object PSObject
+        $acl | Add-Member ScriptMethod GetOwner { return [pscustomobject]@{Value='S-1-5-18'} }
+        $acl | Add-Member ScriptMethod GetAccessRules { return @() }
+        return $acl
+      }
+      function Get-AuthenticodeSignature([string]$LiteralPath) { return [pscustomobject]@{Status='NotSigned'} }
+      ${plainWindowsPathProbe}
+      ${probe}
+      try { Assert-SwitcherNsisTarget; 'ok' } catch { $_.Exception.Message }
+      try { Assert-SwitcherNsisTarget -Recovering; 'ok' } catch { $_.Exception.Message }
+    `
+    try {
+      for (const [content, expected] of [['old', ['ok', 'ok']], ['new', ['Unknown machine uninstaller', 'ok']],
+        ['other', ['Unknown machine uninstaller', 'Unknown machine uninstaller']]] as const) {
+        await writeFile(uninstaller, content)
+        expect((await invokeWindows(script)).stdout.trim().split(/\r?\n/)).toEqual(expected)
+      }
+    } finally { await rm(root, { force: true, recursive: true }) }
+  }, 30_000)
 
   it('keeps MSI scope and refuses another MSI product family under the same path', () => {
     const selected = identifyInstallation(executable, 'ia32', [msi])
@@ -68,7 +129,6 @@ describe('ownership of update files', () => {
   const roots: string[] = []
   afterEach(async () => {
     for (const path of roots.splice(0)) {
-      const { rm } = await import('node:fs/promises')
       await rm(path, { recursive: true, force: true })
     }
   })

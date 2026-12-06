@@ -17,8 +17,12 @@ export type InstallationKind = 'nsis' | 'msi' | 'portable'
 export type InstallationArch = 'x64' | 'ia32'
 export interface InstallationTarget { kind: InstallationKind; arch: InstallationArch }
 export interface Asset { name: string; size: number; sha256: string }
-export interface UpdateAsset extends Asset, InstallationTarget { blockMap?: Asset }
-export interface UpdateManifest { schema: 1; product: typeof PRODUCT_ID; version: string; artifacts: UpdateAsset[] }
+export interface UpdateAsset extends Asset, InstallationTarget {
+  blockMap?: Asset
+  allowNotSigned?: true
+  uninstallerHashes?: string[]
+}
+export interface UpdateManifest { schema: 1 | 2; product: typeof PRODUCT_ID; version: string; artifacts: UpdateAsset[] }
 export interface SignedManifest { schema: 1; keyId: string; payload: string; signature: string }
 
 export const validVersion = (value: unknown): value is string =>
@@ -60,7 +64,7 @@ export function verifyUpdateManifest(value: unknown, version: string, trust: { i
   if (payload.toString('base64') !== envelope.payload ||
     !verify(null, payload, trust.key, Buffer.from(envelope.signature, 'base64'))) throw new Error('Untrusted update metadata')
   const manifest = object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload)))
-  if (manifest.schema !== 1 || manifest.product !== PRODUCT_ID || manifest.version !== version ||
+  if ((manifest.schema !== 1 && manifest.schema !== 2) || manifest.product !== PRODUCT_ID || manifest.version !== version ||
     !Array.isArray(manifest.artifacts) || !manifest.artifacts.length || manifest.artifacts.length > 6) {
     throw new Error('Wrong update product, version or asset count')
   }
@@ -75,7 +79,16 @@ export function verifyUpdateManifest(value: unknown, version: string, trust: { i
     if (seen.has(name)) throw new Error('Duplicate update type')
     seen.add(name)
     const artifact: UpdateAsset = { ...readAsset(raw, name, MAX_ASSET), kind, arch }
+    if (manifest.schema === 2) {
+      artifact.allowNotSigned = true
+      if (kind === 'nsis') {
+        const hashes = raw.uninstallerHashes
+        if (!Array.isArray(hashes) || !hashes.length || hashes.length > 2 ||
+          hashes.some(hash => typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash))) throw new Error('Invalid uninstaller digests')
+        artifact.uninstallerHashes = [...new Set<string>(hashes)]
+      }
+    }
     return raw.blockMap === undefined ? artifact : { ...artifact, blockMap: readAsset(raw.blockMap, name + '.range.blockmap', MAX_MAP) }
   })
-  return { schema: 1, product: PRODUCT_ID, version, artifacts }
+  return { schema: manifest.schema, product: PRODUCT_ID, version, artifacts }
 }

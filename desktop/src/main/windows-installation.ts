@@ -18,7 +18,8 @@ const powerShell = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0
 export const psQuote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
 
 export function encodedScript(script: string) {
-  return Buffer.from("$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" + script,
+  return Buffer.from("$ErrorActionPreference='Stop';$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules');" +
+    '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);' + script,
     'utf16le').toString('base64')
 }
 
@@ -36,16 +37,18 @@ export function runWindowsScript(script: string) {
 
 export const verifiedPublisher = 'SignPath Foundation'
 
-export function assertWindowsSignature(path: string, signer = verifiedPublisher) {
+export function assertWindowsSignature(path: string, allowNotSigned = false) {
+  const invalid = "$signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -cne " +
+    psQuote(verifiedPublisher)
   return [
     '$signature = Get-AuthenticodeSignature -LiteralPath ' + path,
-    "if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -cne " +
-      psQuote(signer) + ") { throw 'Invalid Authenticode signature' }"
+    'if (' + (allowNotSigned ? "$signature.Status -ne 'NotSigned' -and (" + invalid + ')' : invalid) +
+      ") { throw 'Invalid Authenticode signature' }"
   ].join('\n')
 }
 
-export function verifyWindowsExecutable(path: string, signer = verifiedPublisher): Promise<unknown> {
-  return invokeWindows(assertWindowsSignature(psQuote(path), signer))
+export function verifyWindowsExecutable(path: string, allowNotSigned = false): Promise<unknown> {
+  return invokeWindows(assertWindowsSignature(psQuote(path), allowNotSigned))
 }
 
 export interface RegistryEntry {
@@ -278,7 +281,7 @@ export async function verifyInstalledRegistration(installation: Installation, ve
 }
 
 
-export function machineNsisTargetProbe(installation: Installation): string {
+export function machineNsisTargetProbe(installation: Installation, oldHashes: string[] = [], newHashes: string[] = []): string {
   if (installation.kind !== 'nsis' || installation.scope !== 'machine') {
     return 'function Assert-SwitcherNsisTarget([switch]$Recovering) {}'
   }
@@ -312,13 +315,18 @@ export function machineNsisTargetProbe(installation: Installation): string {
     '}',
     'if (Test-Path -LiteralPath ' + psQuote(uninstaller) + ') {',
     plainWindowsPathCommand(uninstaller),
-    assertWindowsSignature(psQuote(uninstaller)),
+    assertWindowsSignature(psQuote(uninstaller), Boolean(oldHashes.length || newHashes.length)),
+    "if ($signature.Status -eq 'NotSigned') {",
+    '  $trustedHashes = @(' + oldHashes.map(psQuote).join(',') + ')',
+    '  if ($Recovering) { $trustedHashes += @(' + newHashes.map(psQuote).join(',') + ') }',
+    '  if ((Get-FileHash -LiteralPath ' + psQuote(uninstaller) + " -Algorithm SHA256).Hash -notin $trustedHashes) { throw 'Unknown machine uninstaller' }",
+    '}',
     '} elseif (!$Recovering) { throw "The machine uninstaller is missing" }',
     '}'
   ]
   return aclCheck.join('\n')
 }
 
-export function assertMachineNsisTarget(installation: Installation) {
-  return [plainWindowsPathProbe, machineNsisTargetProbe(installation), 'Assert-SwitcherNsisTarget'].join('\n')
+export function assertMachineNsisTarget(installation: Installation, oldHashes?: string[]) {
+  return [plainWindowsPathProbe, machineNsisTargetProbe(installation, oldHashes), 'Assert-SwitcherNsisTarget'].join('\n')
 }

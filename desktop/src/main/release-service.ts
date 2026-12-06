@@ -306,9 +306,10 @@ function packageCommands(installation: Installation) {
 
 function validatePackageScript(variable: string, file: PackageFile) {
   return [
+    'if ((Get-Item -LiteralPath ' + variable + ').Length -ne ' + file.candidate.asset.size + ") { throw 'Invalid update installer size' }",
     "if ((Get-FileHash -LiteralPath " + variable + " -Algorithm SHA256).Hash -ine '" + file.candidate.asset.sha256 +
       "') { throw 'Invalid update installer hash' }",
-    assertWindowsSignature(variable)
+    assertWindowsSignature(variable, file.candidate.asset.allowNotSigned)
   ].join('\n')
 }
 
@@ -336,7 +337,7 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
     Set-Location -LiteralPath ([Environment]::GetFolderPath('System'))
     ${invokeInstallerFunction}
     ${plainWindowsPathProbe}
-    ${machineNsisTargetProbe(installation)}
+    ${machineNsisTargetProbe(installation, previous.candidate.asset.uninstallerHashes, next.candidate.asset.uninstallerHashes)}
     function Send-Status([string]$status) {
       $evt = [Threading.EventWaitHandle]::OpenExisting((${psQuote(signalPrefix)} + $status))
       try { [void]$evt.Set() } finally { $evt.Dispose() }
@@ -565,7 +566,7 @@ async function runHelper(id: string) {
         if (compareVersions(recoveryFile.candidate.version, '3.1.0') < 0) {
           throw new Error('A protected NSIS recovery package is unavailable for the previous version')
         }
-        await invokeWindows(assertMachineNsisTarget(installation))
+        await invokeWindows(assertMachineNsisTarget(installation, recoveryFile.candidate.asset.uninstallerHashes))
       }
       job = (await authorizeElevation(installation, next, recoveryFile, folder)) ?? undefined
       if (!job) {
@@ -594,15 +595,15 @@ async function runHelper(id: string) {
       const incoming = join(folder, 'portable')
       await invokeWindows(
         'Expand-Archive -LiteralPath ' + psQuote(downloaded.destination) + ' -DestinationPath ' + psQuote(incoming), 300_000)
-      await verifyWindowsExecutable(join(incoming, executableName))
-      await verifyWindowsExecutable(join(incoming, 'resources', 'backend', WORKER_EXECUTABLE))
+      await verifyWindowsExecutable(join(incoming, executableName), request.candidate.asset.allowNotSigned)
+      await verifyWindowsExecutable(join(incoming, 'resources', 'backend', WORKER_EXECUTABLE), request.candidate.asset.allowNotSigned)
       await marker(folder, 'installation-started')
       rollbackFiles = await replacePortableFiles(installation.directory, incoming, join(folder, 'old'))
     } else {
       if (!recoveryFile) throw new Error('The previous installer could not be prepared')
       await verifyFile(recoveryFile.path, recoveryFile.candidate.asset)
-      await verifyWindowsExecutable(recoveryFile.path)
-      await verifyWindowsExecutable(downloaded.destination)
+      await verifyWindowsExecutable(recoveryFile.path, recoveryFile.candidate.asset.allowNotSigned)
+      await verifyWindowsExecutable(downloaded.destination, request.candidate.asset.allowNotSigned)
       if (installation.kind === 'msi') {
         const oldCode = await verifyMsiIdentity(recoveryFile.path, installation, request.currentVersion)
         if (oldCode.toUpperCase() !== installation.registration?.key.toUpperCase()) throw new Error('The prior MSI does not match the registration')

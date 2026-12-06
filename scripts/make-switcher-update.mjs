@@ -5,13 +5,21 @@ import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
-const [stageDesktop, releaseDirectory, version, mode] = process.argv.slice(2)
-if (!stageDesktop || !releaseDirectory || !/^\d+\.\d+\.\d+$/.test(version) || !['maps', 'sign'].includes(mode)) {
-  throw new Error('Usage: make-switcher-update.mjs desktop release-dir version maps|sign')
+const [stageDesktop, releaseDirectory, version, mode, digestDirectory = releaseDirectory] = process.argv.slice(2)
+if (!stageDesktop || !releaseDirectory || !/^\d+\.\d+\.\d+$/.test(version) || !['maps', 'sign', 'sign-unsigned'].includes(mode)) {
+  throw new Error('Usage: make-switcher-update.mjs desktop release-dir version maps|sign|sign-unsigned [uninstaller-digest-dir]')
 }
-const requireDesktop = createRequire(resolve(stageDesktop, 'package.json'))
-const requireBuilder = createRequire(requireDesktop.resolve('electron-builder/package.json'))
-const { buildBlockMap } = requireBuilder('app-builder-lib/out/targets/blockmap/blockmap.js')
+let buildBlockMap
+if (mode === 'maps') {
+  const requireDesktop = createRequire(resolve(stageDesktop, 'package.json'))
+  const requireBuilder = createRequire(requireDesktop.resolve('electron-builder/package.json'))
+  buildBlockMap = requireBuilder('app-builder-lib/out/targets/blockmap/blockmap.js').buildBlockMap
+}
+
+async function uninstallerHash(suffix) {
+  const name = `Svichka-${version}-${suffix}Setup.__uninstaller.exe.verify.exe`
+  return (await metadata(join(digestDirectory, name))).sha256
+}
 
 async function metadata(path) {
   const hash = createHash('sha256')
@@ -36,6 +44,9 @@ for (const arch of ['x64', 'ia32']) {
     const file = join(releaseDirectory, `Svichka-${version}-${arch}-${suffix}`)
     const map = file + '.range.blockmap'
     const artifact = { kind, arch, ...await metadata(file) }
+    if (kind === 'nsis' && mode === 'sign-unsigned') {
+      artifact.uninstallerHashes = [...new Set([await uninstallerHash(arch + '-'), await uninstallerHash('')])]
+    }
     try {
       if (mode === 'maps') await buildBlockMap(file, 'gzip', map)
       if (usableMap(await readFile(map), artifact.size)) artifact.blockMap = await metadata(map)
@@ -47,7 +58,7 @@ for (const arch of ['x64', 'ia32']) {
   }
 }
 
-if (mode === 'sign') {
+if (mode !== 'maps') {
   let encoded = ''
   for await (const value of process.stdin) encoded += value.toString('utf8')
   const privateBytes = Buffer.from(encoded.trim(), 'base64')
@@ -58,7 +69,7 @@ if (mode === 'sign') {
     if (createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64') !== expected) {
       throw new Error('Wrong release manifest signing identity')
     }
-    const payload = Buffer.from(JSON.stringify({ schema: 1, product: 'app.codexaccountswitcher.desktop', version, artifacts }))
+    const payload = Buffer.from(JSON.stringify({ schema: mode === 'sign' ? 1 : 2, product: 'app.codexaccountswitcher.desktop', version, artifacts }))
     const envelope = { schema: 1, keyId: 'switcher-2026-01', payload: payload.toString('base64'),
       signature: sign(null, payload, key).toString('base64') }
     await writeFile(join(releaseDirectory, 'switcher-updates.json'), JSON.stringify(envelope) + '\n')

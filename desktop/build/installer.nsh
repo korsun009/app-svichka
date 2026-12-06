@@ -1,5 +1,9 @@
 ﻿!ifndef BUILD_UNINSTALLER
 !include nsDialogs.nsh
+!ifdef UNINSTALLER_OUT_FILE
+; Record the final bytes before electron-builder embeds and removes the uninstaller.
+!system 'node "${BUILD_RESOURCES_DIR}\preserve-uninstaller.cjs" "${UNINSTALLER_OUT_FILE}"' = 0
+!endif
 Var SvDesktopBox
 Var SvMenuBox
 Var SvDesktopChoice

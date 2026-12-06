@@ -4,6 +4,7 @@ param(
     [string]$StageRoot = (Join-Path $env:SystemDrive ("codex-build\stage-" + (Get-Date -Format "yyyyMMdd-HHmmss"))),
     [string]$OutputDirectory,
     [switch]$AllowUnsigned,
+    [switch]$SignUpdateMetadata,
     [string]$MetadataKey = (Join-Path $env:USERPROFILE '.codex\secrets\switcher-release-signing\updates-ed25519.dpapi')
 )
 
@@ -85,6 +86,7 @@ Copy-Item -LiteralPath (Join-Path $root "codex-reset-announcements.json") -Desti
 Copy-Item -LiteralPath (Join-Path $root "codex-compatibility.json") -Destination (Join-Path $StageRoot "codex-compatibility.json")
 New-Item -ItemType Directory -Path (Join-Path $StageRoot "scripts") -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "test-local.ps1") -Destination (Join-Path $StageRoot "scripts")
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "make-switcher-update.mjs") -Destination (Join-Path $StageRoot "scripts")
 
 Push-Location $desktopStage
 try {
@@ -178,6 +180,10 @@ foreach ($name in $requiredBlockMaps) {
 $signedFiles = @(
     $requiredPackages | ForEach-Object { Join-Path $stageRelease $_ }
 ) + @(
+    foreach ($suffix in '', 'x64-', 'ia32-') {
+        Join-Path $stageRelease "Svichka-${version}-${suffix}Setup.__uninstaller.exe.verify.exe"
+    }
+) + @(
     $unpackedByArchitecture.Values | ForEach-Object {
         Get-ChildItem -LiteralPath $_ -Filter "*.exe" -File -Recurse | Select-Object -ExpandProperty FullName
     }
@@ -191,10 +197,14 @@ $signatureResults = @($signedFiles | ForEach-Object {
         Publisher = if ($result.SignerCertificate) { $result.SignerCertificate.GetNameInfo("SimpleName", $false) } else { $null }
     }
 })
-$invalidSignatures = @($signatureResults | Where-Object { $_.Status -ne "Valid" -or $_.Publisher -cne "SignPath Foundation" })
-if ($invalidSignatures.Count -gt 0 -and -not $AllowUnsigned) {
+$unsignedFiles = @($signatureResults | Where-Object Status -eq "NotSigned")
+$invalidSignatures = @($signatureResults | Where-Object {
+    if ($_.Status -eq "NotSigned") { return -not $AllowUnsigned }
+    return $_.Status -ne "Valid" -or $_.Publisher -cne "SignPath Foundation"
+})
+if ($invalidSignatures.Count -gt 0) {
     $summary = ($invalidSignatures | ForEach-Object { "$($_.File): $($_.Status)" }) -join "; "
-    throw "Production release requires valid Authenticode signatures: $summary"
+    throw "Unexpected Windows signature or publisher: $summary"
 }
 
 $updateBuilder = Join-Path $PSScriptRoot "make-switcher-update.mjs"
@@ -202,11 +212,13 @@ $assetJson = & node $updateBuilder $desktopStage $stageRelease $version maps
 if ($LASTEXITCODE -ne 0) { throw "Could not create update block maps." }
 $rangeMaps = @($assetJson | ConvertFrom-Json | Where-Object { $_.blockMap } | ForEach-Object { $_.blockMap.name })
 $verifiedManifest = @()
-if ($invalidSignatures.Count -eq 0) {
+$signMode = if ($unsignedFiles.Count) { "sign-unsigned" } else { "sign" }
+[IO.File]::WriteAllText((Join-Path $StageRoot 'update-sign-mode.txt'), $signMode)
+if ($SignUpdateMetadata -or -not $AllowUnsigned -or ($unsignedFiles.Count -eq 0 -and (Test-Path -LiteralPath $MetadataKey))) {
     if (-not (Test-Path -LiteralPath $MetadataKey -PathType Leaf)) { throw "No DPAPI-protected release manifest key." }
     $key = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($MetadataKey), $null, "CurrentUser")
     try {
-        [Convert]::ToBase64String($key) | & node $updateBuilder $desktopStage $stageRelease $version sign | Out-Null
+        [Convert]::ToBase64String($key) | & node $updateBuilder $desktopStage $stageRelease $version $signMode | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not sign update metadata." }
     } finally { [Array]::Clear($key) }
     $verifiedManifest = @("switcher-updates.json")
@@ -259,9 +271,10 @@ $publishedAssets += $checksumPath
             Sha256 = $digest
         }
     })
-    Authenticode = if ($invalidSignatures.Count -eq 0) { "Valid" } else { "NotSigned" }
+    Authenticode = if ($unsignedFiles.Count -eq 0) { "Valid" } elseif ($unsignedFiles.Count -eq $signatureResults.Count) { "NotSigned" } else { "Mixed" }
     SignatureFiles = $signatureResults
-    ReleaseReady = ($invalidSignatures.Count -eq 0)
+    SignedUpdateManifest = ($verifiedManifest.Count -gt 0)
+    ReleaseReady = ($verifiedManifest.Count -gt 0)
     StageRoot = $StageRoot
     Published = $false
 } | ConvertTo-Json -Depth 5
