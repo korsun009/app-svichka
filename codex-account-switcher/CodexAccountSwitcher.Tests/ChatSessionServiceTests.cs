@@ -536,7 +536,7 @@ public sealed class ChatSessionServiceTests
                 if (!supersede) return;
                 service.SaveTransitionSnapshot(snapshot with { OperationId = "next-switch", Chats = [], CapturedAt = DateTimeOffset.UtcNow });
                 SwitchRecovery.Supersede(database, () => true);
-            }, observationWindow: TimeSpan.Zero, observationPollInterval: TimeSpan.FromMilliseconds(1));
+            }, observationWindow: TimeSpan.FromMilliseconds(20), observationPollInterval: TimeSpan.FromMilliseconds(1));
             if (supersede)
             {
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => work);
