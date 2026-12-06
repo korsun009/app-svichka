@@ -34,7 +34,10 @@ switch (args)
         var database = SqliteAppDatabase.CreateDefault();
         if (database.GetSelectedCodexHome() != home)
             throw new InvalidOperationException("Core E2E database points outside the fixture.");
-        var bridge = new DesktopBridgeServer(database, processService: new FixtureCodex(root, home, database),
+        var fixtureCodex = new FixtureCodex(root, home, database);
+        var recovery = Environment.GetEnvironmentVariable("CODEX_SWITCHER_FIXTURE_RECOVERY") == "1"
+            ? fixtureCodex.PrepareChats("Сборка приложения") : null;
+        var bridge = new DesktopBridgeServer(database, processService: fixtureCodex, chatSessions: recovery,
             httpClientFactory: () => new HttpClient(new FixtureUsage(root)));
         await bridge.RunAsync(Console.In, Console.Out, CancellationToken.None);
         break;
@@ -96,6 +99,7 @@ void UpdateRuntime(bool installFixture)
 sealed class FixtureCodex(string root, string home, SqliteAppDatabase database) : ICodexProcessService
 {
     private bool _open = true;
+    public string? GetInstalledDesktopVersion() => "26.1111.2227.9";
 
     public IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses() => _open
         ? [new CodexProcessInfo("Synthetic Codex", 0, null) { HasOpenWindow = true }]
@@ -108,25 +112,27 @@ sealed class FixtureCodex(string root, string home, SqliteAppDatabase database) 
         if (File.Exists(chatTitlePath))
         {
             var title = await File.ReadAllTextAsync(chatTitlePath, cancellationToken);
-            using (var state = new SqliteConnection(new SqliteConnectionStringBuilder
-            {
-                DataSource = Path.Combine(home, "state_5.sqlite"),
-                Pooling = false
-            }.ConnectionString))
-            {
-                state.Open();
-                using var setup = state.CreateCommand();
-                setup.CommandText = """
-                    CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, archived INTEGER, updated_at INTEGER);
-                    INSERT OR REPLACE INTO threads VALUES('fixture-chat', 0, 1);
-                    """;
-                setup.ExecuteNonQuery();
-            }
-            var snapshots = new ChatSessionService(CodexHomeLayout.FromHome(home), new FixtureChatTools(title), database: database);
-            await snapshots.CaptureAsync(cancellationToken);
+            await PrepareChats(title).CaptureAsync(cancellationToken);
         }
         Record("stop");
         _open = false;
+    }
+
+    internal ChatSessionService PrepareChats(string title)
+    {
+        using var state = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(home, "state_5.sqlite"),
+            Pooling = false
+        }.ConnectionString);
+        state.Open();
+        using var setup = state.CreateCommand();
+        setup.CommandText = """
+            CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, archived INTEGER, updated_at INTEGER);
+            INSERT OR REPLACE INTO threads VALUES('fixture-chat', 0, 1);
+            """;
+        setup.ExecuteNonQuery();
+        return new ChatSessionService(CodexHomeLayout.FromHome(home), new FixtureChatTools(title), database: database);
     }
 
     public Task LaunchCodexAsync(CancellationToken cancellationToken)
@@ -190,6 +196,10 @@ sealed class FixtureUsage(string root) : HttpMessageHandler
             "fixture-weekly" => $$$"""
                 {"plan_type":"{{{(updated ? "plus" : "prolite")}}}","rate_limit":{"primary_window":{"used_percent":{{{(updated ? 62 : 39)}}},
                 "limit_window_seconds":604800,"reset_at":1796173200},"secondary_window":null}}
+                """,
+            "fixture-monthly" => """
+                {"plan_type":"free","rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":2592000,
+                "reset_at":1799183460},"secondary_window":null},"rate_limit_reset_credits":{"available_count":1}}
                 """,
             "fixture-dual" => """
                 {"rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_at":1796010000},

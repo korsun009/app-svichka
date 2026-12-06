@@ -123,7 +123,7 @@ export function ProfilesPage({ data, limits, language, runtime, actions, refresh
               aria-label={t('profiles.editNamed', { name: profile.displayName })} title={t('profiles.edit')}
               onClick={() => show({ type: 'edit', profile })}><Settings size={16} /></button>
           </header>
-          {usage && (usage.fiveHour || usage.weekly) && <div className="profile-card__limits">
+          {usage && (usage.fiveHour || usage.weekly || usage.monthly || usage.hasUnrecognizedWindows) && <div className="profile-card__limits">
             {!usage.success && <p className="profile-card__limits-warning"
               title={usage.fetchedAt ? t('limits.fetchedAt', { date: formatDateTime(usage.fetchedAt, language) }) : undefined}>
               <TriangleAlert size={13} />{t('limits.stale')}

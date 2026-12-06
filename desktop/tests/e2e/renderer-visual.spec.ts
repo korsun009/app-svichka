@@ -328,7 +328,7 @@ async function exercise(page: Page, prefix: string) {
   await button(page, 'Импорт профилей').click()
   await capture('20b-import-password')
   await button(page, 'Отмена').click()
-  await section(page, 'Настройки', 'Уведомления Windows')
+  await section(page, 'Настройки', 'Уведомления')
   await capture('20c-windows-notifications')
   await section(page, 'Настройки', 'Обслуживание')
   await expect(page.getByRole('heading', { name: 'Диагностика Codex' })).toBeVisible()

@@ -686,6 +686,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .notification-card--warning { --notice-color: var(--amber); }
 .notification-card--error { --notice-color: var(--red); }
 .notification-card--working { --notice-color: var(--accent); }
+.switch-chat-results { margin: 6px 0 0; padding-left: 16px; max-height: 34vh; overflow: auto; overflow-wrap: anywhere; }
 .notification-card--info { --notice-color: var(--muted); }
 .notification-card > svg { color: var(--notice-color); margin-top: 1px; }
 .notification-copy { animation: notice-change .16s ease-out; flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -19,13 +19,15 @@ const second = 'Рабочий тестовый профиль'
 const config = 'model = "fixture-only"\ncli_auth_credentials_store = "file"\n'
 const session = '{"type":"fixture-only-session"}\n'
 
-type Fixture = { app: ElectronApplication; page: Page; root: string; authPath: string; home: string; launchAgain: () => Promise<void> }
+type Fixture = { app: ElectronApplication; page: Page; root: string; authPath: string; home: string; launchAgain: () => Promise<void>;
+  restart: () => Promise<Page>; feed: Awaited<ReturnType<typeof startTestReleaseFeed>> | null }
 
-const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetFeed: boolean; downloads: string[] }>({
+const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetFeed: boolean; switchRecovery: boolean; downloads: string[] }>({
+  switchRecovery: [false, { option: true }],
   resetFeed: [false, { option: true }],
   releaseFeed: [false, { option: true }],
   downloads: async ({}, use) => { await use([]) },
-  fixture: async ({ releaseFeed, resetFeed, downloads }, use, info) => {
+  fixture: async ({ releaseFeed, resetFeed, switchRecovery, downloads }, use, info) => {
     const backend = process.env.CODEX_SWITCHER_CORE_BACKEND ?? ''
     if (!isAbsolute(backend) || basename(backend) !== 'ProfileCoreBackend.exe') {
       throw new Error('Set CODEX_SWITCHER_CORE_BACKEND to the absolute path to the built ProfileCoreBackend.exe.')
@@ -67,6 +69,7 @@ const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetFeed: bo
         CODEX_SWITCHER_E2E: '1',
         CODEX_SWITCHER_E2E_USER_DATA: path('electron'),
         CODEX_SWITCHER_CORE_ROOT: root,
+        ...(switchRecovery ? { CODEX_SWITCHER_FIXTURE_RECOVERY: '1' } : {}),
         ...(feed ? { CODEX_SWITCHER_E2E_UPDATE_URL: feed.url } : {}),
         CODEX_SWITCHER_BACKEND: backend
     }
@@ -74,7 +77,8 @@ const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetFeed: bo
     const launchAgain = async () => {
       await promisify(execFile)(executablePath, [fixtureMain], { cwd: desktop, env: launchEnv, timeout: 20_000 })
     }
-    const app = await electron.launch({ executablePath, cwd: desktop, args: [fixtureMain], env: launchEnv })
+    const start = () => electron.launch({ executablePath, cwd: desktop, args: [fixtureMain], env: launchEnv })
+    let app = await start()
     const mainOutput: string[] = []
     const capture = (chunk: Buffer) => { mainOutput.push(chunk.toString()) }
     app.process().stdout?.on('data', capture)
@@ -96,7 +100,17 @@ const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetFeed: bo
       await expect(page).toHaveTitle('Svichka')
       await expect(page.getByRole('img', { name: /^Svichka · Версия / })).toBeVisible()
       await expect(page.getByRole('heading', { name: 'Профилей пока нет', exact: true })).toBeVisible()
-      await use({ app, page, root, home, authPath, launchAgain })
+      const restart = async () => {
+        await app.close()
+        app = await start()
+        app.process().stdout?.on('data', capture)
+        app.process().stderr?.on('data', capture)
+        const next = await app.firstWindow()
+        next.on('pageerror', error => errors.push(error.message))
+        await expect(next.getByRole('heading', { name: 'Аккаунты Codex', exact: true })).toBeVisible()
+        return next
+      }
+      await use({ app, page, root, home, authPath, launchAgain, restart, feed })
       expect(errors).toEqual([])
       expect(await readFile(join(home, 'config.toml'), 'utf8')).toBe(config)
       expect(await readFile(join(home, 'sessions', 'synthetic.jsonl'), 'utf8')).toBe(session)
@@ -217,6 +231,45 @@ test('adds profiles, switches accounts, restarts with refreshed credentials, the
   expect(await authHash(authPath)).toBe(hash(refreshedAuth))
 })
 
+test('exports and imports a profile with its icon into an empty profile list', async ({ fixture }) => {
+  const { app, page, root, authPath } = fixture
+  await saveCurrentLogin(page)
+  const liveHash = await authHash(authPath)
+  const archive = join(root, 'test.codexprofiles')
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] })
+  }, archive)
+  const nav = page.getByRole('navigation')
+  const dialog = page.getByRole('dialog')
+  const password = 'roundtrip fixture password'
+  async function storage() {
+    await button(nav, 'Настройки').click()
+    await button(page, 'Хранение').click()
+  }
+  await storage()
+  await button(page, 'Экспорт профилей').click()
+  await dialog.getByRole('checkbox', { name: first }).check()
+  await button(dialog, 'Далее').click()
+  await dialog.getByLabel('Пароль архива').fill(password)
+  await dialog.getByLabel('Повтори пароль').fill(password)
+  await button(dialog, 'Выбрать файл').click()
+  await expect(dialog).toHaveCount(0)
+  await button(nav, 'Аккаунты').click()
+  await cardButton(page, first, `Удалить профиль «${first}»`).click()
+  await button(dialog, 'Удалить').click()
+  await expect(profile(page, first)).toHaveCount(0)
+  await storage()
+  await button(page, 'Импорт профилей').click()
+  await dialog.getByLabel('Пароль архива').fill(password)
+  await button(dialog, 'Выбрать файл').click()
+  await expect(dialog).toHaveCount(0)
+  await button(nav, 'Аккаунты').click()
+  await cardButton(page, first, `Настройки профиля «${first}»`).click()
+  await expect(dialog.getByRole('radio', { name: 'Разработка', exact: true })).toBeChecked()
+  expect(await authHash(authPath)).toBe(liveHash)
+})
+
 test('rejects incomplete sign-in, cancels it, and rolls back a failed switch after replacing auth', async ({ fixture }) => {
   const { page, root, authPath } = fixture
   await saveCurrentLogin(page)
@@ -257,6 +310,22 @@ test('rejects incomplete sign-in, cancels it, and rolls back a failed switch aft
     expect(files).not.toContain('auth.json')
     await expect(page.getByRole('article').filter({ hasText: name }).getByText('Проверена', { exact: true })).toBeVisible()
   }
+})
+
+test('shows the Free monthly window on Accounts and Codex limits', async ({ fixture: { page, authPath } }) => {
+  await writeFile(authPath, JSON.stringify({ tokens: { access_token: 'fixture-only', account_id: 'fixture-monthly' } }))
+  await saveCurrentLogin(page)
+  const nav = page.getByRole('navigation')
+  await button(nav, 'Лимиты Codex').click()
+  await button(page, 'Обновить').click()
+  const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: first }) })
+  await expect(card.getByRole('progressbar', { name: /Ежемесячно/ })).toHaveAttribute('aria-valuenow', '0')
+  await expect(card.getByText('Сбросов в запасе · 1')).toBeVisible()
+  await expect(card.locator('.limit-meter__reset')).toContainText('2027')
+  await expect(card).toHaveAttribute('data-exhausted', 'true')
+  await button(nav, 'Аккаунты').click()
+  await expect(profile(page, first).getByRole('progressbar', { name: /Ежемесячно/ })).toHaveAttribute('aria-valuenow', '0')
+  await expect(profile(page, first)).toHaveAttribute('data-exhausted', 'true')
 })
 
 test('shares refreshed profile limits and keeps the cards aligned at the minimum window size', async ({ fixture }, info) => {
@@ -345,6 +414,37 @@ test('shows protected chat states in logs and refreshes the snapshot after resta
   await button(nav, 'Настройки').click()
   await button(page, 'Чаты').click()
   await expect(summary).toHaveCount(0)
+})
+
+test.describe('chat recovery in an isolated Codex', () => {
+  test.use({ switchRecovery: true })
+  test('shows the recovered chat in switch results and saves the notice duration', async ({ fixture }, info) => {
+    const { page } = fixture
+    await saveCurrentLogin(page)
+    const nav = page.getByRole('navigation')
+    await button(nav, 'Настройки').click()
+    await button(page, 'Уведомления').click()
+    const duration = page.getByRole('spinbutton', { name: 'Срок показа, с' })
+    await expect(duration).toHaveValue('20')
+    await duration.fill('12')
+    await button(page, 'Сохранить').click()
+    await expect(button(page, 'Сохранить')).toBeDisabled({ timeout: 15_000 })
+    await button(page, 'Чаты').click()
+    const resume = page.getByRole('switch', { name: 'Продолжать активные чаты после переключения' })
+    await resume.click()
+    await expect(resume).toBeChecked({ timeout: 15_000 })
+    await button(nav, 'Аккаунты').click()
+    await cardButton(page, first, 'Перезапустить').click()
+    await page.getByRole('button', { name: 'Результаты по чатам' }).click()
+    const result = page.locator('.switch-chat-results')
+    await expect(result).toContainText('Сборка приложения')
+    await expect(result).toContainText('Продолжился сам')
+    await page.screenshot({path: info.outputPath('main-chat-result.png')})
+    const restarted = await fixture.restart()
+    await button(restarted.getByRole('navigation'), 'Настройки').click()
+    await button(restarted, 'Уведомления').click()
+    await expect(restarted.getByRole('spinbutton', { name: 'Срок показа, с' })).toHaveValue('12')
+  })
 })
 
 function profile(page: Page, displayName: string) {
@@ -489,7 +589,7 @@ test.describe('update from the normal app route', () => {
 
 test.describe('reset announcements through the limits page', () => {
   test.use({ releaseFeed: true, resetFeed: true })
-  test('archives a reported event only on explicit action and displays the saved history', async ({ fixture: { page } }) => {
+  test('withdraws archived and active events across revisions and restart', async ({ fixture: { page, restart, feed } }) => {
     await button(page.getByRole('navigation'), 'Лимиты Codex').click()
     await button(page, 'Сбросы').click()
     const card = page.getByRole('article').filter({ has: page.getByRole('link', { name: 'Источник' }), hasText: 'Синтетический сброс' })
@@ -502,6 +602,22 @@ test.describe('reset announcements through the limits page', () => {
     await button(page, 'История').click()
     await expect(card.getByText(/Перенесено вручную/)).toBeVisible()
     await expect(card.getByRole('button')).toHaveCount(0)
+    await expect.poll(() => feed!.resetStatus(), { timeout: 15_000 }).toBe(304)
+    feed!.serveResets(4, 404)
+    await expect.poll(() => feed!.resetStatus(), { timeout: 15_000 }).toBe(404)
+    await expect(card).toBeVisible()
+    feed!.serveResets(4)
+    await expect(card).toHaveCount(0, { timeout: 20_000 })
+    await button(page, 'Актуальное').click()
+    await expect(card).toBeVisible()
+    feed!.serveResets(5)
+    await expect(card).toHaveCount(0, { timeout: 20_000 })
+    const reopened = await restart()
+    await button(reopened.getByRole('navigation'), 'Лимиты Codex').click()
+    await button(reopened, 'Сбросы').click()
+    await expect(reopened.getByText('Актуальных объявлений пока нет')).toBeVisible()
+    await button(reopened, 'История').click()
+    await expect(reopened.getByText('История сбросов пока пуста')).toBeVisible()
   })
 })
 
@@ -518,14 +634,19 @@ async function startTestReleaseFeed(root: string, downloads: string[], resetFeed
     artifacts: [{ kind: 'portable', arch: 'x64', name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }] }))
   const envelope = { schema: 1, keyId: 'local-test', payload: manifest.toString('base64'),
     signature: sign(null, manifest, keys.privateKey).toString('base64') }
+  let revision = 3, resetResponse = 200, lastResetStatus = 0
   const server = createServer((request, response) => {
     if (request.url?.endsWith('/releases/latest')) { response.end(JSON.stringify(release)); return }
     if (request.url?.endsWith('/switcher-updates.json')) { response.end(JSON.stringify(envelope)); return }
     if (request.url?.endsWith('/codex-reset-announcements.json')) {
+      const etag = '"fixture-' + revision + '"'
+      lastResetStatus = resetResponse !== 200 ? resetResponse : request.headers['if-none-match'] === etag ? 304 : 200
+      response.setHeader('ETag', etag)
+      if (lastResetStatus !== 200) { response.writeHead(lastResetStatus).end(); return }
       const blocks = [{ text: 'Синтетический сброс. ' }, { text: 'Источник', href: 'https://example.com/reset' }]
-      const announcements = resetFeed ? [{ id: 'synthetic', scheduledUtc: '2026-04-04', kind: 'banked',
-        probability: 'high', execution: 'reported', placement: 'history', messages: { ru: blocks, en: blocks, zh: blocks } }] : []
-      response.end(JSON.stringify({ schemaVersion: 1, revision: 3, announcements })); return
+      const announcements = resetFeed && revision < 5 ? [{ id: revision === 3 ? 'synthetic' : 'active', scheduledUtc: '2026-04-04', kind: 'banked',
+        probability: 'high', execution: 'reported', placement: revision === 3 ? 'history' : 'current', messages: { ru: blocks, en: blocks, zh: blocks } }] : []
+      response.end(JSON.stringify({ schemaVersion: 1, revision, announcements })); return
     }
     if (request.url?.endsWith('/codex-compatibility.json')) {
       response.end(JSON.stringify({ schemaVersion: 1, revision: 1, versions: [] })); return
@@ -542,6 +663,8 @@ async function startTestReleaseFeed(root: string, downloads: string[], resetFeed
   })
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('No fixture feed port')
-  return { url: `http://127.0.0.1:${address.port}/`,
+  return { serveResets(next: number, status = 200) { revision = next; resetResponse = status },
+    resetStatus: () => lastResetStatus,
+    url: `http://127.0.0.1:${address.port}/`,
     close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) }
 }

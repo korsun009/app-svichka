@@ -84,6 +84,97 @@ public sealed class ResetAnnouncementTests : IDisposable
         Assert.Single(db.GetResetBoard(_home + "-another").Current);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FullSnapshotRemovesRevokedObservationsAndArchivesAcrossHomes(bool upgradeFromFour)
+    {
+        var db = Database();
+        var a = Event() with { Id = "a" };
+        var b = Event() with { Id = "b" };
+        var c = Event(placement: "history") with { Id = "c" };
+        // Seed the accepted snapshot using the 4.0 Settings format.
+        db.SetSetting("codex.resetFeed.v1", Feed(2, a, b, c));
+        string[] homes = [_home, _home + "-other"];
+        foreach (var home in homes)
+            db.ReconcileResetSamples(home, [new("profile", "Fixture", true, null, Quota(Start, 42))], Start);
+        Assert.True(db.ForceArchiveReset(_home, "c"));
+        Assert.Single(db.GetResetBoard(_home).History);
+        Assert.False(db.ImportResetFeed(Feed(2)));
+        Assert.False(db.ImportResetFeed(Feed(1)));
+        Assert.ThrowsAny<Exception>(() => db.ImportResetFeed("{"));
+        Assert.Equal(3, db.GetResetBoard(homes[1]).Current.Length);
+        if (upgradeFromFour)
+        {
+            db.SetSetting("codex.resetFeed.v1", Feed(3, b));
+            db = Database(); // No later feed or network access on startup.
+        }
+        else Assert.True(db.ImportResetFeed(Feed(3, b)));
+        foreach (var home in homes)
+        {
+            var board = db.GetResetBoard(home);
+            Assert.Empty(board.History);
+            var active = Assert.Single(board.Current);
+            Assert.Equal("b", active.Announcement.Id);
+            Assert.Single(active.Accounts);
+        }
+        foreach (var home in homes)
+        {
+            var raw = db.GetSetting("codex.resetLedger.v1:" + Path.GetFullPath(home).ToUpperInvariant());
+            using var ledger = JsonDocument.Parse(raw!);
+            Assert.Equal("b", Assert.Single(ledger.RootElement.EnumerateObject()).Name);
+        }
+        Assert.True(db.ImportResetFeed(Feed(4, a, b, c)));
+        foreach (var home in homes)
+            Assert.All(db.GetResetBoard(home).Current.Where(row => row.Announcement.Id != "b"),
+                row => Assert.Empty(row.Accounts));
+        Assert.True(db.ImportResetFeed(Feed(5)));
+        foreach (var home in homes) Assert.Empty(Database().GetResetBoard(home).Current);
+    }
+
+    [Fact]
+    public void BundledEmptyCatalogAloneCannotDeleteLegacyRecords()
+    {
+        var db = Database();
+        var key = "codex.resetLedger.v1:" + Path.GetFullPath(_home).ToUpperInvariant();
+        var raw = JsonSerializer.Serialize(new Dictionary<string, ResetRecord> { ["demo"] = new(Event(), []) }, ResetFeed.Json);
+        db.SetSetting(key, raw);
+        Assert.Equal(raw, Database().GetSetting(key));
+        db.SetSetting("codex.unrelated", raw);
+        db.ImportResetFeed(Feed(2));
+        Assert.Equal("{}", db.GetSetting(key));
+        Assert.Equal(raw, db.GetSetting("codex.unrelated"));
+    }
+
+    [Fact]
+    public async Task ReconciliationCannotRestoreAnEventRevokedByAConcurrentImport()
+    {
+        var db = Database();
+        db.ImportResetFeed(Feed(2, Event()));
+        using var start = new ManualResetEventSlim(false);
+        var poll = Task.Run(() =>
+        {
+            start.Wait();
+            for (var i = 0; i < 10; i++) db.ReconcileResetSamples(_home, [], Start);
+        });
+        var revoke = Task.Run(() => { start.Wait(); db.ImportResetFeed(Feed(3)); });
+        start.Set();
+        await Task.WhenAll(poll, revoke);
+        Assert.Empty(Database().GetResetBoard(_home).Current);
+    }
+
+    [Fact]
+    public void FailedCleanupLeavesEntirePreviousRevisionIntact()
+    {
+        var db = Database();
+        db.ImportResetFeed(Feed(2, Event(placement: "history")));
+        db.ForceArchiveReset(_home, "demo");
+        db.SetSetting("codex.resetLedger.v1:broken", "{");
+        Assert.Throws<JsonException>(() => db.ImportResetFeed(Feed(3)));
+        Assert.Single(db.GetResetBoard(_home).History);
+        Assert.Equal(2, ResetFeed.Parse(db.GetSetting("codex.resetFeed.v1")!).Revision);
+    }
+
     [Fact]
     public void CannotAutoArchiveForZeroEligibleOrMistakeAnOrdinaryRecoveryForAReset()
     {

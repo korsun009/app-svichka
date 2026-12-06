@@ -56,7 +56,6 @@ async function readUpdateText(request: UpdateRequest, url: string, limit: number
   return new TextDecoder('utf-8', { fatal: true }).decode(await readBounded(response, limit))
 }
 
-export const readResetCatalog = (request: UpdateRequest) => readUpdateText(request, resetAnnouncementsUrl, 65_536)
 export const readCompatibilityCatalog = (request: UpdateRequest) => readUpdateText(request, compatibilityUrl, 65_536)
 
 export async function discoverRelease(request: UpdateRequest, target: InstallationTarget, current: string,

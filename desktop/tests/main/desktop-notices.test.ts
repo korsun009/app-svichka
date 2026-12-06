@@ -6,12 +6,14 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import type { WebContents } from 'electron'
 const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>())
-const windows = vi.hoisted(() => [] as { html: string; destroyed: boolean; webContents: EventEmitter }[])
+const windows = vi.hoisted(() => [] as { html: string; destroyed: boolean; webContents: EventEmitter; bounds?: {height: number; width: number} }[])
 vi.mock('electron', () => ({
   BrowserWindow: class {
     html = ''
     destroyed = false
-    webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} })
+    bounds?: {height: number; width: number}
+    webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, executeJavaScriptInIsolatedWorld: async () => 137 })
+    setBounds(bounds: {height: number; width: number}) { this.bounds = bounds }
     constructor() {
       windows.push(this)
     }
@@ -42,7 +44,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function fixture(main: () => WebContents | undefined = () => undefined) {
+function fixture(main: () => WebContents | undefined = () => undefined, seconds = 20) {
   vi.useFakeTimers()
   const dir = mkdtempSync(join(tmpdir(), 'svichka-notice-test-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -64,11 +66,27 @@ function fixture(main: () => WebContents | undefined = () => undefined) {
     backend as unknown as BackendClient,
     updates as unknown as UpdateManager,
     async () => {},
-    true
+    true,
+    () => seconds
   )
   cleanups.push(controller.stop)
   return { backend, updates, publish: () => publish(), controller }
 }
+it('shows one persistent GitHub outage window through retries and clears it on recovery', async () => {
+  const { updates, publish } = fixture()
+  const state = { announcement: '', notes: '', githubUnavailable: true }
+  updates.get.mockReturnValue(state)
+  publish()
+  publish()
+  await vi.advanceTimersByTimeAsync(61_000)
+  expect(windows).toHaveLength(1)
+  expect(windows[0].html).toContain('GitHub is temporarily unavailable.')
+  expect(windows[0].destroyed).toBe(false)
+  updates.get.mockReturnValue({ ...state, githubUnavailable: false } as typeof state)
+  publish()
+  expect(windows[0].destroyed).toBe(true)
+})
+
 it('keeps retry available when a desktop update cannot start', async () => {
   const { publish, updates } = fixture()
   publish()
@@ -129,17 +147,82 @@ it('respects disabled switch alerts when a tray request fails before receiving a
   controller.switchFailed('Office')
   expect(windows).toHaveLength(0)
 })
+
+it('fits switch results to content, disambiguates chats and keeps expiry while expanding details', async () => {
+  const { backend, controller } = fixture(undefined, 5)
+  await vi.advanceTimersByTimeAsync(0)
+  backend.invoke.mockResolvedValueOnce({ ok: true, data: { phase: 'incomplete', warning: 'continuationIncomplete',
+    chats: [{ id: 'one-abc', title: '<Build>', state: 'sent' }, { id: 'two-abc', title: '<Build>', state: 'unavailable' }] } })
+  await controller.watchSwitch('chat-switch', 'Home', 'profiles.switched')
+  await vi.advanceTimersByTimeAsync(0)
+  const popup = windows[0]
+  expect(popup.bounds).toMatchObject({width: 300, height: 137})
+  expect(popup.html).toContain('notice.invalid/details')
+  expect(popup.html).not.toContain('two-abc')
+  await vi.advanceTimersByTimeAsync(3000)
+  popup.webContents.emit('will-navigate', { preventDefault() {} }, 'https://notice.invalid/details')
+  expect(popup.html).toContain('&lt;Build&gt;')
+  expect(popup.html).toContain('two-abc')
+  expect(popup.html).toContain('Codex was unreachable')
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(popup.destroyed).toBe(true)
+})
+
+it('keeps the original deadlines of two switch results while the second is queued', async () => {
+  const { backend, controller } = fixture(undefined, 5)
+  await vi.advanceTimersByTimeAsync(0)
+  backend.invoke.mockResolvedValue({ ok: true, data: { phase: 'complete' } })
+  await controller.watchSwitch('first', 'Office', 'profiles.switched')
+  await vi.advanceTimersByTimeAsync(3000)
+  await controller.watchSwitch('second', 'Home', 'profiles.switched')
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(windows[0].destroyed).toBe(true)
+  expect(windows[1].html).toContain('Home')
+  await vi.advanceTimersByTimeAsync(2999)
+  expect(windows[1].destroyed).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(windows[1].destroyed).toBe(true)
+})
+
+it('releases the tray while detached observation continues updating its own window', async () => {
+  const { backend, controller } = fixture()
+  await vi.advanceTimersByTimeAsync(0)
+  backend.invoke
+    .mockResolvedValueOnce({ok: true, data: { phase: 'observing', chats: [{id:'chat', title:'Build', state:'pending'}] }})
+    .mockResolvedValueOnce({ok: true, data: { phase: 'complete', chats: [{id:'chat', title:'Build', state:'alreadyStarted'}] }})
+  await controller.watchSwitch('original', 'Work', 'profiles.switched')
+  expect(windows[0].html).toContain('Need verification: 1')
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(windows[0].html).toContain('Resumed on their own: 1')
+  expect(windows[0].html).not.toContain('Need verification')
+})
+it('drops visible and queued resets and refuses a revoked destination between polls', async () => {
+  const frame = {}
+  const sender = { mainFrame: frame, send: vi.fn() } as unknown as WebContents
+  const { backend } = fixture(() => sender)
+  await vi.advanceTimersByTimeAsync(0)
+  backend.invoke.mockResolvedValueOnce({ ok: true, data: { current: ['a', 'b'].map(id =>
+    ({ announcement: { id, messages: { en: [{ text: id }] } } })) } })
+  await vi.advanceTimersByTimeAsync(30000)
+  windows[0].webContents.emit('will-navigate', { preventDefault() {} }, 'https://notice.invalid/open')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(sender.send).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(windows.every(window => window.destroyed)).toBe(true)
+  expect(await handlers.get('notices:take-reset')!({ sender, senderFrame: frame })).toBeNull()
+})
+
 it('retains a reset clicked before the renderer subscribed and only releases it to the main frame', async () => {
   const frame = {}
   const sender = { mainFrame: frame, send: vi.fn() } as unknown as WebContents
   const { backend } = fixture(() => sender)
   await vi.advanceTimersByTimeAsync(0)
-  backend.invoke.mockResolvedValueOnce({ ok: true, data: { current: [{ announcement: { id: 'later', messages: { en: [] } } }] } })
+  backend.invoke.mockResolvedValue({ ok: true, data: { current: [{ announcement: { id: 'later', messages: { en: [] } } }] } })
   await vi.advanceTimersByTimeAsync(30000)
   windows[0].webContents.emit('will-navigate', { preventDefault() {} }, 'https://notice.invalid/open')
   await vi.advanceTimersByTimeAsync(0)
   const take = handlers.get('notices:take-reset')!
   expect(() => take({ sender, senderFrame: {} })).toThrow()
-  expect(take({ sender, senderFrame: frame })).toBe('later')
-  expect(take({ sender, senderFrame: frame })).toBeNull()
+  expect(await take({ sender, senderFrame: frame })).toBe('later')
+  expect(await take({ sender, senderFrame: frame })).toBeNull()
 })

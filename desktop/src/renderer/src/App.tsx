@@ -41,7 +41,7 @@ export default function App() {
   const language = data?.settings.language ?? 'ru'
   const theme = data?.settings.theme ?? 'system'
   const t = useMemo(() => createTranslator(language), [language])
-  const notifications = useNotifications()
+  const notifications = useNotifications(data?.settings.notificationSeconds)
   const [resetTarget,setResetTarget] = useState<string|null>(null)
   useEffect(()=>window.codexSwitcher.desktopNotices?.onOpenReset(id=>{setPage('limits');setResetTarget(id)}),[])
   useEffect(()=>{if(page==='limits'&&data&&resetTarget){

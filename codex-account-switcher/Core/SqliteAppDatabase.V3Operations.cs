@@ -270,7 +270,8 @@ public sealed partial class SqliteAppDatabase
             command.Parameters.AddWithValue("$name", name);
             command.Parameters.AddWithValue("$credential", credentialVersion);
             if (command.ExecuteScalar() is string raw && JsonSerializer.Deserialize<CodexUsageResult>(raw) is { } old)
-                data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, FetchedAt = old.FetchedAt, PlanName = old.PlanName,
+                data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, Monthly = old.Monthly,
+                    HasUnrecognizedWindows = old.HasUnrecognizedWindows, FetchedAt = old.FetchedAt, PlanName = old.PlanName,
                     Banked = old.Banked, AccountFingerprint = old.AccountFingerprint };
             command.Parameters.Clear();
         }

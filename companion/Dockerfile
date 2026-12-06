@@ -1,6 +1,6 @@
 FROM python:3.13-slim
 LABEL org.opencontainers.image.title="Svichka companion" \
-      org.opencontainers.image.version="4.0.0" \
+      org.opencontainers.image.version="4.1.0" \
       org.opencontainers.image.authors="korsyn.<div>" \
       org.opencontainers.image.licenses="MIT"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

@@ -6,9 +6,12 @@ namespace CodexAccountSwitcher.Core;
 public sealed partial class SqliteAppDatabase
 {
     private const string ResetFeedKey = "codex.resetFeed.v1";
-    private static string ResetLedgerKey(string home) => "codex.resetLedger.v1:" + NormalizeHome(home).ToUpperInvariant();
+    private const string ResetLedgerPrefix = "codex.resetLedger.v1:";
+    private const string ResetArchivePrefix = "codex.resetArchive.v1:";
+    private const string ResetCleanupKey = "codex.resetSnapshotCleaned.v1";
+    private static string ResetLedgerKey(string home) => ResetLedgerPrefix + NormalizeHome(home).ToUpperInvariant();
 
-    private static string ArchivePrefix(string home) => "codex.resetArchive.v1:" +
+    private static string ArchivePrefix(string home) => ResetArchivePrefix +
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(NormalizeHome(home).ToUpperInvariant()))) + ":";
 
     private static List<string> ReadArchive(SqliteCommand cmd, string home, bool idsOnly)
@@ -46,6 +49,57 @@ public sealed partial class SqliteAppDatabase
     private static ResetFeed ReadResetFeed(SqliteCommand cmd) =>
         ReadResetValue(cmd, ResetFeedKey) is { } raw ? ResetFeed.Parse(raw) : ResetFeed.Bundled.Value;
 
+    private void CleanUpLegacyResetSnapshot()
+    {
+        if (GetSetting(ResetCleanupKey) != null || GetSetting(ResetFeedKey) == null) return;
+        using var db = OpenConnection();
+        using var transaction = db.BeginTransaction(deferred: false);
+        using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
+        if (ReadResetValue(cmd, ResetCleanupKey) != null || ReadResetValue(cmd, ResetFeedKey) is not { } raw) return;
+        try
+        {
+            PruneResetRecords(cmd, ResetFeed.Parse(raw));
+            transaction.Commit();
+        }
+        // An invalid legacy record cannot authorize a partial cleanup or prevent the worker from starting.
+        catch (Exception ex) when (ex is JsonException or InvalidDataException) { }
+    }
+
+    private static void PruneResetRecords(SqliteCommand cmd, ResetFeed feed)
+    {
+        var ids = feed.Announcements.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+        cmd.Parameters.Clear();
+        cmd.CommandText = "SELECT Key FROM Settings WHERE Key GLOB $ledgers OR Key GLOB $archives";
+        cmd.Parameters.AddWithValue("$ledgers", ResetLedgerPrefix + "*");
+        cmd.Parameters.AddWithValue("$archives", ResetArchivePrefix + "*");
+        var keys = new List<string>();
+        using (var reader = cmd.ExecuteReader())
+            while (reader.Read()) keys.Add(reader.GetString(0));
+
+        foreach (var key in keys)
+        {
+            if (key.StartsWith(ResetLedgerPrefix, StringComparison.Ordinal))
+            {
+                var entries = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(ReadResetValue(cmd, key)!)
+                    ?? throw new InvalidDataException("Invalid reset ledger.");
+                var removed = entries.Keys.Where(id => !ids.Contains(id)).ToArray();
+                if (removed.Length == 0) continue;
+                foreach (var id in removed) entries.Remove(id);
+                WriteResetValue(cmd, key, JsonSerializer.Serialize(entries));
+                continue;
+            }
+
+            var separator = key.IndexOf(':', ResetArchivePrefix.Length);
+            if (separator != ResetArchivePrefix.Length + 64 || ids.Contains(key[(separator + 1)..])) continue;
+            cmd.Parameters.Clear();
+            cmd.CommandText = "DELETE FROM Settings WHERE Key=$key";
+            cmd.Parameters.AddWithValue("$key", key);
+            cmd.ExecuteNonQuery();
+        }
+        WriteResetValue(cmd, ResetCleanupKey, "1");
+    }
+
     internal bool ImportResetFeed(string raw)
     {
         var next = ResetFeed.Parse(raw);
@@ -54,6 +108,7 @@ public sealed partial class SqliteAppDatabase
         using var cmd = db.CreateCommand();
         cmd.Transaction = transaction;
         if (next.Revision <= ReadResetFeed(cmd).Revision) return false;
+        PruneResetRecords(cmd, next);
         WriteResetValue(cmd, ResetFeedKey, raw);
         transaction.Commit();
         return true;

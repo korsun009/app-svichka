@@ -22,6 +22,7 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
         Initialize();
         SeedCompatibility();
+        CleanUpLegacyResetSnapshot();
     }
 
     public string? GetSetting(string key)

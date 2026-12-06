@@ -152,6 +152,14 @@
     }
   },
   {
+    "id": "settings.notification-seconds",
+    "group": "settings",
+    "command": "setNotificationSeconds",
+    "route": "settings/notification-seconds",
+    "write": true,
+    "args": { "seconds": "seconds" }
+  },
+  {
     "id": "settings.zone",
     "group": "settings",
     "command": "setTimeZone",

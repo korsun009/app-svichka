@@ -53,7 +53,7 @@ export function LimitsPage({ profiles, limits, query, t, language, actions, onAr
     </div> : null}
     {limits.length > 0 && <div className="limit-grid">{limits.map(item => {
       const profile = byName.get(item.name)
-      const hasWindows = Boolean(item.fiveHour || item.weekly)
+      const hasWindows = Boolean(item.fiveHour || item.weekly || item.monthly || item.hasUnrecognizedWindows)
       const cached = hasWindows || Boolean(item.fetchedAt)
       const waiting = !item.success && !cached && !item.fetchedAt && !item.error
       return <article className="limit-card" data-exhausted={exhausted(item)} key={item.name}>

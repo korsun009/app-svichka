@@ -49,7 +49,7 @@ public sealed partial class DesktopBridgeServer
         "deleteRemoteConnection",
         "updateProfile", "createProfileFromCurrentLogin", "beginProfileLogin", "finishProfileLogin", "cancelProfileLogin",
         "getRuntime", "deleteBackup", "listLogs", "exportLogs",
-        "importResetAnnouncements", "getResetAnnouncements", "archiveResetAnnouncement", "openResetSource", "setTimeZone",
+        "importResetAnnouncements", "getResetAnnouncements", "archiveResetAnnouncement", "openResetSource", "setTimeZone", "setNotificationSeconds",
         "importCodexCompatibility", "getDismissedRelease", "dismissRelease", "getReleaseOffer", "saveReleaseOffer",
         "setRealtimeChats", "setRetention", "getApiStatus", "listApiKeys", "createApiKey", "deleteApiKey",
         "getDesktopState", "setWindowBehavior", "prepareDesktopShutdown", "getWorkerConfiguration"
@@ -59,6 +59,7 @@ public sealed partial class DesktopBridgeServer
     private readonly Action<string>? _backupCreated;
     private readonly IFileSystem _fileSystem;
     private readonly ICodexProcessService _processService;
+    private readonly IChatSessionService? _chatSessions;
     private readonly Func<HttpClient> _httpClientFactory;
 
     public DesktopBridgeServer(
@@ -66,9 +67,11 @@ public sealed partial class DesktopBridgeServer
         IFileSystem? fileSystem = null,
         ICodexProcessService? processService = null,
         Func<HttpClient>? httpClientFactory = null,
-        Action<string>? backupCreated = null)
+        Action<string>? backupCreated = null,
+        IChatSessionService? chatSessions = null)
     {
         _database = database;
+        _chatSessions = chatSessions;
         _backupCreated = backupCreated;
         _fileSystem = fileSystem ?? new RealFileSystem();
         _processService = processService ?? new WindowsCodexProcessService(database);
@@ -177,6 +180,11 @@ public sealed partial class DesktopBridgeServer
             case "archiveResetAnnouncement": return new { archived = _database.ForceArchiveReset(ResolveLayout()?.CodexHome ?? _database.DataDirectory,
                 RequiredString(payload, "id")) };
             case "openResetSource": return OpenResetSource(payload);
+            case "setNotificationSeconds":
+                var seconds = RequiredInteger(payload, "seconds");
+                if (seconds is < 1 or > 600) throw new ArgumentException("notifications.invalidDuration");
+                _database.SetSetting("notificationSeconds", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return new { notificationSeconds = seconds };
             case "setTimeZone":
                 var timeZone = RequiredString(payload, "timeZone");
                 if (timeZone != "system" && (timeZone.Length > 128 || timeZone != "UTC" &&
@@ -304,7 +312,7 @@ public sealed partial class DesktopBridgeServer
             throw new InvalidOperationException("Codex Home не найден. Выберите папку в настройках.");
         }
 
-        var switcher = new AccountSwitcherService(layout, _fileSystem, _processService, _database);
+        var switcher = new AccountSwitcherService(layout, _fileSystem, _processService, _database, chatSessions: _chatSessions);
         if (command is "exportProfiles" or "importProfiles")
         {
             try
@@ -450,6 +458,7 @@ public sealed partial class DesktopBridgeServer
             language = language is "en" or "zh" ? language : "ru",
             theme = theme is "dark" or "light" ? theme : "system",
             timeZone = _database.GetSetting("timeZone") ?? "system",
+            notificationSeconds = ReadNotificationSeconds(),
             windowBehavior = ReadWindowBehavior(),
             continueActiveChats = _database.GetSetting("continueActiveChats") == "true",
             realtimeChats = _database.GetSetting("realtimeChats") != "false",

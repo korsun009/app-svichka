@@ -1,6 +1,6 @@
 {
   "name": "svichka",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Secure Windows account switcher for Codex",
   "main": "out/main/index.js",
   "license": "MIT",

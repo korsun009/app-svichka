@@ -32,6 +32,7 @@ internal sealed record ApiAction(string Id, string Group, string Command, string
                 "language" => text is "ru" or "en" or "zh",
                 "zone" => text is { Length: > 0 and <= 128 } && !text.Any(char.IsControl),
                 "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+                "seconds" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var seconds) && seconds is >= 1 and <= 600,
                 _ => false
             };
             if (!valid) throw new InvalidDataException();
@@ -79,10 +80,10 @@ internal static class ApiCatalog
         var data = JsonSerializer.SerializeToElement(response.Data, Json);
         return action.Id switch
         {
-            "settings.read" => Pick(data, "language","theme","timeZone","continueActiveChats","realtimeChats","backupDays","pruneManualBackups","logDays"),
+            "settings.read" => Pick(data, "language","theme","timeZone","notificationSeconds","continueActiveChats","realtimeChats","backupDays","pruneManualBackups","logDays"),
             "runtime.status" => Pick(data, "state","version","verified","observedAt"),
             "profiles.list" => Rows(data, "name","displayName","active","credentialStatus","icon"),
-            "limits.list" => Rows(data, "name","displayName","success","fiveHour","weekly","fetchedAt","planName","banked"),
+            "limits.list" => Rows(data, "name","displayName","success","fiveHour","weekly","monthly","hasUnrecognizedWindows","fetchedAt","planName","banked"),
             "limits.resets" when response.Data is ResetBoard => Pick(data, "current","history"),
             "backups.list" => Rows(data, "id","createdAt","verified","kind"),
             "logs.list" => Rows(data, "at","event","result"),

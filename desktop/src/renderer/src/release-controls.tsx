@@ -45,6 +45,13 @@ export function useReleaseControls({ put, dismiss, notify }: ReturnType<typeof u
     } finally { setBusy(false) }
   }, [notify, t])
 
+  const unavailable = Boolean(state?.githubUnavailable)
+  useEffect(() => {
+    const key = 'github:unavailable'
+    if (unavailable) put(key, { message: t('v4.githubOffline') + ' ' + t('v4.githubRetry'), tone: 'warning', pinned: true })
+    else dismiss(key)
+  }, [unavailable, put, dismiss, t])
+
   const version = state?.announcement
   useEffect(() => {
     if (!version) {

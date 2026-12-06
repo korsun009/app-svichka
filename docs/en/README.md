@@ -4,20 +4,20 @@
 
 [Main README](../../README.md) | [Русский](../ru/README.md) | [中文](../zh/README.md)
 
-Svichka is an open-source Windows app for switching multiple OpenAI Codex accounts, viewing 5-hour and weekly limits, and connecting scoped API clients. Saved profiles share the local project and chat sidebar on this computer.
+Svichka is an open-source Windows app for switching multiple OpenAI Codex accounts, viewing 5-hour, weekly, and monthly limits, and connecting scoped API clients. Saved profiles share the local project and chat sidebar on this computer.
 
 Developed by **`korsyn.<div>`** under the [MIT license](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-Version 4.0.0 is being prepared for signing. [Changes in 4.0.0](../RELEASE_NOTES_4.0.0.md).
+Svichka 4.1.0 is in development on this branch. [Changes in 4.1.0](../RELEASE_NOTES_4.1.0.md).
 
-## Download 3.2.0
+## 4.1.0 Windows packages
 
 Get the release from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-x64-Setup.exe` | `Svichka-3.2.0-x64-Setup.msi` | `Svichka-3.2.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-ia32-Setup.exe` | `Svichka-3.2.0-ia32-Setup.msi` | `Svichka-3.2.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-x64-Setup.exe` | `Svichka-4.1.0-x64-Setup.msi` | `Svichka-4.1.0-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-ia32-Setup.exe` | `Svichka-4.1.0-ia32-Setup.msi` | `Svichka-4.1.0-ia32-Portable.zip` |
 
 `ia32` means 32-bit x86 Windows. Builds are self-contained. macOS, Linux, Windows 8, and Windows 8.1 are unsupported.
 
@@ -28,7 +28,7 @@ Get the release from [GitHub Releases](https://github.com/korsun009/app-svichka/
 - GUI profile creation, removal, and switching.
 - DPAPI CurrentUser encryption for saved sign-ins and backups.
 - `auth.json` validation, backup, and rollback.
-- 5-hour and weekly Codex usage limits without token output.
+- 5-hour, weekly, and monthly Codex usage limits without token output.
 - Background monitoring from the Windows tray and exportable diagnostic logs.
 - Russian, English, and Chinese UI plus four themes.
 - Scoped PC API and outbound connections to a self-hosted Linux companion.
@@ -41,7 +41,7 @@ For upgrades from 2.3.1 or 2.3.2, follow the [3.1 upgrade instructions](../UPDAT
 
 ## Security
 
-Switching a saved sign-in carries local projects, chat assignments, pins and sections into the destination sidebar. Cloud items stay with their account. Saved sign-ins are encrypted as `auth.dpapi` with Windows DPAPI for the current Windows user. They are intentionally not portable to another PC or Windows user. A synchronized profile name can appear elsewhere, but its encrypted credentials cannot be decrypted there and must be recorded again.
+Switching a saved sign-in carries local projects, chat assignments, pins and sections into the destination sidebar. Cloud items stay with their account. Saved sign-ins are encrypted as `auth.dpapi` with Windows DPAPI for the current Windows user. They are intentionally not portable to another PC or Windows user. A synchronized profile name can appear elsewhere, but its encrypted credentials cannot be decrypted there directly. Use the password-protected export to transfer them.
 
 Codex sign-ins stay outside the API. SQLite stores only a hash for each local API key and a Windows DPAPI-encrypted credential for each companion connection. The app does not bypass OpenAI limits, subscriptions, or access controls.
 
@@ -51,12 +51,8 @@ See [API and Linux companion setup](../LOCAL_API.md).
 
 Community translations are welcome through a fork and pull request. Edit [`desktop/src/renderer/src/locales`](../../desktop/src/renderer/src/locales), preserve the key tree and `{{placeholders}}`, validate, and open a PR. See [TRANSLATIONS.md](../TRANSLATIONS.md).
 
-Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v3.2.0 release notes](../RELEASE_NOTES_3.2.0.md).
+Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v4.1.0 release notes](../RELEASE_NOTES_4.1.0.md).
 
 ## Encrypted profile transfer
 
 In Settings, choose **Export profiles**, select saved accounts, then enter and confirm a password. Move the `.codexprofiles` file to the other computer and choose **Import profiles** there. Imports add profiles without replacing existing accounts or changing the current Codex login. Keep the password separately; it cannot be recovered. Chats, projects and remote-control settings are not included.
-
-## Encrypted profile transfer
-
-Export selected saved accounts from Settings into a password-protected `.codexprofiles` file, then import it on another computer. Existing profiles and the current login remain intact. Keep the password separately; it cannot be recovered. Chats, projects and remote-control settings are not included.

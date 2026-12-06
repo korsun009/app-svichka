@@ -40,9 +40,20 @@ export function useResetNotices(
             ),
             action: {
               label: t('v4.open'),
-              run: () => {
-                seen()
-                open(a.id)
+              run: async () => {
+                try {
+                  const result = await window.codexSwitcher.invoke<ResetBoard>('getResetAnnouncements')
+                  if (!alive || !result.ok || !Array.isArray(result.data?.current)) return
+                  if (result.data.current.some(row => row.announcement.id === a.id)) {
+                    seen()
+                    open(a.id)
+                  } else {
+                    displayed.delete(id)
+                    dismiss(id)
+                  }
+                } catch {
+                  /* Keep the action available when the worker is temporarily offline. */
+                }
               }
             },
             onDismiss: seen
@@ -64,6 +75,7 @@ export function useResetNotices(
     return () => {
       alive = false
       clearInterval(timer)
+      for (const id of displayed) dismiss(id)
     }
   }, [ready, language, t, put, dismiss, open])
 }

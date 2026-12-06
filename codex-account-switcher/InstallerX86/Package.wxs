@@ -2,7 +2,7 @@
   <Package
     Name="Svichka (x86)"
     Manufacturer="korsyn.&lt;div&gt;"
-    Version="4.0.0.0"
+    Version="4.1.0.0"
     UpgradeCode="{6406A026-015F-4404-A010-9ADB294E6178}"
     Scope="perMachine"
     Compressed="yes">

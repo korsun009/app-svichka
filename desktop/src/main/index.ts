@@ -263,7 +263,8 @@ async function runDesktop(): Promise<void> {
         void notices?.watchSwitch(id, profile?.displayName ?? name, key)
       })
       const currentRenderer = () => currentMainWindow()?.webContents
-      notices = desktopNotices(userData,currentRenderer,()=>desktopState.language,backend,updates,showMainWindow,!isE2E)
+      notices = desktopNotices(userData,currentRenderer,()=>desktopState.language,backend,updates,showMainWindow,!isE2E,
+        () => desktopState.notificationSeconds ?? 20)
       const readiness = trial ? waitForRendererStartup(entry, currentRenderer) : undefined
       try {
         if (trial || showOnReady || !desktopState.windowBehavior.startAtLogin || desktopState.windowBehavior.loginMode !== 'tray') {

@@ -126,6 +126,8 @@
     "title": "Codex 使用额度",
     "loading": "正在刷新限额...",
     "empty": "保存配置的登录信息后，额度将自动更新。",
+    "monthly": "每月",
+    "unrecognizedWindow": "Codex 返回了一个时长未知的限额窗口。",
     "fiveHour": "5 小时",
     "weekly": "一周",
     "plan": "订阅方案 · {{name}}",
@@ -255,7 +257,7 @@
     "export": "导出配置",
     "import": "导入配置",
     "select": "选择配置",
-    "savedOnly": "仅传输已保存的登录信息。当前 Codex 登录和聊天保持不变。",
+    "savedOnly": "归档包含已保存的登录信息、配置名称和图标。",
     "unavailable": "登录不可用",
     "empty": "没有已保存的配置。",
     "passwordHelp": "设置至少 12 个字符的密码。没有密码将无法恢复文件。",
@@ -486,6 +488,24 @@
     "openCodexHelp": "使用当前登录打开 Codex。"
   },
   "notifications": {
+    "chat_interrupted": "需要核实。Codex 已确认原先的轮次已中断。",
+    "chat_skipped": "请检查聊天。原先的轮次已结束或正在等待输入。",
+    "duration": "显示时间（秒）",
+    "durationHelp": "适用于应用内和 Windows 中自动消失的通知。范围为 1 到 600 秒。",
+    "invalidDuration": "请输入 1 到 600 之间的整数。",
+    "chatResults": "聊天结果",
+    "rechecking": "正在重新检查断开连接前的聊天。",
+    "chat_sent": "命令已接收",
+    "chat_alreadyStarted": "已自行恢复",
+    "chat_pending": "需要核实。Codex 尚未确认本轮状态。",
+    "chat_unavailable": "需要核实。无法连接到 Codex。",
+    "chat_uncertain": "需要核实。命令送达情况尚未确认。",
+    "popup_waiting": "正在等待 Codex",
+    "popup_sending": "正在发送命令",
+    "popup_checking": "正在检查聊天",
+    "popup_rechecking": "正在重新检查连接",
+    "popup_complete": "切换完成",
+    "popup_review": "请检查切换结果",
     "title": "通知",
     "expand": "展开通知（{{count}}）",
     "collapse": "收起通知（{{count}}）",
@@ -518,6 +538,9 @@
     "logFile": "JSON Lines 日志"
   },
   "v4": {
+    "github": "GitHub 连接",
+    "githubOffline": "暂时无法访问 GitHub。",
+    "githubRetry": "Svichka 会自动重试。已保存的数据仍然可用。",
     "draftsAvailable": "可用草稿：{{count}}。",
     "draftsRestored": "已恢复草稿：{{count}}。",
     "draftsUnavailable": "无法验证草稿保存状态。",
@@ -535,7 +558,7 @@
     "welcome": "欢迎使用 Svichka",
     "changes": "Svichka {{version}} 更新内容",
     "intro": "创建配置并保存 Codex 登录信息，然后切换账号。在这里可以查看套餐、限额和重置。",
-    "highlights": "• 每个页面都有标题、相关操作、标签页和版本印章。关闭窗口到托盘后，可以再次运行 EXE 打开窗口。窗口支持自定义控制按钮，语言、主题和时区选择器支持键盘操作。\n• 配置卡会显示可用的订阅信息。剩余量达到 40% 时为绿色，10% 至不足 40% 时为黄色，低于 10% 时为红色，归零时显示红色边框。限额工作进程也会检查额外重置权益。\n• 重置公告显示来源、可信度、预计时间和各个账号的实际状态。数据源将公告标记为历史后，你可以手动归档；归档记录会保留当时的状态。\n• 切换时会保留受支持的 Codex 本地草稿，并在通知中显示结果。附件所引用的原始文件仍需可访问。\n• 在 API 页面启用服务并选择端口，可按功能组签发密钥。位于 NAT 后的电脑可主动连接到 Linux 服务端。服务端为各设备分别保存操作队列，重新连接时会同步获准的数据。旧连接需要重新配对。\n• 可以分别设置更新、账号切换和重置的桌面通知。更新前可查看发行说明，每次推迟提醒后等待时间增加一天。\n• EXE 和 MSI 安装向导采用新版设计。首次启动时介绍应用，升级后显示变更。安装时可选择文件夹、安装范围和快捷方式。社区可以通过 JSON 文件提交翻译。"
+    "highlights": "• 免费账户现在会显示每月剩余额度和重置日期。备用重置次数单独列出。\n• 展开切换通知可查看每个聊天的结果。你可以在设置中选择结果通知的显示时间。\n• 配置归档包含已保存的登录信息、名称以及图标或表情。旧归档仍可导入。\n• Svichka 会在后台刷新目录。GitHub 无法访问时，应用会显示一条持续提醒并自动重试。收到新目录后，已撤回的重置公告会消失。\n• 4.1 更新程序会验证发布者的清单签名和软件包校验值。发布者明确允许的软件包可以不带 Windows Authenticode 签名。旧版更新程序首次升级时可能需要手动运行安装程序。"
   },
   "backendTransport": {
     "disposed": "后台进程连接已关闭。",

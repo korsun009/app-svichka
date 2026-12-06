@@ -191,6 +191,9 @@ public sealed partial class AccountSwitcherService
         };
         try
         {
+            var observationOwner = Guid.NewGuid().ToString("N");
+            var observationDatabase = _profileStore as SqliteAppDatabase;
+            observationDatabase?.SetSetting(PendingChatObservation.OwnerKey, observationOwner);
             ChatSessionSnapshot? chatSnapshot = null;
             var continueChats = _continueChats();
             var realtimeChats = _realtimeChats();
@@ -305,7 +308,7 @@ public sealed partial class AccountSwitcherService
                 try
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(90));
+                    timeout.CancelAfter(TimeSpan.FromMinutes(3));
                     await using var recovery = new SwitchRecovery(_profileStore as SqliteAppDatabase, timeout.Token);
                     try
                     {
@@ -324,7 +327,7 @@ public sealed partial class AccountSwitcherService
                             {
                                 recovery.CheckBeforeDispatch();
                                 report?.Invoke(new("sending"));
-                            });
+                            }, onRechecking: () => { recovery.CheckBeforeDispatch(); report?.Invoke(new("rechecking")); });
                         }
                         else outcome = await _chatSessions.ContinueAsync(chatSnapshot, recovery.Token);
                         recovery.CheckBeforeDispatch();
@@ -340,12 +343,23 @@ public sealed partial class AccountSwitcherService
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
+                    if (_chatSessions is ChatSessionService interrupted)
+                    {
+                        try { chatOutcome = interrupted.ReadIncompleteOutcome(chatSnapshot); }
+                        catch (Exception snapshotError) when (snapshotError is IOException or CryptographicException or
+                            Microsoft.Data.Sqlite.SqliteException or JsonException or UnauthorizedAccessException) { }
+                    }
                     chatNotice = " Аккаунт переключён, но продолжение чатов требует проверки во вкладке «Логи».";
                     chatWarning = "continuationIncomplete";
                 }
             }
             return WithDrafts(new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory, chatWarning)
-            { Continuation = chatOutcome });
+            {
+                Continuation = chatOutcome,
+                Observation = report is not null && chatOutcome?.AwaitingObservation == true &&
+                    _chatSessions is ChatSessionService observer && chatSnapshot is not null && observationDatabase is not null
+                    ? new(observer, chatSnapshot, observationOwner, observationDatabase) : null
+            });
         }
         catch (Exception ex) when (stopped || ex is not OperationCanceledException)
         {

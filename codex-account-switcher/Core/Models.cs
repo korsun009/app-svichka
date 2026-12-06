@@ -70,6 +70,7 @@ public sealed record SwitchResult(bool Success, string? ActiveProfile, string Me
     internal int AvailableDrafts { get; init; }
     internal int RestoredDrafts { get; init; }
     internal ChatContinuationOutcome? Continuation { get; init; }
+    internal PendingChatObservation? Observation { get; init; }
 }
 
 public sealed record FileInventoryItem(

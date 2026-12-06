@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 ROOT = Path(__file__).parent
 ACTIONS = {action["id"]: action for action in json.loads((ROOT / "catalog.json").read_text())}
 GROUPS = {action["group"] for action in ACTIONS.values()}
@@ -48,6 +48,9 @@ def validate_args(action, payload):
         if kind.endswith("?") and name not in payload:
             continue
         value = payload.get(name)
+        if kind == "seconds":
+            require(type(value) is int and 1 <= value <= 600)
+            continue
         if kind == "boolean":
             require(type(value) is bool)
             continue

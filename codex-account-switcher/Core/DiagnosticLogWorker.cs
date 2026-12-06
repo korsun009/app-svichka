@@ -4,15 +4,21 @@ namespace CodexAccountSwitcher.Core;
 
 internal static class DiagnosticLogWorker
 {
-    public static async Task RunAsync(SqliteAppDatabase database, CancellationToken cancellationToken, TimeSpan? interval = null)
+    public static async Task RunAsync(SqliteAppDatabase database, CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(interval ?? TimeSpan.FromMinutes(30));
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(30));
+        await RunAsync(database, cancellationToken, timer.WaitForNextTickAsync);
+    }
+
+    internal static async Task RunAsync(SqliteAppDatabase database, CancellationToken cancellationToken,
+        Func<CancellationToken, ValueTask<bool>> waitForNextTick)
+    {
         do
         {
             try { database.PruneLogs(database.GetLogDays(), DateTimeOffset.UtcNow); }
             catch (SqliteException) { /* Retry at the next tick. */ }
         }
-        while (await timer.WaitForNextTickAsync(cancellationToken));
+        while (await waitForNextTick(cancellationToken));
     }
 
     internal static void Record(SqliteAppDatabase database, OperationEvent kind, OperationResult result)

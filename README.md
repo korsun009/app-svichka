@@ -9,20 +9,20 @@
 
 [Русский](docs/ru/README.md) | **English** | [中文](docs/zh/README.md)
 
-Svichka is an open-source Windows desktop app for safely switching between multiple OpenAI Codex accounts, viewing 5-hour and weekly usage limits, and connecting authorized API clients. It keeps one shared Codex Home for chats, projects, MCP servers, plugins, skills, and settings and carries the local sidebar layout when switching saved sign-ins.
+Svichka is an open-source Windows desktop app for safely switching between multiple OpenAI Codex accounts, viewing 5-hour, weekly, and monthly usage limits, and connecting authorized API clients. It keeps one shared Codex Home for chats, projects, MCP servers, plugins, skills, and settings and carries the local sidebar layout when switching saved sign-ins.
 
 Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
 
-Version 4.0.0 is being prepared for signing. [Changes in 4.0.0](docs/RELEASE_NOTES_4.0.0.md).
+Svichka 4.1.0 is in development on this branch. [Changes in 4.1.0](docs/RELEASE_NOTES_4.1.0.md).
 
-## Download v3.2.0
+## 4.1.0 Windows packages
 
 Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify them with `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-x64-Setup.exe` | `Svichka-3.2.0-x64-Setup.msi` | `Svichka-3.2.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-3.2.0-Setup.exe` | `Svichka-3.2.0-ia32-Setup.exe` | `Svichka-3.2.0-ia32-Setup.msi` | `Svichka-3.2.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-x64-Setup.exe` | `Svichka-4.1.0-x64-Setup.msi` | `Svichka-4.1.0-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-ia32-Setup.exe` | `Svichka-4.1.0-ia32-Setup.msi` | `Svichka-4.1.0-ia32-Portable.zip` |
 
 `ia32` is the Electron name for 32-bit x86 Windows. The self-contained builds do not require a separate .NET installation. macOS, Linux, Windows 8, and Windows 8.1 are not supported.
 
@@ -34,7 +34,7 @@ Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/
 - Keep chats, projects, sessions, MCP servers, plugins, skills, and tool configuration shared in one `.codex` directory.
 - Encrypt saved profile credentials with Windows DPAPI for the current Windows user.
 - Validate `auth.json`, create an encrypted backup, and support rollback before replacing the live sign-in.
-- Show 5-hour and weekly Codex limits for all saved profiles without displaying bearer tokens.
+- Show 5-hour, weekly, and monthly Codex limits for all saved profiles without displaying bearer tokens.
 - Find and start Codex desktop processes from installed and packaged Windows locations.
 - Store app settings and profile metadata in a local SQLite database.
 - Keep limits and Codex monitoring active from the Windows tray, and export diagnostics from the backups and logs page.
@@ -49,7 +49,7 @@ Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/
 4. Sign in to the required account in Codex, return to the switcher, and save the sign-in.
 5. Use **Switch** on a profile card. Do not use the normal Codex logout button between saved profiles because logout can revoke the refresh token.
 
-The NSIS installer is recommended because the in-app updater downloads that format. MSI and portable users can check for a release in the app, then update manually from GitHub Releases.
+Svichka 4.1 selects an update that matches your installation format and architecture. If an older updater refuses the first upgrade, download the matching 4.1 installer or portable ZIP from GitHub Releases once the release is available.
 
 ## Security Model
 
@@ -87,7 +87,7 @@ To build release packages, run `pwsh -NoProfile -File .\scripts\build-release.ps
 
 The production build rejects unsigned executables by default. `-AllowUnsigned` is reserved for explicit local candidates and does not make them signed.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [4.0.0 release notes](docs/RELEASE_NOTES_4.0.0.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [4.1.0 release notes](docs/RELEASE_NOTES_4.1.0.md).
 
 ## License
 

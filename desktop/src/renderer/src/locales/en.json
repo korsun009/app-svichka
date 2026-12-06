@@ -126,6 +126,8 @@
     "title": "Codex limits",
     "loading": "Refreshing limits...",
     "empty": "Quota updates automatically after you save a sign-in to a profile.",
+    "monthly": "Monthly",
+    "unrecognizedWindow": "Codex returned a window with an unrecognized duration.",
     "fiveHour": "5 hours",
     "weekly": "Week",
     "plan": "Plan · {{name}}",
@@ -255,7 +257,7 @@
     "export": "Export profiles",
     "import": "Import profiles",
     "select": "Select profiles",
-    "savedOnly": "Only saved logins are transferred. Your current Codex login and chats stay unchanged.",
+    "savedOnly": "The archive contains your saved sign-ins, profile names and icons.",
     "unavailable": "login unavailable",
     "empty": "No saved profiles.",
     "passwordHelp": "Choose a password of at least 12 characters. The file cannot be recovered without it.",
@@ -486,6 +488,24 @@
     "openCodexHelp": "Opens Codex with its current sign-in."
   },
   "notifications": {
+    "chat_interrupted": "Needs verification. Codex confirmed the original turn was interrupted.",
+    "chat_skipped": "Check the chat. The original turn finished or is waiting for input.",
+    "duration": "Display time, seconds",
+    "durationHelp": "For disappearing alerts in the app and on Windows. From 1 to 600 seconds.",
+    "invalidDuration": "Enter a number from 1 to 600.",
+    "chatResults": "Chat results",
+    "rechecking": "Rechecking the original chats after losing contact.",
+    "chat_sent": "Command acknowledged",
+    "chat_alreadyStarted": "Resumed on its own",
+    "chat_pending": "Needs verification. Codex has not confirmed the turn state.",
+    "chat_unavailable": "Needs verification. Codex was unreachable.",
+    "chat_uncertain": "Needs verification. Command delivery was not confirmed.",
+    "popup_waiting": "Waiting for Codex",
+    "popup_sending": "Sending commands",
+    "popup_checking": "Checking chats",
+    "popup_rechecking": "Rechecking the connection",
+    "popup_complete": "Switch complete",
+    "popup_review": "Check the switch result",
     "title": "Notifications",
     "expand": "Expand notifications ({{count}})",
     "collapse": "Collapse notifications ({{count}})",
@@ -518,6 +538,9 @@
     "logFile": "JSON Lines log"
   },
   "v4": {
+    "github": "GitHub connectivity",
+    "githubOffline": "GitHub is temporarily unavailable.",
+    "githubRetry": "Svichka will retry automatically. Your saved data is still available.",
     "draftsAvailable": "Available drafts: {{count}}.",
     "draftsRestored": "Restored drafts: {{count}}.",
     "draftsUnavailable": "Could not verify the saved draft.",
@@ -535,7 +558,7 @@
     "welcome": "Welcome to Svichka",
     "changes": "What’s new in Svichka {{version}}",
     "intro": "Create a profile, save your Codex sign-in and switch accounts. Check your plans, limits and resets here.",
-    "highlights": "• Each section has its own actions, tabs and version stamp. You can close the window to the tray and reopen it by launching the EXE again. The window has custom controls and keyboard-accessible selectors for language, theme and time zone.\n• Profile cards show the reported plan and remaining quota. Green starts at 40%, yellow at 10%; below 10% the bar is red. At zero the card gets a red outline. The quota worker also checks available banked resets.\n• Reset announcements include sources, confidence, a countdown and observations for individual profiles. You can manually archive an announcement once the feed marks it historical. Archived snapshots stay fixed.\n• Switching preserves supported local Codex drafts. The switch notification reports recovery. Referenced attachment files need to remain available.\n• Enable the local API, choose a port and issue keys scoped to selected groups. PCs behind NAT can connect out to the Linux companion. It keeps a separate device queue and synchronizes permitted data on reconnect. Pair legacy connections again.\n• Choose which desktop notices you want for updates, switches and resets. Release notes are available before installation. Snoozing an update extends the next reminder from one day to two, three and so on.\n• The EXE and MSI installers have new artwork. The app shows a welcome on first launch and the changes after upgrade. Choose the installation folder, installation scope and shortcuts in setup. Community translations use JSON files."
+    "highlights": "• Free profiles show their monthly quota and reset date. Banked resets are shown separately.\n• Open the switch notification details to see the outcome for each chat. In Settings you can choose how long the final notification stays on screen.\n• Profile archives include your saved sign-in, profile name and icon or emoji. You can still import older archives.\n• Svichka refreshes its catalogs in the background. When GitHub is unavailable, it shows one warning and keeps retrying. Withdrawn resets disappear once the updated catalog arrives.\n• The 4.1 updater verifies the publisher’s manifest signature and package checksum. Packages explicitly authorized by the publisher can be installed without Windows Authenticode. You may need to run the installer manually for the first upgrade from an older updater."
   },
   "backendTransport": {
     "disposed": "Desktop backend is disposed.",

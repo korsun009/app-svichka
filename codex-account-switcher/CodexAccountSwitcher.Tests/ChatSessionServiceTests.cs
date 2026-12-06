@@ -493,6 +493,131 @@ public sealed class ChatSessionServiceTests
         Assert.False(ChatMonitorWorker.CanReuseForTransition(snapshot with { MonitorStamp = null }, stamp, now));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LateObservationRechecksOriginalChatWithoutDuplicateDispatch(bool supersede)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        var retrying = false;
+        var lateReads = 0;
+        var sends = 0;
+        var client = new ContinuationClient((id, tool, token) =>
+        {
+            Assert.Equal("chat", id);
+            if (tool != "read_thread") { sends++; return Task.FromResult(new JsonObject()); }
+            if (!retrying) throw new IOException("Synthetic offline desktop");
+            token.ThrowIfCancellationRequested();
+            if (supersede) return WaitForSupersession(token);
+            if (++lateReads == 1)
+            {
+                var other = ThreadState("old", "interrupted");
+                other["thread"]!["id"] = "another-chat";
+                return Task.FromResult(other);
+            }
+            if (lateReads == 2) return Task.FromResult(ThreadState("unrelated", "completed"));
+            var history = ThreadState("next", "completed");
+            history["turns"]!.AsArray().Add(new JsonObject { ["id"] = "old", ["status"] = "interrupted" });
+            return Task.FromResult(history);
+        });
+        try
+        {
+            Directory.CreateDirectory(root);
+            var database = new SqliteAppDatabase(Path.Combine(root, "switcher.sqlite"));
+            var stale = new ContinuationClient((_, _, _) => throw new IOException("Previous desktop instance"));
+            var transport = new ContinuationClient((_, _, _) => throw new InvalidOperationException("Bind first"),
+                () => retrying ? client : stale);
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root), transport, database: database);
+            var snapshot = ActiveSnapshot("chat");
+            service.SaveTransitionSnapshot(snapshot);
+            await using var recovery = new SwitchRecovery(database, default);
+            var work = service.ContinueAsync(snapshot, TimeSpan.Zero, recovery.Token, onRechecking: () => {
+                retrying = true;
+                if (!supersede) return;
+                service.SaveTransitionSnapshot(snapshot with { OperationId = "next-switch", Chats = [], CapturedAt = DateTimeOffset.UtcNow });
+                SwitchRecovery.Supersede(database, () => true);
+            }, observationWindow: TimeSpan.Zero, observationPollInterval: TimeSpan.FromMilliseconds(1));
+            if (supersede)
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => work);
+                var latest = service.ReadSnapshot()!;
+                Assert.Equal("next-switch", latest.OperationId);
+                Assert.Empty(latest.Chats);
+            }
+            else
+            {
+                var result = await work;
+                Assert.Equal(3, lateReads);
+                Assert.Equal(1, result.Resumed);
+                var detail = Assert.Single(result.Chats!);
+                Assert.Equal(("chat", "chat", "alreadyStarted"), (detail.Id, detail.Title, detail.State));
+            }
+            Assert.True(retrying);
+            Assert.Equal(0, sends);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+
+        static async Task<JsonObject> WaitForSupersession(CancellationToken token)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new InvalidOperationException("The read should have been cancelled by the new switch.");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "alreadyStarted")]
+    [InlineData(true, "interrupted")]
+    public async Task DetachedObservationRemainsReadOnlyAndKeepsTheOriginalTurn(bool stopped, string expectedState)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        var snapshot = ActiveSnapshot("chat");
+        var available = false;
+        var client = new ContinuationClient((id, tool, _) =>
+        {
+            Assert.Equal(("chat", "read_thread"), (id, tool));
+            if (!available) throw new IOException("Synthetic offline desktop");
+            var detail = ThreadState("old", stopped ? "interrupted" : "inProgress");
+            detail["thread"]!["status"]!["type"] = stopped ? "idle" : "active";
+            return Task.FromResult(detail);
+        });
+        var service = new ChatSessionService(CodexHomeLayout.FromHome(root), client);
+        var outcome = new ChatContinuationOutcome("", true, Unconfirmed: 1, Chats: [new("chat", "chat", "unavailable")]);
+        var first = await service.RecheckAsync(snapshot, outcome, default);
+        Assert.Equal("unavailable", Assert.Single(first.Chats!).State);
+        available = true;
+        var resolved = await service.RecheckAsync(snapshot, first, default);
+        Assert.Equal(expectedState, Assert.Single(resolved.Chats!).State);
+        Assert.Equal(stopped ? 0 : 1, resolved.Resumed);
+        Assert.Equal(stopped, resolved.RequiresReview);
+    }
+
+    [Fact]
+    public async Task SupersededDetachedReadCannotPublishItsLateReply()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "codex-switcher-resume-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var database = new SqliteAppDatabase(Path.Combine(root, "switcher.sqlite"));
+            database.SetSetting(PendingChatObservation.OwnerKey, "first");
+            var snapshot = ActiveSnapshot("chat");
+            var client = new ContinuationClient((_, tool, _) =>
+            {
+                Assert.Equal("read_thread", tool);
+                database.SetSetting(PendingChatObservation.OwnerKey, "next-switch");
+                return Task.FromResult(ThreadState("old", "interrupted"));
+            });
+            var observer = new PendingChatObservation(new ChatSessionService(CodexHomeLayout.FromHome(root), client),
+                snapshot, "first", database);
+            var original = new ChatContinuationOutcome("", true, Unconfirmed: 1, Chats: [new("chat", "chat", "unavailable")]);
+            var published = new List<ChatContinuationOutcome>();
+            Assert.Null(await observer.FollowAsync(original, published.Add, TimeSpan.Zero, timeout.Token));
+            Assert.Same(original, Assert.Single(published));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private static ChatSessionSnapshot ActiveSnapshot(params string[] ids) => new("transition", DateTimeOffset.UtcNow,
         ids.Select(id => new ChatState(id, id, "active", false, "old", "inProgress", [], null)).ToArray());
 
@@ -502,8 +627,10 @@ public sealed class ChatSessionServiceTests
         ["turns"] = new JsonArray(new JsonObject { ["id"] = id, ["status"] = status })
     };
 
-    private sealed class ContinuationClient(Func<string, string, CancellationToken, Task<JsonObject>> call) : ICodexAppToolsClient
+    private sealed class ContinuationClient(Func<string, string, CancellationToken, Task<JsonObject>> call,
+        Func<ICodexAppToolsClient>? bind = null) : ICodexAppToolsClient
     {
+        public ICodexAppToolsClient ForDesktopOperation() => bind?.Invoke() ?? this;
         public Task<JsonObject> CallAsync(string callerThread, string tool, JsonObject arguments,
             CancellationToken cancellationToken) => call(callerThread, tool, cancellationToken);
     }

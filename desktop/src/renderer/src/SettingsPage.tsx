@@ -25,7 +25,7 @@ const tabs = [
   { id: 'interface', label: 'preferences.interface', icon: Monitor },
   { id: 'chats', label: 'preferences.chats', icon: MessagesSquare },
   { id: 'storage', label: 'preferences.storage', icon: Database },
-  { id: 'notices', label: 'v4.desktopNotifications', icon: MessagesSquare },
+  { id: 'notices', label: 'notifications.title', icon: MessagesSquare },
   { id: 'maintenance', label: 'preferences.maintenance', icon: Settings2 }
 ] as const
 
@@ -40,7 +40,10 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
           onClick={() => { actions.reset(); setTab(id) }}><Icon size={15} />{t(label)}</button>)}
       </div>
     } />
-    {tab === 'notices' && <DesktopNoticeSettings t={t}/>}
+    {tab === 'notices' && <DesktopNoticeSettings t={t} seconds={settings.notificationSeconds ?? 20}
+      saveSeconds={async seconds => {
+        if (await actions.run('setNotificationSeconds', { seconds })) updateSettings({ notificationSeconds: seconds })
+      }} />}
     {tab === 'interface' && <>
       <SettingGroup title={t('preferences.appearance')}>
         <SettingRow title={t('settings.language')}>

@@ -4,7 +4,8 @@ using System.Text;
 namespace CodexAccountSwitcher.Core;
 
 internal sealed record SwitchStatus(string Phase, long? Deadline = null, int DurationMs = 0,
-    string? Message = null, string? Warning = null, int? Sent = null, int? Resumed = null, int? Unconfirmed = null, int RestoredDrafts = 0, int AvailableDrafts = 0, bool DraftsUnverified = false);
+    string? Message = null, string? Warning = null, int? Sent = null, int? Resumed = null, int? Unconfirmed = null,
+    int RestoredDrafts = 0, int AvailableDrafts = 0, bool DraftsUnverified = false, ChatContinuationDetail[]? Chats = null);
 
 // Only the recovery phase can be superseded. The account lock stays held until
 // any outstanding App Tools calls have unwound, before the next account can open.

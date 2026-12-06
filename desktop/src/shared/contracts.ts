@@ -20,6 +20,7 @@ export const backendCommands = [
   'archiveResetAnnouncement',
   'openResetSource',
   'setTimeZone',
+  'setNotificationSeconds',
   'createBackup',
   'getBackups',
   'restoreBackup',
@@ -73,6 +74,8 @@ export interface ProfileLimits {
   planName?: string | null
   banked?: { availableCount: number; credits: { grantedAt: string | null; expiresAt: string | null }[] | null } | null
   fiveHour: LimitWindow | null
+  monthly?: LimitWindow | null
+  hasUnrecognizedWindows?: boolean
   weekly: LimitWindow | null
   fetchedAt: string | null
   error: string | null
@@ -97,11 +100,18 @@ export interface SwitchProfileResult {
   warning?: 'captureUnavailable' | 'continuationIncomplete' | null
 }
 
+export interface SwitchChatDetail {
+  id: string
+  title: string
+  state: 'sent' | 'alreadyStarted' | 'pending' | 'unavailable' | 'uncertain' | 'attempted' | 'interrupted' | 'skipped'
+}
+
 export interface SwitchStatus {
+  chats?: SwitchChatDetail[] | null
   draftsUnverified?: boolean
   availableDrafts?: number
   restoredDrafts?: number
-  phase: 'starting' | 'waiting' | 'checking' | 'sending' | 'complete' | 'incomplete' | 'replaced' | 'failed'
+  phase: 'starting' | 'waiting' | 'checking' | 'rechecking' | 'observing' | 'sending' | 'complete' | 'incomplete' | 'replaced' | 'failed'
   deadline: number | null
   durationMs: number
   sent?: number | null
@@ -176,6 +186,7 @@ export interface BootstrapData {
     language: 'ru' | 'en' | 'zh'
     theme: 'system' | 'dark' | 'light'
     timeZone?: string
+    notificationSeconds?: number
     windowBehavior?: WindowBehavior
     continueActiveChats?: boolean
     realtimeChats?: boolean
@@ -204,6 +215,7 @@ export interface BridgeResponse<T = unknown> {
 }
 
 export interface UpdateState {
+  githubUnavailable?: boolean
   notes?: string
   supported: boolean
   phase: 'disabled' | 'idle' | 'checking' | 'available' | 'handing-off' | 'up-to-date' | 'error'

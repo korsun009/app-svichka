@@ -16,6 +16,83 @@ public sealed class CodexUsageServiceTests : IDisposable
         File.WriteAllText(_authPath, """{"tokens":{"access_token":"fake-access-token","account_id":"fake-account"}}""");
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(100, 0)]
+    public async Task MonthlyWindowSurvivesCacheAndKeepsBankedCountSeparate(int used, int banked)
+    {
+        var snapshot = await FetchAsync($$$"""
+            {"plan_type":"free","rate_limit":{"primary_window":{"used_percent":{{{used}}},"limit_window_seconds":2592000,
+            "reset_at":1799183460},"secondary_window":null},"rate_limit_reset_credits":{"available_count":{{{banked}}}}}
+            """);
+        Assert.True(snapshot.Success);
+        var db = new SqliteAppDatabase(Path.Combine(_root, "limits.db"));
+        db.SaveLimits(_root, "free", "credential", snapshot);
+        db.SaveLimits(_root, "free", "credential", CodexUsageResult.Failed("fixture"), retainPrior: true);
+        var cached = db.ReadLimits(_root)["free"];
+        Assert.NotNull(cached.Monthly);
+        Assert.Equal(100 - used, cached.Monthly.PercentLeft);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1799183460), cached.Monthly.ResetAt);
+        Assert.Equal(banked, cached.Banked?.AvailableCount);
+        Assert.Null(cached.FiveHour);
+        Assert.Null(cached.Weekly);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task UnknownDurationRemainsDistinguishableFromAnEmptyWindow(int banked)
+    {
+        var snapshot = await FetchAsync($$$"""
+            {"plan_type":"free","rate_limit":{"primary_window":{"used_percent":33,"limit_window_seconds":86400}},
+            "rate_limit_reset_credits":{"available_count":{{{banked}}}}}
+            """);
+        Assert.True(snapshot.Success);
+        Assert.True(snapshot.HasUnrecognizedWindows);
+        Assert.Equal(banked, snapshot.Banked?.AvailableCount);
+    }
+
+    [Fact]
+    public async Task LegacyRootWindowsDoNotImportReviewQuotas()
+    {
+        var result = await FetchAsync("""
+            {"plan_type":"free","primary_window":null,"secondary_window":null,
+            "code_review_rate_limit":{"primary_window":{"used_percent":17,"limit_window_seconds":2592000}}}
+            """);
+        Assert.True(result.Success);
+        Assert.Null(result.Monthly);
+        Assert.False(result.HasUnrecognizedWindows);
+    }
+
+    [Theory]
+    [InlineData("""{"limit_name":"bimonthly","used_percent":17}""")]
+    [InlineData("""{"used_percent":17,"reset_at":1799183460}""")]
+    [InlineData("""{"used_percent":17,"limit_window_seconds":34560000,"limit_name":"monthly"}""")]
+    public async Task UnknownPrimaryWithSeparateBankedCreditCannotMasqueradeAsEmptyOrMonthly(string primary)
+    {
+        var result = await FetchAsync($$$"""
+            {"plan_type":"free","rate_limit":{"primary_window":{{{primary}}},"secondary_window":null},
+            "rate_limit_reset_credits":{"available_count":1}}
+            """);
+        Assert.True(result.Success);
+        Assert.Null(result.Monthly);
+        Assert.True(result.HasUnrecognizedWindows);
+        Assert.Equal(1, result.Banked?.AvailableCount);
+    }
+
+    [Fact]
+    public void ReadsAStoredFourPointZeroSnapshotWithoutMonthlyFields()
+    {
+        const string old = """
+            {"Success":true,"FiveHour":null,"Weekly":{"PercentLeft":62,"ResetAt":null},"FetchedAt":null,"Message":"",
+            "PlanName":"Plus","Retryable":false,"Banked":null,"AccountFingerprint":null}
+            """;
+        var snapshot = System.Text.Json.JsonSerializer.Deserialize<CodexUsageResult>(old)!;
+        Assert.Null(snapshot.Monthly);
+        Assert.False(snapshot.HasUnrecognizedWindows);
+        Assert.Equal(62, snapshot.Weekly?.PercentLeft);
+    }
+
     [Fact]
     public async Task WeeklyPrimaryWindowIsNotReportedAsFiveHour()
     {

@@ -63,7 +63,7 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
     }
     if (response.ok && (command === 'createApiKey' || command === 'deleteApiKey' || command === 'configureApi' ||
         command === 'createRemoteConnection' || command === 'deleteRemoteConnection' || command === 'setRealtimeChats' ||
-        command === 'setLanguage' || command === 'startProfileSwitch')) reconcileWorkers()
+        command === 'setLanguage' || command === 'setNotificationSeconds' || command === 'startProfileSwitch')) reconcileWorkers()
     if (command === 'setTheme' && response.ok && payload && typeof payload === 'object' && 'theme' in payload) {
       const theme = (payload as { theme?: unknown }).theme
       if (theme === 'system' || theme === 'dark' || theme === 'light') {

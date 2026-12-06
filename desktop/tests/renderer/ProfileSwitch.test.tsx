@@ -40,6 +40,21 @@ function notices() {
 
 describe('profile switch feedback', () => {
   beforeEach(() => vi.useFakeTimers())
+  it('unlocks editing during detached observation and updates only the original result', async () => {
+    let phase: SwitchStatus['phase'] = 'observing'
+    const invoke = vi.fn(async (command: BackendCommand) =>
+      command === 'startProfileSwitch' ? ok({ operationId: 'original' }) : ok(status(phase, {
+        chats: [{ id: 'target', title: 'Build', state: phase === 'observing' ? 'unavailable' : 'alreadyStarted' }]
+      })))
+    setup(invoke)
+    await click('First')
+    expect(screen.getByRole('button', { name: 'Edit profiles' })).toBeEnabled()
+    expect(notices().getByRole('status')).toHaveTextContent('Need verification: 1')
+    phase = 'complete'
+    await act(async () => vi.advanceTimersByTimeAsync(5000))
+    expect(notices().getByRole('status')).toHaveTextContent('Resumed on their own: 1')
+    expect(notices().queryByText(/Need verification/)).toBeNull()
+  })
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()

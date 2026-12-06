@@ -9,6 +9,7 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
   const [starting, setStarting] = useState(false)
   const lock = useRef<string | null>(null)
   const pending = useRef(new Map<string, number | undefined>())
+  const blocking = useRef(new Set<string>())
   const mounted = useRef(false)
   const translator = useRef(t)
   useEffect(() => { translator.current = t }, [t])
@@ -28,6 +29,7 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
     const id = crypto.randomUUID()
     lock.current = id
     pending.current.set(id, undefined)
+    blocking.current.add(id)
     setStarting(true)
     setActive(true)
     const name = profile.displayName
@@ -53,7 +55,8 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
     }
     function finish(content: NoticeContent) {
       pending.current.delete(id)
-      setActive(pending.current.size > 0)
+      blocking.current.delete(id)
+      setActive(blocking.current.size > 0)
       put(id, content)
       syncProfile(true)
     }
@@ -62,6 +65,7 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
     function renderStatus(status: SwitchStatus) {
       const content = switchNotice(status, name, resultKey, recovering, translator.current)
       if (!content.pinned) { finish(content); return }
+      if (status.phase === 'observing' && blocking.current.delete(id)) setActive(blocking.current.size > 0)
       put(id, content)
       if (status.phase !== 'starting') {
         recovering = true
@@ -83,6 +87,7 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
       let failures = 0
       let previous = ''
       let previousTranslator = translator.current
+      let detached = false
       async function poll() {
         try {
           const result = await window.codexSwitcher.invoke<SwitchStatus>('getSwitchStatus', { operationId })
@@ -93,6 +98,7 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
           }
           if (!result.ok || !result.data) throw new Error()
           const signature = JSON.stringify(result.data)
+          detached ||= result.data.phase === 'observing'
           if (signature !== previous || previousTranslator !== translator.current) renderStatus(result.data)
           previousTranslator = translator.current
           previous = signature
@@ -106,7 +112,7 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
             unlockStart()
           }
         }
-        if (pending.current.has(id)) pending.current.set(id, window.setTimeout(() => void poll(), failures >= 3 ? 2500 : 500))
+        if (pending.current.has(id)) pending.current.set(id, window.setTimeout(() => void poll(), detached ? 5000 : failures >= 3 ? 2500 : 500))
       }
       await poll()
     } catch {

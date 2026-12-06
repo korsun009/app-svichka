@@ -18,6 +18,7 @@ import {
   versionFromRegistration, type Installation
 } from './windows-installation'
 import { UpdateManager } from './update-manager'
+import { CatalogContentError, GithubUnavailable } from './github-catalog'
 import { ReleaseNetworkWorker } from './release-network'
 import { createReleaseDiscoveryCache } from './release-discovery-cache'
 import type { BackendClient } from './backend-client'
@@ -194,10 +195,12 @@ export function createReleaseManager({ bridge, stopForUpdate }: { bridge: Backen
         const next = await network.readCatalog(catalogTags[kind], kind)
         if (!next) return
         const command = kind === 'catalog' ? 'importCodexCompatibility' : 'importResetAnnouncements'
-        if (!(await bridge.invoke(command, { catalog: next.catalog })).ok) throw new Error('Invalid catalog')
+        if (!(await bridge.invoke(command, { catalog: next.catalog })).ok) throw new CatalogContentError('Invalid catalog')
         catalogTags[kind] = next.etag
       }))
-      if (results.some(result => result.status === 'rejected')) throw new Error('Could not update catalogs')
+      const offline = results.find(result => result.status === 'rejected' && result.reason instanceof GithubUnavailable)
+      if (offline?.status === 'rejected') throw offline.reason
+      if (results.every(result => result.status === 'rejected' && !(result.reason instanceof CatalogContentError))) throw new Error('Could not update catalogs')
     },
     stopNetwork: () => network.stop(),
     loadDismissal: async () => {

@@ -2,7 +2,7 @@ name: svichka-companion
 services:
   companion:
     build: .
-    image: svichka-companion:4.0.0
+    image: svichka-companion:4.1.0
     restart: unless-stopped
     init: true
     stop_grace_period: 30s

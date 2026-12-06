@@ -30,15 +30,47 @@ public sealed class DesktopBridgeTests : IDisposable
         using var count = sql.CreateCommand();
         count.CommandText = "select count(*) from OperationLogs";
         Assert.Equal(2L, count.ExecuteScalar());
-        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var worker = DiagnosticLogWorker.RunAsync(database, lifetime.Token, TimeSpan.FromMilliseconds(25));
-        Assert.Equal(1L, count.ExecuteScalar());
-        database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
-        while ((long)count.ExecuteScalar()! != 1) await Task.Delay(20, lifetime.Token);
-        await lifetime.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker);
+        using var lifetime = new CancellationTokenSource();
+        using var tick = new SemaphoreSlim(0);
+        var repeatFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cycles = 0;
+        async ValueTask<bool> WaitForTick(CancellationToken token)
+        {
+            if (++cycles == 2) repeatFinished.SetResult();
+            await tick.WaitAsync(token);
+            return true;
+        }
+        var worker = DiagnosticLogWorker.RunAsync(database, lifetime.Token, WaitForTick);
+        try
+        {
+            Assert.Equal(1L, count.ExecuteScalar());
+            database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
+            Assert.Equal(2L, count.ExecuteScalar());
+            tick.Release();
+            await repeatFinished.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            Assert.Equal(1L, count.ExecuteScalar());
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker);
+        }
         database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
         Assert.Equal(2L, count.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task NotificationTimeoutSurvivesRestartAndRejectsInvalidDurations()
+    {
+        async Task<int> Read() => JsonSerializer.SerializeToElement((await CreateServer().HandleLineAsync(
+            """{"id":"read","command":"getSettings"}""", default)).Data).GetProperty("notificationSeconds").GetInt32();
+        Assert.Equal(20, await Read());
+        var server = CreateServer();
+        var saved = await server.HandleLineAsync("""{"id":"save","command":"setNotificationSeconds","payload":{"seconds":7}}""", default);
+        Assert.True(saved.Ok, saved.Error);
+        foreach (var seconds in new[] { "0", "601", "1.5" })
+            Assert.False((await server.HandleLineAsync($$"""{"id":"bad","command":"setNotificationSeconds","payload":{"seconds":{{seconds}}} }""", default)).Ok);
+        Assert.Equal(7, await Read());
     }
 
     [Fact]

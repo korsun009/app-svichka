@@ -6,6 +6,7 @@ import { createTranslator, type Translator } from '../renderer/src/locales/i18n'
 import type { BackendClient } from './backend-client'
 
 export interface DesktopState {
+  notificationSeconds?: number
   language: BootstrapData['settings']['language']
   theme: BootstrapData['settings']['theme']
   windowBehavior: WindowBehavior

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, CircleCheck, CircleX, Clock3, Info, TriangleAlert, X } from 'lucide-react'
 import type { Translator } from './locales/i18n'
+import type { SwitchChatDetail } from '../../shared/contracts'
+import { chatResultRows } from '../../shared/switch-notice'
 
 export type NoticeTone = 'success' | 'warning' | 'error' | 'working' | 'info'
 
 export interface NoticeContent {
+  chats?: SwitchChatDetail[]
   message: string
   tone: NoticeTone
   pinned?: boolean
@@ -19,13 +22,22 @@ interface Notification extends NoticeContent {
   expiresAt: number | null
 }
 
-export function useNotifications() {
+export function useNotifications(seconds = 20) {
+  const duration = useRef(seconds)
+  duration.current = seconds
   const [items, setItems] = useState<Notification[]>([])
   const put = useCallback((id: string, content: NoticeContent) => {
-    const item = { ...content, id, expiresAt: content.pinned ? null : Date.now() + 20_000 }
-    setItems(current => current.some(entry => entry.id === id)
-      ? current.map(entry => entry.id === id ? item : entry)
-      : [item, ...current])
+    const updatedAt = Date.now()
+    setItems(current => {
+      const previous = current.find(entry => entry.id === id)
+      const same = previous && previous.message === content.message && previous.tone === content.tone &&
+        previous.pinned === content.pinned && previous.action?.label === content.action?.label &&
+        previous.secondary?.label === content.secondary?.label && previous.countdown?.deadline === content.countdown?.deadline &&
+        JSON.stringify(previous.chats) === JSON.stringify(content.chats)
+      const expiresAt = same ? previous.expiresAt : content.pinned ? null : updatedAt + duration.current * 1000
+      const item = { ...content, id, expiresAt }
+      return previous ? current.map(entry => entry.id === id ? item : entry) : [item, ...current]
+    })
   }, [])
   const notify = useCallback((message: string, tone: NoticeTone = 'success') => {
     put(crypto.randomUUID(), { message, tone })
@@ -46,6 +58,18 @@ export function useNotifications() {
 }
 
 const icons = { success: CircleCheck, warning: TriangleAlert, error: CircleX, working: Clock3, info: Info }
+
+function ChatResults({ chats, t }: { chats: SwitchChatDetail[]; t: Translator }) {
+  const [expanded, setExpanded] = useState(false)
+  const id = useId()
+  return <>
+    <button className="button" aria-expanded={expanded} aria-controls={id} aria-label={t('notifications.chatResults')}
+      title={t('notifications.chatResults')} onClick={() => setExpanded(!expanded)}>!</button>
+    {expanded && <ul id={id} className="switch-chat-results">
+      {chatResultRows(chats, t).map(row => <li key={row.id}><strong>{row.title}</strong><br/>{row.detail}</li>)}
+    </ul>}
+  </>
+}
 
 function Countdown({ countdown, t }: { countdown: NonNullable<NoticeContent['countdown']>; t: Translator }) {
   const [now, setNow] = useState(Date.now)
@@ -118,6 +142,7 @@ export function NotificationStack({ items, dismiss, t }: {
                     {item.secondary && <button className="button" onClick={item.secondary.run}>{item.secondary.label}</button>}
                     {item.action && <button className="button button--primary" onClick={item.action.run}>{item.action.label}</button>}
                     {item.countdown && <Countdown countdown={item.countdown} t={t} />}
+                    {Boolean(item.chats?.length) && <ChatResults chats={item.chats!} t={t} />}
                   </div>
                   {(!item.pinned || item.onDismiss) && <button className="icon-button notification-close" aria-label={t('common.closeNotice')}
                     onClick={() => item.onDismiss ? item.onDismiss() : dismiss(item.id)}><X size={14} /></button>}
