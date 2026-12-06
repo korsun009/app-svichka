@@ -231,9 +231,13 @@ export const plainWindowsPathProbe = [
   '}'
 ].join('\n')
 
-export function plainWindowsPathCommand(path: string, allowMissingLeaf = false) {
+export function quotedWindowsPath(path: string) {
   if (!drivePath(path)) throw new Error('Unsafe update destination')
-  return 'Assert-PlainSwitcherPath ' + psQuote(path) + (allowMissingLeaf ? ' -AllowMissingLeaf' : '')
+  return psQuote(path)
+}
+
+export function plainWindowsPathCommand(path: string, allowMissingLeaf = false) {
+  return 'Assert-PlainSwitcherPath ' + quotedWindowsPath(path) + (allowMissingLeaf ? ' -AllowMissingLeaf' : '')
 }
 
 export function assertPlainWindowsPath(path: string, allowMissingLeaf = false) {
@@ -294,7 +298,8 @@ export function machineNsisTargetProbe(installation: Installation, oldHashes: st
   // Reject local paths where a regular user could replace it or an ancestor.
   const aclCheck = [
     'function Assert-SwitcherNsisTarget([switch]$Recovering) {',
-    '$checkedPath = ' + psQuote(uninstaller),
+    '$targetUninstaller = ' + quotedWindowsPath(uninstaller),
+    '$checkedPath = $targetUninstaller',
     '$trustedOwners = @("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")',
     '$baseRights = [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor [Security.AccessControl.FileSystemRights]::WriteAttributes -bor [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes',
     '$writeRights = $baseRights -bor [Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::AppendData',
@@ -313,13 +318,13 @@ export function machineNsisTargetProbe(installation: Installation, oldHashes: st
     '  $checkedPath = [IO.Path]::GetDirectoryName($checkedPath)',
     '  $pathLevels += 1',
     '}',
-    'if (Test-Path -LiteralPath ' + psQuote(uninstaller) + ') {',
-    plainWindowsPathCommand(uninstaller),
-    assertWindowsSignature(psQuote(uninstaller), Boolean(oldHashes.length || newHashes.length)),
+    'if (Test-Path -LiteralPath $targetUninstaller) {',
+    'Assert-PlainSwitcherPath $targetUninstaller',
+    assertWindowsSignature('$targetUninstaller', Boolean(oldHashes.length || newHashes.length)),
     "if ($signature.Status -eq 'NotSigned') {",
     '  $trustedHashes = @(' + oldHashes.map(psQuote).join(',') + ')',
-    '  if ($Recovering) { $trustedHashes += @(' + newHashes.map(psQuote).join(',') + ') }',
-    '  if ((Get-FileHash -LiteralPath ' + psQuote(uninstaller) + " -Algorithm SHA256).Hash -notin $trustedHashes) { throw 'Unknown machine uninstaller' }",
+    '  if ($Recovering) { $trustedHashes += @(' + newHashes.filter(hash => !oldHashes.includes(hash)).map(psQuote).join(',') + ') }',
+    "  if ((Get-FileHash -LiteralPath $targetUninstaller -Algorithm SHA256).Hash -notin $trustedHashes) { throw 'Unknown machine uninstaller' }",
     '}',
     '} elseif (!$Recovering) { throw "The machine uninstaller is missing" }',
     '}'

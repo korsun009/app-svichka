@@ -19,6 +19,29 @@ const nsis: RegistryEntry = { key: nsisProduct, directory, scope: 'machine', msi
 const msi: RegistryEntry = { key: msiProduct, directory, scope: 'user', msi: true, version: '3.0.0.0', upgradeCode: electronMsiUpgradeCode }
 
 describe('Windows installer identity', () => {
+  it('fits a machine upgrade with long supported Windows paths and all signed digests into the UAC command', async () => {
+    const { elevatedInstallerCommand } = await import('../../src/main/release-service')
+    const folder = 'C:\\Users\\' + 'owner'.repeat(7) + '\\AppData\\Local\\CodexAccountSwitcher\\updates\\session-' + 'e'.repeat(32)
+    const directory = 'C:\\Program Files\\' + 's'.repeat(198)
+    const target = identifyInstallation(join(directory, executableName), 'x64',
+      [{ ...nsis, directory, uninstaller: join(directory, 'Uninstall Svichka.exe') }])
+    const packageFile = (version: string, subfolder: string, hashes: string[]) => {
+      const name = `Svichka-${version}-x64-Setup.exe`
+      return { path: join(folder, subfolder, name), candidate: { version, date: null,
+        envelope: { schema: 1 as const, keyId: 'fixture', payload: '', signature: '' },
+        asset: { name, kind: 'nsis' as const, arch: 'x64' as const, size: 2, sha256: 'f'.repeat(64), allowNotSigned: true as const,
+          uninstallerHashes: hashes.map(h => h.repeat(64)) } } }
+    }
+    const cmd = elevatedInstallerCommand(target, packageFile('4.2.0', 'download', ['a', 'b']),
+      packageFile('4.1.0', 'recovery', ['c', 'd']), folder, 'Local\\CodexSwitcherUpdate-' + '0'.repeat(32) + '-')
+    expect(cmd.length).toBeLessThanOrEqual(30_000)
+    const script = Buffer.from(cmd, 'base64').toString('utf16le')
+    for (const digest of ['a','b','c','d']) expect(script.split(digest.repeat(64))).toHaveLength(2)
+    const { spawnSync } = await import('node:child_process')
+    const parsed = spawnSync(join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-Command', '[void][ScriptBlock]::Create([Console]::In.ReadToEnd())'], { input: script, encoding: 'utf8' })
+    expect(parsed.status, parsed.stderr).toBe(0)
+  }, 30_000)
   it('uses the system Windows PowerShell security module for the real NotSigned result', async () => {
     const root = await mkdtemp(join(tmpdir(), 'switcher-win-signature-'))
     const path = join(root, 'unsigned.ps1')

@@ -12,7 +12,7 @@ import { readBounded, verifyFile, type Baseline } from './update-differential'
 import { compareVersions, MANIFEST_NAME, validVersion, verifyUpdateManifest, type SignedManifest } from './update-manifest'
 import {
   assertMachineNsisTarget, assertPlainWindowsPath, assertWindowsSignature, encodedScript, executableName, getInstallation, getRegistrations,
-  installerArguments, invokeWindows, machineNsisTargetProbe, msiRemovalArguments, plainWindowsPathCommand,
+  installerArguments, invokeWindows, machineNsisTargetProbe, msiRemovalArguments, quotedWindowsPath,
   plainWindowsPathProbe, psQuote, runWindowsScript,
   verifyInstalledRegistration, verifyMsiIdentity, verifyWindowsExecutable,
   versionFromRegistration, type Installation
@@ -325,16 +325,16 @@ function Invoke-Installer([string]$exe, [string]$arguments, [switch]$Removing) {
 }
 `
 
-async function authorizeElevation(installation: Installation, next: PackageFile, previous: PackageFile, folder: string): Promise<InstallerJob | null> {
-  const signalPrefix = 'Local\\CodexSwitcherUpdate-' + token() + '-'
-  const statuses = ['installed', 'install-failed', 'restored', 'restore-failed']
+export function elevatedInstallerCommand(installation: Installation, next: PackageFile, previous: PackageFile, folder: string, signalPrefix: string) {
   const { install, rollback } = packageCommands(installation)
   const privateName = 'Switcher-update-' + token()
-  const flags = ['admin-install', 'admin-rollback', 'admin-commit', 'admin-cancel'] as const
-  const flag = (name: typeof flags[number]) => psQuote(join(folder, name))
   const script = `
     $env:PSModulePath = Join-Path $PSHOME 'Modules'
     Set-Location -LiteralPath ([Environment]::GetFolderPath('System'))
+    $signalDirectory = ${quotedWindowsPath(folder)}
+    $installDirectory = ${quotedWindowsPath(installation.directory)}
+    $nextSource = ${quotedWindowsPath(next.path)}
+    $previousSource = ${quotedWindowsPath(previous.path)}
     ${invokeInstallerFunction}
     ${plainWindowsPathProbe}
     ${machineNsisTargetProbe(installation, previous.candidate.asset.uninstallerHashes, next.candidate.asset.uninstallerHashes)}
@@ -342,17 +342,17 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
       $evt = [Threading.EventWaitHandle]::OpenExisting((${psQuote(signalPrefix)} + $status))
       try { [void]$evt.Set() } finally { $evt.Dispose() }
     }
-    function Wait-ForSignal([string[]]$paths) {
+    function Wait-ForSignal([string[]]$names) {
       $deadline = [DateTime]::UtcNow.AddMinutes(45)
       while ([DateTime]::UtcNow -lt $deadline) {
-        foreach ($item in $paths) {
-          if (Test-Path -LiteralPath $item -PathType Leaf) { return [IO.Path]::GetFileName($item) }
+        foreach ($name in $names) {
+          if (Test-Path -LiteralPath ([IO.Path]::Combine($signalDirectory, $name)) -PathType Leaf) { return $name }
         }
         Start-Sleep -Milliseconds 200
       }
       throw 'Update coordinator stopped responding'
     }
-    if ((Wait-ForSignal @(${flag('admin-cancel')},${flag('admin-install')})) -ne 'admin-install') { exit 31 }
+    if ((Wait-ForSignal @('admin-cancel','admin-install')) -ne 'admin-install') { exit 31 }
     $privateDirectory = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ${psQuote(privateName)}
     if (Test-Path -LiteralPath $privateDirectory) { throw 'Update staging path already exists' }
     $secureAcl = [Security.AccessControl.DirectorySecurity]::new()
@@ -372,12 +372,12 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
     $attempted = $false
     try {
       try {
-        ${plainWindowsPathCommand(installation.directory)}
+        Assert-PlainSwitcherPath $installDirectory
         Assert-SwitcherNsisTarget
-        ${plainWindowsPathCommand(next.path)}
-        ${plainWindowsPathCommand(previous.path)}
-        [IO.File]::Copy(${psQuote(next.path)}, $newPackage, $false)
-        [IO.File]::Copy(${psQuote(previous.path)}, $oldPackage, $false)
+        Assert-PlainSwitcherPath $nextSource
+        Assert-PlainSwitcherPath $previousSource
+        [IO.File]::Copy($nextSource, $newPackage, $false)
+        [IO.File]::Copy($previousSource, $oldPackage, $false)
         ${validatePackageScript('$newPackage', next)}
         ${validatePackageScript('$oldPackage', previous)}
         $attempted = $true
@@ -386,11 +386,11 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
       } catch {
         Send-Status 'install-failed'
       }
-      $decision = Wait-ForSignal @(${flag('admin-rollback')},${flag('admin-commit')},${flag('admin-cancel')})
+      $decision = Wait-ForSignal @('admin-rollback','admin-commit','admin-cancel')
       if ($decision -eq 'admin-rollback') {
         try {
           if ($attempted) {
-            ${plainWindowsPathCommand(installation.directory, true)}
+            Assert-PlainSwitcherPath $installDirectory -AllowMissingLeaf
             Assert-SwitcherNsisTarget -Recovering
             ${rollback}
           }
@@ -404,6 +404,12 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
     }
   `
   // Only the non-elevated wrapper creates feedback events. The elevated script never writes to the user staging area.
+  return encodedScript(script)
+}
+
+async function authorizeElevation(installation: Installation, next: PackageFile, previous: PackageFile, folder: string): Promise<InstallerJob | null> {
+  const signalPrefix = 'Local\\CodexSwitcherUpdate-' + token() + '-'
+  const statuses = ['installed', 'install-failed', 'restored', 'restore-failed']
   const wrapper = `
     $security = [Security.AccessControl.EventWaitHandleSecurity]::new()
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -445,7 +451,7 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
       foreach ($handle in $status.Values) { $handle.Dispose() }
     }
   `
-  const encoded = encodedScript(script)
+  const encoded = elevatedInstallerCommand(installation, next, previous, folder, signalPrefix)
   if (encoded.length > 30_000) throw new Error('Update script exceeds the Windows command limit')
   const child = runWindowsScript(wrapper)
   child.stderr.resume()
