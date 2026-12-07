@@ -57,7 +57,8 @@ public sealed partial class CodexUsageService
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            return CodexUsageResult.Failed("Codex не принял текущий токен. Откройте Codex под этим профилем, дождитесь обновления входа и попробуйте снова.");
+            return CodexUsageResult.Failed("Codex не принял текущий токен. Откройте Codex под этим профилем, дождитесь обновления входа и попробуйте снова.")
+                with { AccessTokenExpired = await UsageTokenRenewal.IsExpiredResponseAsync(response, cancellationToken) };
         }
 
         if (!response.IsSuccessStatusCode)
@@ -371,6 +372,7 @@ public sealed record CodexUsageResult(
     public CodexUsageWindow? Monthly { get; init; }
     public bool HasUnrecognizedWindows { get; init; }
     public string? PlanName { get; init; }
+    internal bool AccessTokenExpired { get; init; }
     public bool Retryable { get; init; }
     public BankedResets? Banked { get; init; }
     public string? AccountFingerprint { get; init; }
