@@ -71,9 +71,21 @@ internal static class UsageRefreshWorker
                     var data = input.Bytes is not null
                         ? await usage.FetchAsync(input.Bytes, cancellationToken, trackGrants)
                         : CodexUsageResult.Failed(input.Error!);
+                    if (data.AccessTokenExpired)
+                    {
+                        var renewed = await RenewRejectedInputAsync(database, layout, switcher, files, credentials,
+                            client, input, cancellationToken);
+                        if (renewed is not null)
+                        {
+                            input = renewed;
+                            try { data = await usage.FetchAsync(renewed.Bytes!, cancellationToken, trackGrants); }
+                            finally { Zero(renewed.Bytes); }
+                        }
+                    }
                     return (input, data);
                 }
-                catch (Exception ex) when (ex is HttpRequestException or IOException or System.Text.Json.JsonException ||
+                catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or
+                    CryptographicException or System.Text.Json.JsonException ||
                     ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
                 {
                     return (input, CodexUsageResult.Failed("Сервис лимитов временно недоступен.") with { Retryable = true });
@@ -124,6 +136,35 @@ internal static class UsageRefreshWorker
             foreach (var input in inputs)
                 Zero(input.Bytes);
         }
+    }
+
+    private static async Task<UsageInput?> RenewRejectedInputAsync(SqliteAppDatabase database, CodexHomeLayout layout,
+        AccountSwitcherService switcher, IFileSystem files, ProfileCredentialStore credentials, HttpClient client,
+        UsageInput rejected, CancellationToken token)
+    {
+        await using var guard = await ApplicationOperationGate.AcquireAsync(database, token);
+        if (!switcher.ListProfiles().Any(p => p.Name == rejected.Name)) return null;
+        var active = switcher.ReadActiveProfile();
+        var current = ReadInput(rejected.Name, layout, active, credentials, files);
+        if (current.Bytes is null) return null;
+        // A switch or Codex itself may already have supplied fresh credentials during the GET.
+        if (current.Version != rejected.Version) return current;
+
+        byte[]? live = null;
+        try
+        {
+            if (string.Equals(active, rejected.Name, StringComparison.OrdinalIgnoreCase)) return null;
+            if (files.FileExists(layout.AuthJsonPath)) live = files.ReadAllBytes(layout.AuthJsonPath);
+            var renewed = await UsageTokenRenewal.RenewAsync(client, current.Bytes, live, token);
+            if (renewed is null) return null;
+            try
+            {
+                credentials.Write(rejected.Name, renewed);
+                return new(rejected.Name, renewed, Convert.ToHexString(SHA256.HashData(renewed)), null);
+            }
+            catch { Zero(renewed); throw; }
+        }
+        finally { Zero(current.Bytes); Zero(live); }
     }
 
     internal static string ReadCredentialVersion(string name, CodexHomeLayout layout, string? active,
