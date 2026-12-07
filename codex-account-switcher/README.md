@@ -11,8 +11,8 @@
 ## Готовые portable exe
 
 ```text
-bin\Release\net8.0-windows\win-x64\publish\CodexAccountSwitcher.exe
-bin\Release\net8.0-windows\win-x86\publish\CodexAccountSwitcher.exe
+bin\Release\net8.0-windows\win-x64\publish\Svichka.Worker.exe
+bin\Release\net8.0-windows\win-x86\publish\Svichka.Worker.exe
 ```
 
 ## Установщик Windows
@@ -28,13 +28,13 @@ dotnet build .\InstallerX86\CodexAccountSwitcher.InstallerX86.wixproj -c Release
 Готовые установщики:
 
 ```text
-Installer\bin\Release\CodexAccountSwitcherSetup.msi
-InstallerX86\bin\Release\CodexAccountSwitcherSetup-x86.msi
+Installer\bin\Release\SvichkaSetup.msi
+InstallerX86\bin\Release\SvichkaSetup-x86.msi
 ```
 
 Windows 8/8.1 не являются целевой платформой. Для них отдельная legacy-ветка не поддерживается.
 
-Установщик показывает обычный мастер установки WiX: можно выбрать папку установки и отключить дополнительный ярлык на рабочем столе через выбор компонентов. Ярлык в меню Start создаётся для запуска программы. Удаление выполняется стандартно через Windows: `Приложения` -> `Установленные приложения` -> `Codex Account Switcher` -> `Удалить`. Локальные профили, база настроек и `auth.json` в установщик не попадают.
+Установщик показывает обычный мастер установки WiX: можно выбрать папку установки и отключить дополнительный ярлык на рабочем столе через выбор компонентов. Ярлык в меню Start создаётся для запуска программы. Удаление выполняется стандартно через Windows: `Приложения` -> `Установленные приложения` -> `Svichka` -> `Удалить`. Локальные профили, база настроек и `auth.json` в установщик не попадают.
 
 Иконка приложения берётся из `Assets\AppIcon.ico` и используется в portable exe, окнах программы, ярлыках установщика и списке установленных программ Windows.
 
@@ -91,17 +91,9 @@ Windows 8/8.1 не являются целевой платформой. Для 
 
 Для активного профиля используется текущий live `auth.json`, для остальных — сохранённый `auth.json` в папке профиля. Приложение читает только `access_token` и `account_id`, делает запрос к ChatGPT usage endpoint и сразу забывает эти значения. Токены не выводятся, не пишутся в журнал и не сохраняются в SQLite.
 
-## Remote API
+## API и подключения
 
-Приложение можно запустить в опциональном API-режиме:
-
-```powershell
-CodexAccountSwitcher.exe --remote-api
-```
-
-API использует ту же логику, что и интерфейс программы: список профилей, переключение аккаунта, просмотр лимитов, запуск/остановку Codex и безопасные системные действия. Все маршруты, кроме `/health`, требуют `Authorization: Bearer <CODEX_REMOTE_API_TOKEN>`.
-
-Публичная документация API находится в `docs\REMOTE_API.md`. Telegram-бот не входит в этот слой: бот можно потом перенастроить на опубликованный API, не перенося в репозиторий токены, chat id, `.env` или личные сетевые адреса.
+Включи локальный API в Свичке, выбери порт и создай ключ с нужными группами и правами. Для ПК за NAT используй исходящее HTTPS-подключение к Linux-контейнеру соответствующей версии. [Маршруты и настройка](../docs/LOCAL_API.md).
 
 ## Безопасность
 

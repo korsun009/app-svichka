@@ -66,7 +66,11 @@ public sealed record CodexProcessInfo(string ProcessName, int ProcessId, string?
 
 public sealed record SwitchResult(bool Success, string? ActiveProfile, string Message, string? BackupDirectory, string? Warning = null)
 {
+    internal bool DraftsUnverified { get; init; }
+    internal int AvailableDrafts { get; init; }
+    internal int RestoredDrafts { get; init; }
     internal ChatContinuationOutcome? Continuation { get; init; }
+    internal PendingChatObservation? Observation { get; init; }
 }
 
 public sealed record FileInventoryItem(
@@ -81,20 +85,4 @@ public sealed record ActiveProfileState(
     [property: JsonPropertyName("activeProfile")] string ActiveProfile,
     [property: JsonPropertyName("lastSwitchUtc")] DateTimeOffset LastSwitchUtc);
 
-public sealed record RemoteConnectionSummary(
-    string Id,
-    string DisplayName,
-    string Type,
-    string Endpoint,
-    bool HasToken,
-    DateTimeOffset CreatedUtc);
-
 public sealed record RemoteConnectionTestResult(bool Success, int? StatusCode, string Message);
-
-internal sealed record StoredRemoteConnection(
-    string Id,
-    string DisplayName,
-    string Type,
-    string Endpoint,
-    byte[] ProtectedToken,
-    DateTimeOffset CreatedUtc);

@@ -92,6 +92,12 @@ public sealed partial class DesktopBridgeServer
             if ((command is "setCodexHome" or "addProfile" or "importProfiles") ||
                 (command is "finishProfileLogin" or "createProfileFromCurrentLogin" or "captureProfile" or "switchProfile" or "restoreBackup") && data is SwitchResult { Success: true })
                 UsageRefreshWorker.RequestRefresh(_database);
+            if (ApiCatalog.Actions.FirstOrDefault(a => a.Write && a.Command == command) is {} action)
+            {
+                // A failed cache invalidation must never turn a completed local action into a reported failure.
+                try { _database.SetSetting("apiStateRevision." + action.Group, Guid.NewGuid().ToString("N")); }
+                catch (Microsoft.Data.Sqlite.SqliteException) { }
+            }
             return data;
         }
         catch
@@ -129,7 +135,8 @@ public sealed partial class DesktopBridgeServer
                 return new DesktopLimitDto(profile.Name, profile.DisplayName, false, null, null, null,
                     profile.HasAuthJson ? null : "Вход не сохранён.");
             return new DesktopLimitDto(profile.Name, profile.DisplayName, usage.Success,
-                usage.FiveHour, usage.Weekly, usage.FetchedAt, usage.Success ? null : usage.Message);
+                usage.FiveHour, usage.Weekly, usage.FetchedAt, usage.Success ? null : usage.Message, usage.PlanName, usage.Banked,
+                usage.Monthly, usage.HasUnrecognizedWindows);
         }).ToArray();
     }
 

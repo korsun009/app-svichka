@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { updateWindow } from './update-window'
+import { app, dialog } from 'electron'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
@@ -7,20 +8,22 @@ import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { copyOwnedFiles, createOwnedUpdateDirectory, removeUpdateDirectory, replacePortableFiles, snapshotSwitcherDatabase } from './portable-update-files'
 import { createUpdateRequest, downloadRelease, githubAsset, type Candidate } from './release-download'
-import { readBounded, verifyFile, type Baseline, type TransferProgress } from './update-differential'
+import { readBounded, verifyFile, type Baseline } from './update-differential'
 import { compareVersions, MANIFEST_NAME, validVersion, verifyUpdateManifest, type SignedManifest } from './update-manifest'
 import {
   assertMachineNsisTarget, assertPlainWindowsPath, assertWindowsSignature, encodedScript, executableName, getInstallation, getRegistrations,
-  installerArguments, invokeWindows, machineNsisTargetProbe, msiRemovalArguments, plainWindowsPathCommand,
+  installerArguments, invokeWindows, machineNsisTargetProbe, msiRemovalArguments, quotedWindowsPath,
   plainWindowsPathProbe, psQuote, runWindowsScript,
   verifyInstalledRegistration, verifyMsiIdentity, verifyWindowsExecutable,
   versionFromRegistration, type Installation
 } from './windows-installation'
 import { UpdateManager } from './update-manager'
+import { CatalogContentError, GithubUnavailable } from './github-catalog'
 import { ReleaseNetworkWorker } from './release-network'
 import { createReleaseDiscoveryCache } from './release-discovery-cache'
 import type { BackendClient } from './backend-client'
 import { createFixtureReleaseManager } from './update-test-fixture'
+import { WORKER_EXECUTABLE } from '../shared/branding'
 
 const validToken = (token: string | undefined): token is string => Boolean(token && /^[a-f0-9]{32}$/.test(token))
 const token = () => randomUUID().replaceAll('-', '')
@@ -178,7 +181,7 @@ async function handoff(candidate: Candidate, installation: Installation, drain: 
 export function createReleaseManager({ bridge, stopForUpdate }: { bridge: BackendClient; stopForUpdate: () => Promise<boolean> }): UpdateManager {
   if (!app.isPackaged && process.env.CODEX_SWITCHER_E2E === '1' && process.env.CODEX_SWITCHER_E2E_UPDATE_URL) return createFixtureReleaseManager(bridge)
   const network = new ReleaseNetworkWorker()
-  let catalogTag: string | undefined
+  const catalogTags: Partial<Record<'catalog' | 'resets', string>> = {}
   let installation: Installation | undefined
   const currentVersion = app.getVersion()
   return new UpdateManager({
@@ -188,15 +191,22 @@ export function createReleaseManager({ bridge, stopForUpdate }: { bridge: Backen
     discover: async () => { installation = await getInstallation(); return network.discover(installation, currentVersion) },
     handoff: candidate => handoff(candidate, installation!, stopForUpdate),
     refreshCatalog: async () => {
-      const next = await network.readCatalog(catalogTag)
-      if (!next) return
-      if (!(await bridge.invoke('importCodexCompatibility', { catalog: next.catalog })).ok) throw new Error('Invalid compatibility catalog')
-      catalogTag = next.etag
+      const results = await Promise.allSettled((['catalog', 'resets'] as const).map(async kind => {
+        const next = await network.readCatalog(catalogTags[kind], kind)
+        if (!next) return
+        const command = kind === 'catalog' ? 'importCodexCompatibility' : 'importResetAnnouncements'
+        if (!(await bridge.invoke(command, { catalog: next.catalog })).ok) throw new CatalogContentError('Invalid catalog')
+        catalogTags[kind] = next.etag
+      }))
+      const offline = results.find(result => result.status === 'rejected' && result.reason instanceof GithubUnavailable)
+      if (offline?.status === 'rejected') throw offline.reason
+      if (results.every(result => result.status === 'rejected' && !(result.reason instanceof CatalogContentError))) throw new Error('Could not update catalogs')
     },
     stopNetwork: () => network.stop(),
     loadDismissal: async () => {
       const response = await bridge.invoke<string>('getDismissedRelease')
-      return response.ok ? response.data : null
+      if (!response.ok) throw new Error('Cannot read update reminder')
+      return response.data
     },
     saveDismissal: async version => {
       if (!(await bridge.invoke('dismissRelease', { version })).ok) throw new Error('Cannot save update dismissal')
@@ -268,52 +278,6 @@ async function rememberBaseline(request: Request, download: Awaited<ReturnType<t
   await maintainBaselineCache(request.candidate.version)
 }
 
-const messages = {
-  ru: { title: 'Обновление Switcher', preparing: 'Подготавливаем обновление…', downloading: 'Загружаем установщик', differential: 'Загружаем только изменения',
-    installing: 'Устанавливаем обновление…', opening: 'Проверяем запуск новой версии…', uac: 'Windows не разрешила установить обновление. Повторить запрос?',
-    retry: 'Повторить', cancel: 'Отмена', failed: 'Обновить Switcher не удалось.', recovered: 'Открываем прежнюю версию.' },
-  en: { title: 'Switcher update', preparing: 'Preparing the update…', downloading: 'Downloading the full package', differential: 'Downloading changed blocks',
-    installing: 'Installing the update…', opening: 'Checking that the new version opens…', uac: 'Windows did not approve installation. Ask again?',
-    retry: 'Try again', cancel: 'Cancel', failed: 'Switcher could not update.', recovered: 'Reopening the previous version.' },
-  zh: { title: 'Switcher 更新', preparing: '正在准备更新…', downloading: '正在下载完整安装包', differential: '仅下载更改的部分',
-    installing: '正在安装更新…', opening: '正在检查新版本能否启动…', uac: 'Windows 未授权安装。是否重试？',
-    retry: '重试', cancel: '取消', failed: 'Switcher 更新失败。', recovered: '正在打开原有版本。' }
-}
-
-async function updateWindow(version: string) {
-  const locale = (app.getLocale() || 'en').slice(0, 2)
-  const copy = messages[locale as keyof typeof messages] ?? messages.en
-  const window = new BrowserWindow({ width: 420, height: 215, resizable: false, maximizable: false, minimizable: false, show: false,
-    title: copy.title, backgroundColor: '#1c1d21', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
-  window.on('close', event => event.preventDefault())
-  window.setMenuBarVisibility(false)
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', event => event.preventDefault())
-  const svgFree = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-    <style>body{margin:24px;font:15px system-ui;color:#f2f1f1;background:#1c1d21}
-    h1{font-size:23px;margin:0 0 13px}p{margin:12px 0;color:#c6c6cd}
-    progress{width:100%;height:12px;accent-color:#ffa675}small{color:#c6c6cd}</style></head>
-    <body><h1>${copy.title} ${version}</h1><p id="step">${copy.preparing}</p><progress max="100"></progress><p><small id="bytes"></small></p></body></html>`
-  await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(svgFree))
-  window.show()
-  let last = 0
-  function show(step: string, percent: number | null = null, stats = '') {
-    if (!window.isDestroyed()) void window.webContents.executeJavaScript(`
-      document.querySelector('#step').textContent = ${JSON.stringify(step)};
-      document.querySelector('#bytes').textContent = ${JSON.stringify(stats)};
-      const bar = document.querySelector('progress');
-      ${percent === null ? "bar.removeAttribute('value')" : 'bar.value = ' + Math.max(0, Math.min(100, percent))}
-    `).catch(() => undefined)
-  }
-  function report(progress: TransferProgress) {
-    if (Date.now() - last < 150 && progress.written !== progress.total && progress.written !== 0) return
-    last = Date.now()
-    show(copy[progress.mode === 'full' ? 'downloading' : 'differential'], progress.written / progress.total * 100,
-      new Intl.NumberFormat(locale, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 1 }).format(progress.network / 1_000_000))
-  }
-  return { window, copy, show, report }
-}
-
 interface PackageFile { candidate: Candidate; path: string }
 interface InstallerJob {
   install(): Promise<void>
@@ -345,9 +309,10 @@ function packageCommands(installation: Installation) {
 
 function validatePackageScript(variable: string, file: PackageFile) {
   return [
+    'if ((Get-Item -LiteralPath ' + variable + ').Length -ne ' + file.candidate.asset.size + ") { throw 'Invalid update installer size' }",
     "if ((Get-FileHash -LiteralPath " + variable + " -Algorithm SHA256).Hash -ine '" + file.candidate.asset.sha256 +
       "') { throw 'Invalid update installer hash' }",
-    assertWindowsSignature(variable)
+    assertWindowsSignature(variable, file.candidate.asset.allowNotSigned)
   ].join('\n')
 }
 
@@ -363,34 +328,34 @@ function Invoke-Installer([string]$exe, [string]$arguments, [switch]$Removing) {
 }
 `
 
-async function authorizeElevation(installation: Installation, next: PackageFile, previous: PackageFile, folder: string): Promise<InstallerJob | null> {
-  const signalPrefix = 'Local\\CodexSwitcherUpdate-' + token() + '-'
-  const statuses = ['installed', 'install-failed', 'restored', 'restore-failed']
+export function elevatedInstallerCommand(installation: Installation, next: PackageFile, previous: PackageFile, folder: string, signalPrefix: string) {
   const { install, rollback } = packageCommands(installation)
   const privateName = 'Switcher-update-' + token()
-  const flags = ['admin-install', 'admin-rollback', 'admin-commit', 'admin-cancel'] as const
-  const flag = (name: typeof flags[number]) => psQuote(join(folder, name))
   const script = `
     $env:PSModulePath = Join-Path $PSHOME 'Modules'
     Set-Location -LiteralPath ([Environment]::GetFolderPath('System'))
+    $signalDirectory = ${quotedWindowsPath(folder)}
+    $installDirectory = ${quotedWindowsPath(installation.directory)}
+    $nextSource = ${quotedWindowsPath(next.path)}
+    $previousSource = ${quotedWindowsPath(previous.path)}
     ${invokeInstallerFunction}
     ${plainWindowsPathProbe}
-    ${machineNsisTargetProbe(installation)}
+    ${machineNsisTargetProbe(installation, previous.candidate.asset.uninstallerHashes, next.candidate.asset.uninstallerHashes)}
     function Send-Status([string]$status) {
       $evt = [Threading.EventWaitHandle]::OpenExisting((${psQuote(signalPrefix)} + $status))
       try { [void]$evt.Set() } finally { $evt.Dispose() }
     }
-    function Wait-ForSignal([string[]]$paths) {
+    function Wait-ForSignal([string[]]$names) {
       $deadline = [DateTime]::UtcNow.AddMinutes(45)
       while ([DateTime]::UtcNow -lt $deadline) {
-        foreach ($item in $paths) {
-          if (Test-Path -LiteralPath $item -PathType Leaf) { return [IO.Path]::GetFileName($item) }
+        foreach ($name in $names) {
+          if (Test-Path -LiteralPath ([IO.Path]::Combine($signalDirectory, $name)) -PathType Leaf) { return $name }
         }
         Start-Sleep -Milliseconds 200
       }
       throw 'Update coordinator stopped responding'
     }
-    if ((Wait-ForSignal @(${flag('admin-cancel')},${flag('admin-install')})) -ne 'admin-install') { exit 31 }
+    if ((Wait-ForSignal @('admin-cancel','admin-install')) -ne 'admin-install') { exit 31 }
     $privateDirectory = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ${psQuote(privateName)}
     if (Test-Path -LiteralPath $privateDirectory) { throw 'Update staging path already exists' }
     $secureAcl = [Security.AccessControl.DirectorySecurity]::new()
@@ -410,12 +375,12 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
     $attempted = $false
     try {
       try {
-        ${plainWindowsPathCommand(installation.directory)}
+        Assert-PlainSwitcherPath $installDirectory
         Assert-SwitcherNsisTarget
-        ${plainWindowsPathCommand(next.path)}
-        ${plainWindowsPathCommand(previous.path)}
-        [IO.File]::Copy(${psQuote(next.path)}, $newPackage, $false)
-        [IO.File]::Copy(${psQuote(previous.path)}, $oldPackage, $false)
+        Assert-PlainSwitcherPath $nextSource
+        Assert-PlainSwitcherPath $previousSource
+        [IO.File]::Copy($nextSource, $newPackage, $false)
+        [IO.File]::Copy($previousSource, $oldPackage, $false)
         ${validatePackageScript('$newPackage', next)}
         ${validatePackageScript('$oldPackage', previous)}
         $attempted = $true
@@ -424,11 +389,11 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
       } catch {
         Send-Status 'install-failed'
       }
-      $decision = Wait-ForSignal @(${flag('admin-rollback')},${flag('admin-commit')},${flag('admin-cancel')})
+      $decision = Wait-ForSignal @('admin-rollback','admin-commit','admin-cancel')
       if ($decision -eq 'admin-rollback') {
         try {
           if ($attempted) {
-            ${plainWindowsPathCommand(installation.directory, true)}
+            Assert-PlainSwitcherPath $installDirectory -AllowMissingLeaf
             Assert-SwitcherNsisTarget -Recovering
             ${rollback}
           }
@@ -442,6 +407,12 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
     }
   `
   // Only the non-elevated wrapper creates feedback events. The elevated script never writes to the user staging area.
+  return encodedScript(script)
+}
+
+async function authorizeElevation(installation: Installation, next: PackageFile, previous: PackageFile, folder: string): Promise<InstallerJob | null> {
+  const signalPrefix = 'Local\\CodexSwitcherUpdate-' + token() + '-'
+  const statuses = ['installed', 'install-failed', 'restored', 'restore-failed']
   const wrapper = `
     $security = [Security.AccessControl.EventWaitHandleSecurity]::new()
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -483,7 +454,7 @@ async function authorizeElevation(installation: Installation, next: PackageFile,
       foreach ($handle in $status.Values) { $handle.Dispose() }
     }
   `
-  const encoded = encodedScript(script)
+  const encoded = elevatedInstallerCommand(installation, next, previous, folder, signalPrefix)
   if (encoded.length > 30_000) throw new Error('Update script exceeds the Windows command limit')
   const child = runWindowsScript(wrapper)
   child.stderr.resume()
@@ -604,7 +575,7 @@ async function runHelper(id: string) {
         if (compareVersions(recoveryFile.candidate.version, '3.1.0') < 0) {
           throw new Error('A protected NSIS recovery package is unavailable for the previous version')
         }
-        await invokeWindows(assertMachineNsisTarget(installation))
+        await invokeWindows(assertMachineNsisTarget(installation, recoveryFile.candidate.asset.uninstallerHashes))
       }
       job = (await authorizeElevation(installation, next, recoveryFile, folder)) ?? undefined
       if (!job) {
@@ -633,15 +604,15 @@ async function runHelper(id: string) {
       const incoming = join(folder, 'portable')
       await invokeWindows(
         'Expand-Archive -LiteralPath ' + psQuote(downloaded.destination) + ' -DestinationPath ' + psQuote(incoming), 300_000)
-      await verifyWindowsExecutable(join(incoming, executableName))
-      await verifyWindowsExecutable(join(incoming, 'resources', 'backend', 'CodexAccountSwitcher.exe'))
+      await verifyWindowsExecutable(join(incoming, executableName), request.candidate.asset.allowNotSigned)
+      await verifyWindowsExecutable(join(incoming, 'resources', 'backend', WORKER_EXECUTABLE), request.candidate.asset.allowNotSigned)
       await marker(folder, 'installation-started')
       rollbackFiles = await replacePortableFiles(installation.directory, incoming, join(folder, 'old'))
     } else {
       if (!recoveryFile) throw new Error('The previous installer could not be prepared')
       await verifyFile(recoveryFile.path, recoveryFile.candidate.asset)
-      await verifyWindowsExecutable(recoveryFile.path)
-      await verifyWindowsExecutable(downloaded.destination)
+      await verifyWindowsExecutable(recoveryFile.path, recoveryFile.candidate.asset.allowNotSigned)
+      await verifyWindowsExecutable(downloaded.destination, request.candidate.asset.allowNotSigned)
       if (installation.kind === 'msi') {
         const oldCode = await verifyMsiIdentity(recoveryFile.path, installation, request.currentVersion)
         if (oldCode.toUpperCase() !== installation.registration?.key.toUpperCase()) throw new Error('The prior MSI does not match the registration')

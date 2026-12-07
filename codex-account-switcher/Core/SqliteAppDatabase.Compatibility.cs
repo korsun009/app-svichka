@@ -19,10 +19,10 @@ public sealed partial class SqliteAppDatabase
         if (offer is not null)
         {
             if (offer.Length > MaximumReleaseOfferLength)
-                throw new ArgumentException("Switcher release offer exceeds storage limit.");
+                throw new ArgumentException($"{Localizer.AppName} release offer exceeds storage limit.");
             using var parsed = JsonDocument.Parse(offer);
             if (parsed.RootElement.ValueKind != JsonValueKind.Object)
-                throw new ArgumentException("Invalid Switcher release offer.");
+                throw new ArgumentException($"Invalid {Localizer.AppName} release offer.");
         }
         // Authenticity and installation matching are checked by the Electron update client on every read.
         SetSetting(ReleaseOfferKey, offer ?? "");
@@ -179,12 +179,14 @@ public sealed partial class SqliteAppDatabase
     internal string? GetDismissedRelease()
     {
         var value = GetSetting(DismissedReleaseKey);
+        var deadline = GetSetting("releaseRemindAfter");
+        if (DateTimeOffset.TryParse(deadline, out var until) && until <= DateTimeOffset.UtcNow) return null;
         return ParseSwitcherRelease(value) is not null ? value : null;
     }
 
     internal string DismissRelease(string version)
     {
-        var next = ParseSwitcherRelease(version) ?? throw new ArgumentException("Invalid Switcher release version.");
+        var next = ParseSwitcherRelease(version) ?? throw new ArgumentException($"Invalid {Localizer.AppName} release version.");
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var command = connection.CreateCommand();
@@ -192,13 +194,26 @@ public sealed partial class SqliteAppDatabase
         command.Parameters.AddWithValue("$key", DismissedReleaseKey);
         command.CommandText = "SELECT Value FROM Settings WHERE Key = $key";
         var previous = command.ExecuteScalar() as string;
-        if (ParseSwitcherRelease(previous) is { } parsed && parsed >= next)
+        if (ParseSwitcherRelease(previous) is { } parsed && parsed > next)
             return previous!;
+        if (previous == version)
+        {
+            command.CommandText = "SELECT Value FROM Settings WHERE Key='releaseRemindAfter'";
+            if (DateTimeOffset.TryParse(command.ExecuteScalar() as string, out var until) && until > DateTimeOffset.UtcNow)
+                return version;
+        }
         command.CommandText = """
             INSERT INTO Settings(Key, Value) VALUES ($key, $version)
             ON CONFLICT (Key) DO UPDATE SET Value = excluded.Value;
             """;
         command.Parameters.AddWithValue("$version", version);
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT Value FROM Settings WHERE Key='releaseReminderCount'";
+        var count = previous == version && int.TryParse(command.ExecuteScalar() as string, out var saved)
+            ? Math.Clamp(saved, 0, 36500) + 1 : 1;
+        command.CommandText = "INSERT OR REPLACE INTO Settings(Key,Value) VALUES ('releaseReminderCount',$count),('releaseRemindAfter',$until)";
+        command.Parameters.AddWithValue("$count", count.ToString());
+        command.Parameters.AddWithValue("$until", DateTimeOffset.UtcNow.AddDays(count).ToString("O"));
         command.ExecuteNonQuery();
         transaction.Commit();
         return version;

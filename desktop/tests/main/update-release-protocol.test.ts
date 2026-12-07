@@ -20,9 +20,71 @@ const c = createHash('sha256').update('c').digest('base64')
 const map = (checksums: string[]) => gzipSync(JSON.stringify({ version: '2', files: [{ name: 'file', offset: 0, sizes: checksums.map(() => 3), checksums }] }))
 
 describe('signed update metadata', () => {
+  it('signs the final x64 and x86 artifacts and machine uninstallers with the independent release key', async () => {
+    const { spawnSync } = await import('node:child_process')
+    const { mkdtemp, readFile, writeFile, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { resolve, join } = await import('node:path')
+    const dir = await mkdtemp(join(tmpdir(), 'switcher-metadata-'))
+    const version = '4.1.0'
+    try {
+      // Only a temporary copy of the publisher trusts this fixture's key.
+      const source = await readFile(resolve(__dirname, '../../../scripts/make-switcher-update.mjs'), 'utf8')
+      const { TRUST } = await import('../../src/main/update-manifest')
+      const spki = (key: typeof keys.publicKey) => key.export({ format: 'der', type: 'spki' }).toString('base64')
+      const script = join(dir, 'publisher.mjs')
+      await writeFile(script, source.replace(spki(TRUST.key), spki(keys.publicKey)))
+      const input = keys.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64')
+      for (const [index, suffix] of ['', 'x64-', 'ia32-'].entries()) {
+        await writeFile(join(dir, `Svichka-${version}-${suffix}Setup.__uninstaller.exe.verify.exe`), String(index))
+      }
+      for (const arch of ['x64', 'ia32'] as const) {
+        for (const kind of ['portable', 'msi', 'nsis'] as const) {
+          const name = assetName(version, { kind, arch })
+          await writeFile(join(dir, name), 'fixture')
+          if (kind === 'nsis') await writeFile(join(dir, name + '.range.blockmap'), map([a, b]))
+        }
+      }
+      const run = (key: string) => spawnSync(process.execPath, [script, dir, dir, version, 'sign-unsigned'], { input: key, encoding: 'utf8' })
+      const other = generateKeyPairSync('ed25519').privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64')
+      expect(run(other).status).not.toBe(0)
+      const signed = run(input)
+      expect(signed.status, signed.stderr).toBe(0)
+      const envelope = JSON.parse(await readFile(join(dir, 'switcher-updates.json'), 'utf8'))
+      const manifest = verifyUpdateManifest(envelope, version, { id: TRUST.id, key: keys.publicKey })
+      expect(manifest.artifacts).toHaveLength(6)
+      for (const asset of manifest.artifacts) {
+        expect(asset).toMatchObject({ allowNotSigned: true, size: 7, sha256: createHash('sha256').update('fixture').digest('hex') })
+        if (asset.kind === 'nsis') expect(asset.uninstallerHashes).toEqual([asset.arch === 'x64' ? '1' : '2', '0']
+          .map(bytes => createHash('sha256').update(bytes).digest('hex')))
+      }
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+  it('requires an authenticated schema 2 to accept a package without Authenticode', () => {
+    const hashes = ['1'.repeat(64), '2'.repeat(64)]
+    const nsis = { ...artifact, uninstallerHashes: hashes }
+    const signed = envelope({ ...manifest, schema: 2, artifacts: [nsis] })
+    expect(verifyUpdateManifest(signed, manifest.version, trust).artifacts[0])
+      .toMatchObject({ allowNotSigned: true, uninstallerHashes: hashes })
+    expect(verifyUpdateManifest(envelope({ ...manifest, artifacts: [{ ...nsis, allowNotSigned: true }] }),
+      manifest.version, trust).artifacts[0]).not.toHaveProperty('allowNotSigned')
+    for (const invalid of [undefined, [], ['not a digest'], Array(4).fill(hashes[0])]) {
+      expect(() => verifyUpdateManifest(envelope({ ...manifest, schema: 2, artifacts: [{ ...artifact, uninstallerHashes: invalid }] }),
+        manifest.version, trust)).toThrow()
+    }
+    expect(() => verifyUpdateManifest({ ...signed, signature: Buffer.alloc(64).toString('base64') }, manifest.version, trust)).toThrow()
+  })
   it('accepts the pinned key and exact type, architecture and tag', () => {
     expect(verifyUpdateManifest(envelope(manifest), '3.1.0', trust).artifacts).toEqual([artifact])
     expect(() => verifyUpdateManifest(envelope(manifest), '3.2.0', trust)).toThrow()
+  })
+  it('keeps the previous filenames for rollback and requires Svichka names for new versions', () => {
+    expect(assetName('3.1.1', { kind: 'msi', arch: 'x64' })).toBe('Codex-Account-Switcher-3.1.1-x64-Setup.msi')
+    const version = '3.1.2'
+    const renamed = { ...artifact, name: 'Svichka-3.1.2-x64-Setup.exe' }
+    expect(verifyUpdateManifest(envelope({ ...manifest, version, artifacts: [renamed] }), version, trust).artifacts).toEqual([renamed])
+    const obsolete = { ...renamed, name: 'Codex-Account-Switcher-3.1.2-x64-Setup.exe' }
+    expect(() => verifyUpdateManifest(envelope({ ...manifest, version, artifacts: [obsolete] }), version, trust)).toThrow('Invalid update asset')
   })
   it('rejects traversal, duplicate artifacts, wrong product and a tampered signature', () => {
     expect(() => verifyUpdateManifest(envelope({ ...manifest, artifacts: [{ ...artifact, name: '../update.exe' }] }), '3.1.0', trust)).toThrow()
@@ -50,6 +112,18 @@ describe('differential transport', () => {
 })
 
 describe('release discovery and recovery after network failures', () => {
+  it('uses the new repository for compatibility reports, the catalog and update assets', async () => {
+    const { compatibilityIssuesUrl, githubAsset, readCompatibilityCatalog, releasePage } = await import('../../src/main/release-download')
+    expect(compatibilityIssuesUrl).toBe('https://github.com/korsun009/app-svichka/issues')
+    expect(releasePage).toBe('https://github.com/korsun009/app-svichka/releases')
+    expect(githubAsset('3.1.1', 'switcher-updates.json'))
+      .toBe('https://github.com/korsun009/app-svichka/releases/download/v3.1.1/switcher-updates.json')
+    await expect(readCompatibilityCatalog(async url => {
+      expect(url).toBe('https://raw.githubusercontent.com/korsun009/app-svichka/main/codex-compatibility.json')
+      return new Response('catalog')
+    })).resolves.toBe('catalog')
+  })
+
   it('selects only a newer stable release for the exact installation kind and architecture', async () => {
     const { discoverRelease } = await import('../../src/main/release-download')
     const version = '3.1.0'
@@ -57,7 +131,11 @@ describe('release discovery and recovery after network failures', () => {
     const release = { tag_name: 'v' + version, draft: false, prerelease: false,
       assets: [{ name: artifact.name, size: artifact.size }, { name: 'switcher-updates.json', size: 500 }] }
     const verify = (data: unknown, tag: string) => verifyUpdateManifest(data, tag, trust)
-    const respond = (value: object) => async (url: string) => Response.json(url.endsWith('.json') ? signed : value)
+    const respond = (value: object) => async (url: string) => {
+      if (url === 'https://api.github.com/repos/korsun009/app-svichka/releases/latest') return Response.json(value)
+      expect(url).toBe('https://github.com/korsun009/app-svichka/releases/download/v3.1.0/switcher-updates.json')
+      return Response.json(signed)
+    }
     await expect(discoverRelease(respond(release), { arch, kind }, '3.0.0', verify)).resolves.toMatchObject({ version, asset: artifact })
     await expect(discoverRelease(respond(release), { arch, kind }, version, verify)).resolves.toBeNull()
     await expect(discoverRelease(respond({ ...release, prerelease: true }), { arch, kind }, '3.0.0', verify)).resolves.toBeNull()

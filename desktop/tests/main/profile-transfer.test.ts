@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => any>(), save: vi.fn(), open: vi.fn() }))
 vi.mock('electron', () => ({ dialog: { showSaveDialog: mocks.save, showOpenDialog: mocks.open }, ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => mocks.handlers.set(name, fn), removeHandler: vi.fn() }, nativeTheme: {} }))
+import { createTranslator } from '../../src/renderer/src/locales/i18n'
 import { registerIpc } from '../../src/main/ipc'
 import type { BackendClient } from '../../src/main/backend-client'
 import type { UpdateManager } from '../../src/main/update-manager'
@@ -47,7 +48,7 @@ it('rejects a foreign folder picker request and treats cancel or an empty select
     .mockResolvedValueOnce({ canceled: true, filePaths: ['X:/ignored'] })
     .mockResolvedValueOnce({ canceled: false, filePaths: [] })
   await expect(selectHome(trusted, 'Invalid\nTitle')).resolves.toBeNull()
-  expect(mocks.open).toHaveBeenLastCalledWith({ title: 'Select Codex Home', properties: ['openDirectory', 'dontAddToRecent'] })
+  expect(mocks.open).toHaveBeenLastCalledWith({ title: createTranslator('ru')('firstRun.chooseFolder'), properties: ['openDirectory', 'dontAddToRecent'] })
   await expect(selectHome(trusted)).resolves.toBeNull()
   expect(invoke).not.toHaveBeenCalled()
 })

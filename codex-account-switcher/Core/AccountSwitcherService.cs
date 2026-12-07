@@ -174,8 +174,26 @@ public sealed partial class AccountSwitcherService
         string? backupDirectory = null;
         var stopped = false;
         var launchAttempted = false;
+        ComposerDrafts? drafts = null;
+        bool draftCheckFailed = false;
+        static bool DraftStorageError(Exception ex) => ex is IOException or UnauthorizedAccessException or
+            Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException;
+        void RecoverDrafts(bool running)
+        {
+            try { drafts?.Restore(_layout.CodexHome, afterLaunch: running); }
+            catch (Exception ex) when (DraftStorageError(ex)) { draftCheckFailed = true; }
+        }
+        SwitchResult WithDrafts(SwitchResult result) => result with
+        {
+            AvailableDrafts = drafts?.Available ?? 0,
+            RestoredDrafts = drafts?.Restored ?? 0,
+            DraftsUnverified = draftCheckFailed || drafts?.Incomplete == true
+        };
         try
         {
+            var observationOwner = Guid.NewGuid().ToString("N");
+            var observationDatabase = _profileStore as SqliteAppDatabase;
+            observationDatabase?.SetSetting(PendingChatObservation.OwnerKey, observationOwner);
             ChatSessionSnapshot? chatSnapshot = null;
             var continueChats = _continueChats();
             var realtimeChats = _realtimeChats();
@@ -213,6 +231,8 @@ public sealed partial class AccountSwitcherService
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
+            try { drafts = ChatMonitorWorker.CaptureDraftsForTransition(_layout.CodexHome); }
+            catch (Exception ex) when (DraftStorageError(ex)) { draftCheckFailed = true; }
             try
             {
                 await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
@@ -225,7 +245,8 @@ public sealed partial class AccountSwitcherService
                 try
                 {
                     await _processService.ReopenCodexAsync(cancellationToken);
-                    return new SwitchResult(false, previousProfile, $"{failure} Окно Codex доступно с прежним входом.", null);
+                    RecoverDrafts(running: true);
+                    return WithDrafts(new SwitchResult(false, previousProfile, $"{failure} Окно Codex доступно с прежним входом.", null));
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -272,10 +293,13 @@ public sealed partial class AccountSwitcherService
                 WriteActiveProfile(profile.Name);
             }
             _chatSessions?.InvalidateColdStart();
+            RecoverDrafts(running: false);
             launchAttempted = true;
             await _processService.LaunchFreshCodexAsync(cancellationToken);
             var windowReady = System.Diagnostics.Stopwatch.GetTimestamp();
             var readyAt = DateTimeOffset.UtcNow;
+            RecoverDrafts(running: true);
+            if (draftCheckFailed || drafts?.Incomplete == true) chatWarning ??= "draftsUnavailable";
 
             if (continueChats && chatSnapshot is not null && _chatSessions is not null)
             {
@@ -284,7 +308,7 @@ public sealed partial class AccountSwitcherService
                 try
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(90));
+                    timeout.CancelAfter(TimeSpan.FromMinutes(3));
                     await using var recovery = new SwitchRecovery(_profileStore as SqliteAppDatabase, timeout.Token);
                     try
                     {
@@ -303,7 +327,7 @@ public sealed partial class AccountSwitcherService
                             {
                                 recovery.CheckBeforeDispatch();
                                 report?.Invoke(new("sending"));
-                            });
+                            }, onRechecking: () => { recovery.CheckBeforeDispatch(); report?.Invoke(new("rechecking")); });
                         }
                         else outcome = await _chatSessions.ContinueAsync(chatSnapshot, recovery.Token);
                         recovery.CheckBeforeDispatch();
@@ -319,12 +343,23 @@ public sealed partial class AccountSwitcherService
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
+                    if (_chatSessions is ChatSessionService interrupted)
+                    {
+                        try { chatOutcome = interrupted.ReadIncompleteOutcome(chatSnapshot); }
+                        catch (Exception snapshotError) when (snapshotError is IOException or CryptographicException or
+                            Microsoft.Data.Sqlite.SqliteException or JsonException or UnauthorizedAccessException) { }
+                    }
                     chatNotice = " Аккаунт переключён, но продолжение чатов требует проверки во вкладке «Логи».";
                     chatWarning = "continuationIncomplete";
                 }
             }
-            return new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory, chatWarning)
-            { Continuation = chatOutcome };
+            return WithDrafts(new SwitchResult(true, profile.Name, $"Переключено на «{profile.DisplayName}». Резервная копия: {backupDirectory}{chatNotice}", backupDirectory, chatWarning)
+            {
+                Continuation = chatOutcome,
+                Observation = report is not null && chatOutcome?.AwaitingObservation == true &&
+                    _chatSessions is ChatSessionService observer && chatSnapshot is not null && observationDatabase is not null
+                    ? new(observer, chatSnapshot, observationOwner, observationDatabase) : null
+            });
         }
         catch (Exception ex) when (stopped || ex is not OperationCanceledException)
         {
@@ -342,9 +377,14 @@ public sealed partial class AccountSwitcherService
                     TryRollback("боковая панель", () => _fileSystem.WriteAllBytesAtomic(SidebarPath, previousSidebar), rollbackErrors);
                 if (rendererChanges is { Length: > 0 })
                     TryRollback("боковая панель SQLite", () => new SqliteRendererState(_layout.CodexHome).Rollback(rendererChanges), rollbackErrors);
+                RecoverDrafts(running: false);
                 if (rollbackErrors.Count == 0)
                 {
-                    try { await _processService.LaunchFreshCodexAsync(CancellationToken.None); }
+                    try
+                    {
+                        await _processService.LaunchFreshCodexAsync(CancellationToken.None);
+                        RecoverDrafts(running: true);
+                    }
                     catch { rollbackErrors.Add("повторный запуск Codex"); }
                 }
             }
@@ -352,7 +392,7 @@ public sealed partial class AccountSwitcherService
             var status = rollbackErrors.Contains("вход") ? "не удалось восстановить предыдущий вход"
                 : authWriteAttempted ? "предыдущий вход восстановлен" : "активный вход не менялся";
             if (rollbackErrors.Count > 0) status += $", проверьте: {string.Join(", ", rollbackErrors)}";
-            return new SwitchResult(false, previousProfile, $"Переключение отменено, {status}: {ex.Message}", backupDirectory);
+            return WithDrafts(new SwitchResult(false, previousProfile, $"Переключение отменено, {status}: {ex.Message}", backupDirectory));
         }
     }
 
@@ -673,21 +713,23 @@ public sealed partial class AccountSwitcherService
         return NormalizeProfiles(_profileStore.LoadProfiles(_layout));
     }
 
-    private IReadOnlyList<ProfileDefinition> LoadLegacyProfileDefinitions()
-    {
-        if (!_fileSystem.FileExists(ProfilesRegistryPath))
-        {
-            return [];
-        }
+    private IReadOnlyList<ProfileDefinition> LoadLegacyProfileDefinitions() =>
+        ReadLegacyProfileDefinitions(ProfilesRegistryPath, _fileSystem.ReadAllText) ?? [];
 
+    internal static IReadOnlyList<ProfileDefinition>? ReadLegacyProfileDefinitions(string path, Func<string, string> readText)
+    {
         try
         {
-            var registry = JsonSerializer.Deserialize<ProfileRegistry>(_fileSystem.ReadAllText(ProfilesRegistryPath));
-            return NormalizeProfiles(registry?.Profiles ?? []);
+            var registry = JsonSerializer.Deserialize<ProfileRegistry>(readText(path));
+            if (registry?.Profiles is null)
+                throw new InvalidDataException("В прежнем списке профилей отсутствует массив профилей.");
+            return NormalizeProfiles(registry.Profiles);
         }
-        catch
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (JsonException ex)
         {
-            return [];
+            throw new InvalidDataException("Не удалось прочитать прежний список профилей.", ex);
         }
     }
 
@@ -703,29 +745,26 @@ public sealed partial class AccountSwitcherService
         _fileSystem.WriteAllTextAtomic(ProfilesRegistryPath, JsonSerializer.Serialize(new ProfileRegistry(normalized), JsonOptions));
     }
 
-    internal static List<ProfileDefinition> NormalizeProfiles(IEnumerable<ProfileDefinition> profiles)
+    private static List<ProfileDefinition> NormalizeProfiles(IEnumerable<ProfileDefinition> profiles)
     {
         var normalized = new List<ProfileDefinition>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var profile in profiles)
         {
-            if (string.IsNullOrWhiteSpace(profile.Name))
-            {
-                continue;
-            }
+            if (profile is null || string.IsNullOrWhiteSpace(profile.Name) || profile.DisplayName is null)
+                throw new InvalidDataException("В списке профилей есть запись без идентификатора или названия.");
 
             try
             {
                 PathSafety.EnsureSafeProfileName(profile.Name);
             }
-            catch
+            catch (InvalidOperationException ex)
             {
-                continue;
+                throw new InvalidDataException("В списке профилей есть недопустимый идентификатор.", ex);
             }
 
-            if (normalized.Any(item => string.Equals(item.Name, profile.Name, StringComparison.OrdinalIgnoreCase)))
-            {
-                continue;
-            }
+            if (!names.Add(profile.Name))
+                throw new InvalidDataException("В списке профилей есть повторяющийся идентификатор.");
 
             normalized.Add(profile with { DisplayName = CleanDisplayName(profile.DisplayName) });
         }

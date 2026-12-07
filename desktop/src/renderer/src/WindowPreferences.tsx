@@ -1,6 +1,7 @@
 import type { BootstrapData, WindowBehavior } from '../../shared/contracts'
 import { defaultWindowBehavior } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
+import { Dropdown } from './Dropdown'
 import { SettingGroup, SettingRow, type Actions } from './ui'
 
 interface Props {
@@ -26,18 +27,12 @@ export function WindowPreferences({ settings, updateSettings, actions, t }: Prop
       </label>
     </SettingRow>
     <SettingRow title={t('preferences.loginWindow')}>
-      <select aria-label={t('preferences.loginWindow')} disabled={!behavior.startAtLogin || actions.busy}
-        value={behavior.loginMode} onChange={event => void update({ loginMode: event.target.value === 'tray' ? 'tray' : 'window' })}>
-        <option value="window">{t('preferences.openWindow')}</option>
-        <option value="tray">{t('preferences.trayOnly')}</option>
-      </select>
+      <Dropdown label={t('preferences.loginWindow')} disabled={!behavior.startAtLogin || actions.busy} value={behavior.loginMode}
+        options={[{ value: 'window', label: t('preferences.openWindow') }, { value: 'tray', label: t('preferences.trayOnly') }]} onChange={loginMode => void update({ loginMode })} />
     </SettingRow>
     <SettingRow title={t('preferences.windowClosed')}>
-      <select aria-label={t('preferences.windowClosed')} disabled={actions.busy}
-        value={behavior.closeAction} onChange={event => void update({ closeAction: event.target.value === 'tray' ? 'tray' : 'quit' })}>
-        <option value="quit">{t('preferences.trayQuit')}</option>
-        <option value="tray">{t('preferences.minimizeToTray')}</option>
-      </select>
+      <Dropdown label={t('preferences.windowClosed')} disabled={actions.busy} value={behavior.closeAction}
+        options={[{ value: 'quit', label: t('preferences.trayQuit') }, { value: 'tray', label: t('preferences.minimizeToTray') }]} onChange={closeAction => void update({ closeAction })} />
     </SettingRow>
   </SettingGroup>
 }

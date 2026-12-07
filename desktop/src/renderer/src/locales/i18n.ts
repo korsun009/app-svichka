@@ -1,4 +1,10 @@
-import translations from './translations.json'
+import { appTimeZone } from '../time-zone'
+import { APP_NAME } from '../../../shared/branding'
+import ru from './ru.json'
+import en from './en.json'
+import zh from './zh.json'
+
+export const translations = { ru, en, zh }
 
 export type Language = keyof typeof translations
 
@@ -17,11 +23,20 @@ export const localeByLanguage: Record<Language, string> = {
   zh: 'zh-CN'
 }
 
+export function resolveLanguage(locale: string): Language {
+  const code = locale.toLowerCase().split(/[-_]/)[0]
+  return code === 'ru' || code === 'zh' ? code : 'en'
+}
+
 function readTranslation(language: Language, key: TranslationKey): string {
+  if (key.startsWith('legacy.')) {
+    const name = key.slice(7) as keyof typeof ru.legacy
+    return Object.hasOwn(translations[language].legacy, name) ? translations[language].legacy[name] : key
+  }
   const parts = key.split('.')
   let value: unknown = translations[language]
   for (const part of parts) {
-    if (!value || typeof value !== 'object' || !(part in value)) {
+    if (!value || typeof value !== 'object' || !Object.hasOwn(value, part)) {
       value = undefined
       break
     }
@@ -36,16 +51,23 @@ function readTranslation(language: Language, key: TranslationKey): string {
 export function createTranslator(language: Language): Translator {
   return (key, variables = {}) => {
     const template = readTranslation(language, key)
-    return template.replace(/\{\{(\w+)\}\}/g, (match, variable: string) => (
-      Object.hasOwn(variables, variable) ? String(variables[variable]) : match
-    ))
+    return template.replace(/\{\{(\w+)\}\}/g, (match, variable: string) => {
+      if (variable === 'appName') return APP_NAME
+      return Object.hasOwn(variables, variable) ? String(variables[variable]) : match
+    })
   }
+}
+
+// Backend validation codes share the same keys as the controls that raised them.
+export function translateServiceMessage(message: string, t: Translator): string {
+  return /^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)+$/.test(message) ? t(message as TranslationKey) : message
 }
 
 export function formatDateTime(value: string, language: Language): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return new Intl.DateTimeFormat(localeByLanguage[language], {
+    timeZone: appTimeZone(),
     dateStyle: 'medium',
     timeStyle: 'short'
   }).format(date)

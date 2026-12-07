@@ -16,6 +16,83 @@ public sealed class CodexUsageServiceTests : IDisposable
         File.WriteAllText(_authPath, """{"tokens":{"access_token":"fake-access-token","account_id":"fake-account"}}""");
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(100, 0)]
+    public async Task MonthlyWindowSurvivesCacheAndKeepsBankedCountSeparate(int used, int banked)
+    {
+        var snapshot = await FetchAsync($$$"""
+            {"plan_type":"free","rate_limit":{"primary_window":{"used_percent":{{{used}}},"limit_window_seconds":2592000,
+            "reset_at":1799183460},"secondary_window":null},"rate_limit_reset_credits":{"available_count":{{{banked}}}}}
+            """);
+        Assert.True(snapshot.Success);
+        var db = new SqliteAppDatabase(Path.Combine(_root, "limits.db"));
+        db.SaveLimits(_root, "free", "credential", snapshot);
+        db.SaveLimits(_root, "free", "credential", CodexUsageResult.Failed("fixture"), retainPrior: true);
+        var cached = db.ReadLimits(_root)["free"];
+        Assert.NotNull(cached.Monthly);
+        Assert.Equal(100 - used, cached.Monthly.PercentLeft);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1799183460), cached.Monthly.ResetAt);
+        Assert.Equal(banked, cached.Banked?.AvailableCount);
+        Assert.Null(cached.FiveHour);
+        Assert.Null(cached.Weekly);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task UnknownDurationRemainsDistinguishableFromAnEmptyWindow(int banked)
+    {
+        var snapshot = await FetchAsync($$$"""
+            {"plan_type":"free","rate_limit":{"primary_window":{"used_percent":33,"limit_window_seconds":86400}},
+            "rate_limit_reset_credits":{"available_count":{{{banked}}}}}
+            """);
+        Assert.True(snapshot.Success);
+        Assert.True(snapshot.HasUnrecognizedWindows);
+        Assert.Equal(banked, snapshot.Banked?.AvailableCount);
+    }
+
+    [Fact]
+    public async Task LegacyRootWindowsDoNotImportReviewQuotas()
+    {
+        var result = await FetchAsync("""
+            {"plan_type":"free","primary_window":null,"secondary_window":null,
+            "code_review_rate_limit":{"primary_window":{"used_percent":17,"limit_window_seconds":2592000}}}
+            """);
+        Assert.True(result.Success);
+        Assert.Null(result.Monthly);
+        Assert.False(result.HasUnrecognizedWindows);
+    }
+
+    [Theory]
+    [InlineData("""{"limit_name":"bimonthly","used_percent":17}""")]
+    [InlineData("""{"used_percent":17,"reset_at":1799183460}""")]
+    [InlineData("""{"used_percent":17,"limit_window_seconds":34560000,"limit_name":"monthly"}""")]
+    public async Task UnknownPrimaryWithSeparateBankedCreditCannotMasqueradeAsEmptyOrMonthly(string primary)
+    {
+        var result = await FetchAsync($$$"""
+            {"plan_type":"free","rate_limit":{"primary_window":{{{primary}}},"secondary_window":null},
+            "rate_limit_reset_credits":{"available_count":1}}
+            """);
+        Assert.True(result.Success);
+        Assert.Null(result.Monthly);
+        Assert.True(result.HasUnrecognizedWindows);
+        Assert.Equal(1, result.Banked?.AvailableCount);
+    }
+
+    [Fact]
+    public void ReadsAStoredFourPointZeroSnapshotWithoutMonthlyFields()
+    {
+        const string old = """
+            {"Success":true,"FiveHour":null,"Weekly":{"PercentLeft":62,"ResetAt":null},"FetchedAt":null,"Message":"",
+            "PlanName":"Plus","Retryable":false,"Banked":null,"AccountFingerprint":null}
+            """;
+        var snapshot = System.Text.Json.JsonSerializer.Deserialize<CodexUsageResult>(old)!;
+        Assert.Null(snapshot.Monthly);
+        Assert.False(snapshot.HasUnrecognizedWindows);
+        Assert.Equal(62, snapshot.Weekly?.PercentLeft);
+    }
+
     [Fact]
     public async Task WeeklyPrimaryWindowIsNotReportedAsFiveHour()
     {
@@ -147,6 +224,96 @@ public sealed class CodexUsageServiceTests : IDisposable
         Assert.Equal(0, result.Weekly?.PercentLeft);
         Assert.Null(result.Weekly!.ResetAt);
         Assert.Equal(new CodexUsageWindow(null, null), result.FiveHour);
+    }
+
+    [Theory]
+    [InlineData("prolite", "Pro 100")]
+    [InlineData("promax", "Pro 500")]
+    [InlineData("pro", "Pro 200")]
+    [InlineData("team", "Business")]
+    [InlineData("self_serve_business_usage_based", "Business")]
+    [InlineData("self_serve_business_prolite", "Business Premium")]
+    [InlineData("business", "Enterprise")]
+    [InlineData("enterprise_cbp_automation", "Enterprise (Automation)")]
+    [InlineData("sci", "Academic Researchers")]
+    [InlineData("sci_plus", "Academic Researchers Plus")]
+    [InlineData("plus", "Plus")]
+    [InlineData("education", "Edu")]
+    [InlineData("edu", "Edu")]
+    [InlineData("edu_plus", "Edu Plus")]
+    [InlineData("edu_pro", "Edu Pro")]
+    [InlineData("business_premium", null)]
+    [InlineData("unrecognised", null)]
+    [InlineData(null, null)]
+    public async Task PlanNameComesFromAnExplicitRecognisedMainPlan(string? code, string? expected)
+    {
+        var result = await FetchAsync(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            plan_type = code,
+            rate_limit = new { primary_window = (object?)null, secondary_window = (object?)null },
+            additional_rate_limits = new[] { new { plan_type = "prolite" } }
+        }));
+
+        Assert.True(result.Success);
+        Assert.Equal(expected, result.PlanName);
+    }
+
+    [Theory]
+    [InlineData("""{"plan_type":"prolite"}""")]
+    [InlineData("""{"plan_type":"prolite","rate_limit":null}""")]
+    [InlineData("""{"plan_type":"prolite","rate_limit":{"allowed":true,"limit_reached":false}}""")]
+    [InlineData("""{"plan_type":"prolite","rate_limit":{"allowed":false,"limit_reached":true,"secondary_window":null}}""")]
+    [InlineData("""{"plan_type":"prolite","code_review_rate_limit":{"weekly":{"used_percent":10}}}""")]
+    public async Task ConfirmedPlanWithoutMainWindowsClearsOldWindows(string payload)
+    {
+        var database = new SqliteAppDatabase(Path.Combine(_root, "switcher.db"));
+        var prior = CodexUsageResult.Succeeded(null, new CodexUsageWindow(73, null), DateTimeOffset.UtcNow);
+        database.SaveLimits(_root, "profile", "credential", prior);
+        var result = await FetchAsync(payload);
+        database.SaveLimits(_root, "profile", "credential", result, result.Retryable);
+
+        var stored = Assert.Single(database.ReadLimits(_root)).Value;
+        Assert.True(stored.Success);
+        Assert.Equal("Pro 100", stored.PlanName);
+        Assert.NotNull(stored.FetchedAt);
+        Assert.Null(stored.FiveHour);
+        Assert.Null(stored.Weekly);
+    }
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{"plan_type":"","rate_limit":null}""")]
+    [InlineData("""{"plan_type":"prolite","rate_limit":42}""")]
+    [InlineData("""{"plan_type":"prolite","rate_limit":{"unexpected":42}}""")]
+    [InlineData("""{"plan_type":"prolite","rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{}}}""")]
+    public async Task MalformedPayloadPreservesLastGoodSnapshot(string payload)
+    {
+        var database = new SqliteAppDatabase(Path.Combine(_root, "switcher.db"));
+        var prior = CodexUsageResult.Succeeded(null, new CodexUsageWindow(73, null), DateTimeOffset.UtcNow)
+            with { PlanName = "Plus" };
+        database.SaveLimits(_root, "profile", "credential", prior);
+        var failed = await FetchAsync(payload);
+        database.SaveLimits(_root, "profile", "credential", failed, failed.Retryable);
+
+        var stored = Assert.Single(database.ReadLimits(_root)).Value;
+        Assert.False(stored.Success);
+        Assert.True(stored.Retryable);
+        Assert.Equal(prior.PlanName, stored.PlanName);
+        Assert.Equal(prior.FetchedAt, stored.FetchedAt);
+        Assert.Equal(prior.Weekly, stored.Weekly);
+    }
+
+    [Fact]
+    public async Task UnknownPlanWithoutLimitsReplacesPriorPaidPlan()
+    {
+        var database = new SqliteAppDatabase(Path.Combine(_root, "switcher.db"));
+        var prior = CodexUsageResult.Succeeded(null, null, DateTimeOffset.UtcNow) with { PlanName = "Pro 100" };
+        database.SaveLimits(_root, "profile", "credential", prior);
+        var result = await FetchAsync("""{"plan_type":"future-tier","rate_limit":null}""");
+        database.SaveLimits(_root, "profile", "credential", result, result.Retryable);
+        var stored = Assert.Single(database.ReadLimits(_root)).Value;
+        Assert.True(stored.Success);
+        Assert.Null(stored.PlanName);
     }
 
     [Fact]

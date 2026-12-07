@@ -90,7 +90,7 @@ it('stops admitting requests during shutdown and waits for the existing bridge t
   mocks.spawn.mockReturnValueOnce(fixture.child)
   const accepted = client.invoke('setTheme', { theme: 'dark' })
   client.pause()
-  await expect(client.invoke('startProfileSwitch')).rejects.toThrow('desktop.closing')
+  await expect(client.invoke('startProfileSwitch')).rejects.toThrow('The app is closing.')
   expect(fixture.requests).toHaveLength(1)
   fixture.respond(0, { theme: 'dark' })
   await expect(accepted).resolves.toMatchObject({ ok: true })

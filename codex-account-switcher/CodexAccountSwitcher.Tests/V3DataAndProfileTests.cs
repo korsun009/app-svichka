@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using CodexAccountSwitcher.Core;
 using Microsoft.Data.Sqlite;
@@ -19,6 +20,83 @@ public sealed class V3DataAndProfileTests : IDisposable
         _layout = CodexHomeLayout.FromHome(Path.Combine(_root, ".codex"));
         Directory.CreateDirectory(_layout.ProfilesDirectory);
         File.WriteAllText(_layout.AuthJsonPath, PreviousAuth);
+    }
+
+    [Fact]
+    public async Task SvichkaOpensTheSameDatabaseAndCodexHomeAsEarlierReleases()
+    {
+        var roamingAppData = Path.Combine(_root, "Roaming");
+        var legacyData = Path.Combine(roamingAppData, "CodexAccountSwitcher");
+        var legacyDatabasePath = Path.Combine(legacyData, "switcher-v3.db");
+        var legacyDatabase = new SqliteAppDatabase(legacyDatabasePath);
+        using var walConnection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = legacyDatabasePath,
+            Pooling = false
+        }.ToString());
+        walConnection.Open();
+        using var enableWal = walConnection.CreateCommand();
+        enableWal.CommandText = "pragma journal_mode = wal;";
+        Assert.Equal("wal", enableWal.ExecuteScalar());
+
+        // Hold a reader on the pre-upgrade snapshot so SQLite keeps subsequent commits in its WAL.
+        using var snapshot = walConnection.BeginTransaction(deferred: true);
+        using var readSnapshot = walConnection.CreateCommand();
+        readSnapshot.Transaction = snapshot;
+        readSnapshot.CommandText = "select count(*) from Settings where Key = 'codexHome';";
+        Assert.Equal(0L, readSnapshot.ExecuteScalar());
+
+        var definition = new ProfileDefinition("saved", "Saved account");
+        legacyDatabase.SetSelectedCodexHome(_layout.CodexHome);
+        legacyDatabase.SaveProfiles(_layout, [definition]);
+        var key = legacyDatabase.CreateApiKey("Existing client", "control");
+        Assert.True(new FileInfo(legacyDatabasePath + "-wal").Length > 32);
+        Assert.Equal(0L, readSnapshot.ExecuteScalar());
+
+        var entropy = SHA256.HashData("codex-account-switcher/profile-auth/v2"u8);
+        var profilePath = _layout.ProfileEncryptedAuthPath(definition.Name);
+        Directory.CreateDirectory(_layout.ProfileDirectory(definition.Name));
+        var encryptedProfile = ProtectedData.Protect("""{"OPENAI_API_KEY":"fixture-saved"}"""u8.ToArray(),
+            entropy, DataProtectionScope.CurrentUser);
+        File.WriteAllBytes(profilePath, encryptedProfile);
+        File.WriteAllText(_layout.ActiveProfilePath,
+            JsonSerializer.Serialize(new ActiveProfileState(definition.Name, DateTimeOffset.UtcNow)));
+        var activeProfileHash = _files.ComputeSha256(_layout.ActiveProfilePath);
+        var liveAuthHash = _files.ComputeSha256(_layout.AuthJsonPath);
+
+        var legacyService = new AccountSwitcherService(_layout, _files, _process, legacyDatabase);
+        var backup = await legacyService.CreateAccountFileBackupAsync(default);
+        var backupAuth = Path.Combine(backup, "auth.dpapi");
+        var backupHash = _files.ComputeSha256(backupAuth);
+
+        var database = SqliteAppDatabase.CreateDefault(overrideDirectory: null, roamingAppData: roamingAppData);
+        Assert.Equal(legacyDatabasePath, database.DatabasePath);
+        Assert.Equal(_layout.CodexHome, database.GetSelectedCodexHome());
+        Assert.Equal(key.Id, Assert.Single(database.ListApiKeys()).Id);
+        Assert.Equal("control", database.AuthenticateApiKey(key.Secret));
+
+        var service = new AccountSwitcherService(_layout, _files, _process, database);
+        var profile = Assert.Single(service.ListProfiles());
+        Assert.Equal(definition.Name, profile.Name);
+        Assert.Equal(definition.DisplayName, profile.DisplayName);
+        Assert.Equal(ProfileReadiness.Ready, profile.Readiness);
+        Assert.Equal(definition.Name, service.ReadActiveProfile());
+        var preservedBackup = Assert.Single(service.ListAuthBackups());
+        Assert.Equal(backup, preservedBackup.Path);
+        Assert.True(preservedBackup.Valid);
+
+        // The old application can still hold this lock while accessing the same Codex Home.
+        using (var held = new FileStream(Path.Combine(_layout.ProfilesDirectory, "switch.lock"),
+                   FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            Assert.Throws<InvalidOperationException>(() => service.UpdateProfile(definition.Name, "Updated", null));
+
+        service.UpdateProfile(definition.Name, "Updated", null);
+        Assert.Equal("Updated", Assert.Single(legacyDatabase.LoadProfiles(_layout)).DisplayName);
+        Assert.Equal(legacyData, Assert.Single(Directory.GetDirectories(roamingAppData)));
+        Assert.Equal(encryptedProfile, File.ReadAllBytes(profilePath));
+        Assert.Equal(backupHash, _files.ComputeSha256(backupAuth));
+        Assert.Equal(activeProfileHash, _files.ComputeSha256(_layout.ActiveProfilePath));
+        Assert.Equal(liveAuthHash, _files.ComputeSha256(_layout.AuthJsonPath));
     }
 
     [Theory]

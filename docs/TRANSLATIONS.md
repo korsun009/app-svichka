@@ -1,36 +1,35 @@
-# Community translations
+# Translating Svichka
 
-Codex Account Switcher accepts community translations. All desktop UI text lives in one JSON file:
+The desktop ships separate UTF-8 catalogs for [Russian](../desktop/src/renderer/src/locales/ru.json), [English](../desktop/src/renderer/src/locales/en.json) and [Simplified Chinese](../desktop/src/renderer/src/locales/zh.json). The renderer, Windows tray, native dialogs and desktop transport messages share these files. The Windows worker embeds the same catalogs for the classic WinForms interface (the `legacy` section).
 
-`desktop/src/renderer/src/locales/translations.json`
+## Improving an existing language
 
-## Fork and pull request workflow
+1. Fork `korsun009/app-svichka` and create a topic branch.
+2. Open the JSON file for the language. Keep its structure aligned with `ru.json`. Edit the string values and preserve all named placeholders, including `{{version}}`, `{{count}}` and `{{appName}}`. Their order can change. The classic interface also uses .NET numbered placeholders such as `{0}`.
+3. Preserve the spelling of product and publisher names, paths, command flags, file names and API routes. Keep button and tab labels short enough for the 730 × 480 window.
+4. Run the checks below. Open a pull request stating the locale and what changed. Attach a screenshot if a translated label changes the layout.
 
-1. Sign in to GitHub and open `https://github.com/korsun009/codex-account-switcher`.
-2. Press **Fork**, clone your fork, and create a branch such as `translation/uk`.
-3. Open `desktop/src/renderer/src/locales/translations.json` in an editor that preserves UTF-8.
-4. To improve an existing language, edit only its values. To add a language, copy the complete Russian object, give it a short locale key, and translate every string.
-5. Add the new locale mapping in `desktop/src/renderer/src/locales/i18n.ts` and expose it in the language selector.
-6. Run the checks below, commit, push to your fork, and open a pull request against `korsun009/codex-account-switcher:main`.
+## Adding a language
 
-## Translation rules
+Copy `ru.json` to a new file named with the language code and translate all values. Register the catalog and its formatting locale in [i18n.ts](../desktop/src/renderer/src/locales/i18n.ts), update the system-language mapping for startup messages, and add its native display name and option to the [language selector](../desktop/src/renderer/src/SettingsPage.tsx).
 
-- Keep every JSON key and nesting level aligned with the Russian `ru` object.
-- Translate values, not keys.
-- Preserve variables exactly: `{{name}}`, `{{version}}`, and other `{{placeholders}}` must remain present and spelled identically.
-- Keep product names, paths, CLI flags, API routes, and file names such as `Codex`, `auth.json`, `--remote-api`, and `/switch-account` unchanged.
-- Do not add tokens, personal accounts, private URLs, or machine-specific examples.
-- Keep controls concise enough for the existing layout.
-- Use natural language rather than literal machine translation.
+Extend the language union in [desktop contracts](../desktop/src/shared/contracts.ts). Update language normalization and storage in [Localization.cs](../codex-account-switcher/Core/Localization.cs), the desktop bridge, the API language setting and reset announcement translations. Register the embedded locale in the .NET localizer and add it to the native language list. Test that selecting the new language survives restarting the application.
 
-## Validate
+## Windows installers
+
+The EXE and MSI share the welcome, upgrade and shortcut text in `installer`. The MSI also reads the native wizard labels under `installer.msi`. Windows Installer sets the session language from the Windows user locale. Keep MSI fields such as `[LogonUser]` intact. A single ampersand marks a keyboard shortcut on a button. Static captions should use ordinary text.
+
+The native MSI build uses Visual Studio 2022 C++ Build Tools and a Windows SDK to compile the matching x86 or x64 directory action. For an upgrade, verify the first screen, folder selection and confirmation with an earlier fixture installed in a custom path. Switch between the current-user and all-users scopes and back before confirming.
+
+## Checking translations
+
+From the repository root on Windows:
 
 ```powershell
-Push-Location .\desktop
-pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm test
-Pop-Location
+pnpm --dir desktop install --frozen-lockfile
+pnpm --dir desktop typecheck
+pnpm --dir desktop exec vitest run tests/renderer/i18n.test.ts
+pwsh -NoProfile -File .\scripts\test-local.ps1
 ```
 
-The i18n tests compare language key trees and detect missing entries. In the pull request, name the language and locale, state whether a native speaker reviewed it, and include a screenshot if text length changes the layout.
+The catalog tests check the full key tree and placeholders across languages. Include the new locale in those checks. Open Settings in the real application and check the language selector, menus, dialogs and version stamp in both themes.

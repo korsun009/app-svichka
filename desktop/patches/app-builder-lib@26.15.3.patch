@@ -14,3 +14,11 @@ index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..0d8e7bbc36cb897a6c0236c711c5f8c5
  
  SetOutPath $INSTDIR
  
+diff --git a/templates/nsis/multiUserUi.nsh b/templates/nsis/multiUserUi.nsh
+--- a/templates/nsis/multiUserUi.nsh
++++ b/templates/nsis/multiUserUi.nsh
+@@ -133,3 +133,3 @@
+ 
+-		${NSD_CreateLabel} 0u 110u 280u 50u ""
++		${NSD_CreateLabel} 0u 78u 100% 58u ""
+ 		Pop $RadioButtonLabel1

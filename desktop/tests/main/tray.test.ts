@@ -18,6 +18,19 @@ const update: UpdateState = {
   downloadPercent: null, announcement: '3.1.1'
 }
 
+it.each([
+  { language: 'ru', open: 'Открыть Svichka', quit: 'Завершить Svichka' },
+  { language: 'en', open: 'Open Svichka', quit: 'Quit Svichka' },
+  { language: 'zh', open: '打开 Svichka', quit: '退出 Svichka' }
+] as const)('uses the product name in the $language tray menu', ({ language, open, quit }) => {
+  const actions = {
+    applyUpdate: vi.fn(), checkUpdate: vi.fn(), open: vi.fn(), quit: vi.fn(), refresh: vi.fn(), updateState: () => update
+  }
+  const items = trayMenu({ ...state, language }, update, false, createTranslator(language), actions, vi.fn())
+  expect(items).toContainEqual({ label: open, click: actions.open })
+  expect(items).toContainEqual({ label: quit, click: actions.quit })
+})
+
 it('uses an available release as the tray action and disables invalid profile candidates', () => {
   const actions = {
     applyUpdate: vi.fn(), checkUpdate: vi.fn(), open: vi.fn(), quit: vi.fn(), refresh: vi.fn(), updateState: () => update

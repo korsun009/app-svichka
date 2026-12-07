@@ -2,9 +2,13 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { win32 } from 'node:path'
 import { validVersion, type InstallationTarget } from './update-manifest'
+import { APP_EXECUTABLE } from '../shared/branding'
 
 const execute = promisify(execFile)
-export const executableName = 'Codex Account Switcher.exe'
+export const executableName = APP_EXECUTABLE
+const legacyExecutable = 'Codex Account Switcher.exe'
+const uninstallerName = 'Uninstall ' + executableName
+const legacyUninstaller = 'Uninstall ' + legacyExecutable
 export const nsisProduct = '46496e38-c773-566c-b0c4-a8505306ddae'
 export const electronMsiUpgradeCode = '{4E461122-A598-5797-8884-96D6C5654847}'
 const legacyMsiUpgradeCodes = ['{43ACA8E6-AFE3-484D-952B-C548B82E097F}', '{6406A026-015F-4404-A010-9ADB294E6178}']
@@ -14,7 +18,8 @@ const powerShell = win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0
 export const psQuote = (value: string) => "'" + value.replaceAll("'", "''") + "'"
 
 export function encodedScript(script: string) {
-  return Buffer.from("$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" + script,
+  return Buffer.from("$ErrorActionPreference='Stop';$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules');" +
+    '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);' + script,
     'utf16le').toString('base64')
 }
 
@@ -32,16 +37,18 @@ export function runWindowsScript(script: string) {
 
 export const verifiedPublisher = 'SignPath Foundation'
 
-export function assertWindowsSignature(path: string, signer = verifiedPublisher) {
+export function assertWindowsSignature(path: string, allowNotSigned = false) {
+  const invalid = "$signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -cne " +
+    psQuote(verifiedPublisher)
   return [
     '$signature = Get-AuthenticodeSignature -LiteralPath ' + path,
-    "if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -cne " +
-      psQuote(signer) + ") { throw 'Invalid Authenticode signature' }"
+    'if (' + (allowNotSigned ? "$signature.Status -ne 'NotSigned' -and (" + invalid + ')' : invalid) +
+      ") { throw 'Invalid Authenticode signature' }"
   ].join('\n')
 }
 
-export function verifyWindowsExecutable(path: string, signer = verifiedPublisher): Promise<unknown> {
-  return invokeWindows(assertWindowsSignature(psQuote(path), signer))
+export function verifyWindowsExecutable(path: string, allowNotSigned = false): Promise<unknown> {
+  return invokeWindows(assertWindowsSignature(psQuote(path), allowNotSigned))
 }
 
 export interface RegistryEntry {
@@ -141,7 +148,7 @@ export async function getRegistrations(): Promise<RegistryEntry[]> {
         while ($record = $view.Fetch()) {
           if ($record.StringData(1) -eq $component) {
             $path = [string]$installer.ComponentPath($product, $record.StringData(2))
-            if ($path -and [IO.Path]::GetFileName($path) -ieq 'Codex Account Switcher.exe') { return [IO.Path]::GetDirectoryName($path) }
+            if ($path -and [IO.Path]::GetFileName($path) -iin @('${executableName}', '${legacyExecutable}')) { return [IO.Path]::GetDirectoryName($path) }
             break
           }
         }
@@ -163,14 +170,14 @@ export async function getRegistrations(): Promise<RegistryEntry[]> {
               $name = [string]$key.GetValue('DisplayName')
               $nsis = $keyName.Trim('{}') -eq '${nsisProduct}'
               $msi = $key.GetValue('WindowsInstaller') -eq 1 -and $keyName -match '^\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$'
-              if (!$nsis -and (!$msi -or (!$productCodes.ContainsKey($keyName) -and $name -notmatch '^Codex Account Switcher( [0-9].*)?$'))) { continue }
+              if (!$nsis -and (!$msi -or (!$productCodes.ContainsKey($keyName) -and $name -notmatch '^(Svichka|Codex Account Switcher)( [0-9].*)?$'))) { continue }
               $location = [string]$key.GetValue('InstallLocation')
               if ($msi -and !$location) { $location = Read-InstallationPath $keyName }
               $uninstallerPath = $null
               if ($nsis) {
                 $uninstaller = [string]$key.GetValue('UninstallString')
                 if ($uninstaller -match '^"([^"]+)"(?: /(?:allusers|currentuser))?$' -and
-                    [IO.Path]::GetFileName($Matches[1]) -ieq 'Uninstall Codex Account Switcher.exe') {
+                    [IO.Path]::GetFileName($Matches[1]) -iin @('${uninstallerName}', '${legacyUninstaller}')) {
                   $uninstallerPath = $Matches[1]
                   if (!$location) { $location = [IO.Path]::GetDirectoryName($uninstallerPath) }
                 }
@@ -224,9 +231,13 @@ export const plainWindowsPathProbe = [
   '}'
 ].join('\n')
 
-export function plainWindowsPathCommand(path: string, allowMissingLeaf = false) {
+export function quotedWindowsPath(path: string) {
   if (!drivePath(path)) throw new Error('Unsafe update destination')
-  return 'Assert-PlainSwitcherPath ' + psQuote(path) + (allowMissingLeaf ? ' -AllowMissingLeaf' : '')
+  return psQuote(path)
+}
+
+export function plainWindowsPathCommand(path: string, allowMissingLeaf = false) {
+  return 'Assert-PlainSwitcherPath ' + quotedWindowsPath(path) + (allowMissingLeaf ? ' -AllowMissingLeaf' : '')
 }
 
 export function assertPlainWindowsPath(path: string, allowMissingLeaf = false) {
@@ -274,19 +285,21 @@ export async function verifyInstalledRegistration(installation: Installation, ve
 }
 
 
-export function machineNsisTargetProbe(installation: Installation): string {
+export function machineNsisTargetProbe(installation: Installation, oldHashes: string[] = [], newHashes: string[] = []): string {
   if (installation.kind !== 'nsis' || installation.scope !== 'machine') {
     return 'function Assert-SwitcherNsisTarget([switch]$Recovering) {}'
   }
   const uninstaller = installation.registration?.uninstaller
-  if (!uninstaller || !drivePath(uninstaller) || !same(uninstaller, win32.join(installation.directory, 'Uninstall Codex Account Switcher.exe'))) {
+  if (!uninstaller || !drivePath(uninstaller) ||
+      ![uninstallerName, legacyUninstaller].some(name => same(uninstaller, win32.join(installation.directory, name)))) {
     throw new Error('Cannot verify the registered machine uninstaller')
   }
   // A machine NSIS upgrade may run its registered uninstaller with elevation.
   // Reject local paths where a regular user could replace it or an ancestor.
   const aclCheck = [
     'function Assert-SwitcherNsisTarget([switch]$Recovering) {',
-    '$checkedPath = ' + psQuote(uninstaller),
+    '$targetUninstaller = ' + quotedWindowsPath(uninstaller),
+    '$checkedPath = $targetUninstaller',
     '$trustedOwners = @("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")',
     '$baseRights = [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor [Security.AccessControl.FileSystemRights]::WriteAttributes -bor [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes',
     '$writeRights = $baseRights -bor [Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::AppendData',
@@ -305,15 +318,20 @@ export function machineNsisTargetProbe(installation: Installation): string {
     '  $checkedPath = [IO.Path]::GetDirectoryName($checkedPath)',
     '  $pathLevels += 1',
     '}',
-    'if (Test-Path -LiteralPath ' + psQuote(uninstaller) + ') {',
-    plainWindowsPathCommand(uninstaller),
-    assertWindowsSignature(psQuote(uninstaller)),
+    'if (Test-Path -LiteralPath $targetUninstaller) {',
+    'Assert-PlainSwitcherPath $targetUninstaller',
+    assertWindowsSignature('$targetUninstaller', Boolean(oldHashes.length || newHashes.length)),
+    "if ($signature.Status -eq 'NotSigned') {",
+    '  $trustedHashes = @(' + oldHashes.map(psQuote).join(',') + ')',
+    '  if ($Recovering) { $trustedHashes += @(' + newHashes.filter(hash => !oldHashes.includes(hash)).map(psQuote).join(',') + ') }',
+    "  if ((Get-FileHash -LiteralPath $targetUninstaller -Algorithm SHA256).Hash -notin $trustedHashes) { throw 'Unknown machine uninstaller' }",
+    '}',
     '} elseif (!$Recovering) { throw "The machine uninstaller is missing" }',
     '}'
   ]
   return aclCheck.join('\n')
 }
 
-export function assertMachineNsisTarget(installation: Installation) {
-  return [plainWindowsPathProbe, machineNsisTargetProbe(installation), 'Assert-SwitcherNsisTarget'].join('\n')
+export function assertMachineNsisTarget(installation: Installation, oldHashes?: string[]) {
+  return [plainWindowsPathProbe, machineNsisTargetProbe(installation, oldHashes), 'Assert-SwitcherNsisTarget'].join('\n')
 }

@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Cable, CircleGauge, ExternalLink, FolderOpen, Settings, UsersRound } from 'lucide-react'
+import { setAppTimeZone } from './time-zone'
+import { Welcome } from './Welcome'
+import { TitleBar } from './TitleBar'
+import { LanguageContext } from './VersionStamp'
 import type { BootstrapData, ProfileLimits, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
 import { ApiPage } from './ApiPage'
 import { BackupsPage } from './BackupsPage'
 import { LimitsPage } from './LimitsPage'
 import { ProfilesPage } from './ProfilesPage'
 import { SettingsPage } from './SettingsPage'
-import logoUrl from './assets/logo.png'
 import { createTranslator, type Translator } from './locales/i18n'
-import { ErrorMessage, HelpPopover, Pending, readBridge, useBridgeActions, useBridgeQuery } from './ui'
+import { ErrorMessage, HelpPopover, PageHeader, Pending, readBridge, useBridgeActions, useBridgeQuery } from './ui'
 
 import { NotificationStack, useNotifications } from './Notifications'
 import { useProfileSwitch } from './useProfileSwitch'
+import { useResetNotices } from './useResetNotices'
 import { useReleaseControls } from './release-controls'
 
 const navigation = [
@@ -33,10 +37,18 @@ export default function App() {
   const refreshId = useRef(0)
   const startupConfirmed = useRef(false)
   const workspace = useRef<HTMLElement>(null)
+  setAppTimeZone(data?.settings.timeZone)
   const language = data?.settings.language ?? 'ru'
   const theme = data?.settings.theme ?? 'system'
   const t = useMemo(() => createTranslator(language), [language])
-  const notifications = useNotifications()
+  const notifications = useNotifications(data?.settings.notificationSeconds)
+  const [resetTarget,setResetTarget] = useState<string|null>(null)
+  useEffect(()=>window.codexSwitcher.desktopNotices?.onOpenReset(id=>{setPage('limits');setResetTarget(id)}),[])
+  useEffect(()=>{if(page==='limits'&&data&&resetTarget){
+    window.dispatchEvent(new CustomEvent('svichka:open-reset',{detail:resetTarget}));setResetTarget(null)
+  }},[page,data,resetTarget])
+  const openReset=useCallback((id:string)=>{setPage('limits');setResetTarget(id)},[])
+  useResetNotices(Boolean(data?.diagnostics.codexHome),language,t,notifications.put,notifications.dismiss,openReset)
   const release = useReleaseControls(notifications, t)
   const bridgeActions = useBridgeActions(t, notifications.notify)
 
@@ -133,12 +145,10 @@ export default function App() {
   const active = data?.profiles.find(profile => profile.active)
   const runtimeReady = Boolean(data)
 
-  return <div className="app-shell">
+  return <LanguageContext.Provider value={language}><div className="app-shell">
+    <Welcome ready={Boolean(data)} upgrade={Boolean(data?.profiles.length)} t={t}/>
+    <TitleBar t={t} />
     <aside className="sidebar">
-      <div className="brand">
-        <div className="brand__mark"><img src={logoUrl} alt={t('brand.logoAlt')} /></div>
-        <div className="brand__text"><strong>Codex</strong><span>Account Switcher</span></div>
-      </div>
       <nav aria-label={t('nav.ariaLabel')}>
         {navigation.map(({ id, label, icon: Icon }) => <button key={id}
           aria-current={page === id ? 'page' : undefined} disabled={!hasHome || bridgeActions.busy}
@@ -166,17 +176,15 @@ export default function App() {
       </div>
       {loading && <Pending>{t('common.loadingBackend')}</Pending>}
       {!loading && data && !hasHome && <section className="page-stack">
-        <div className="empty-state first-run">
-          <span className="empty-icon"><FolderOpen size={25} strokeWidth={1.65} /></span>
-          <h1>{t('firstRun.title')}</h1><p>{t('firstRun.description')}</p>
+        <PageHeader title={t('firstRun.title')} description={t('firstRun.description')}>
           <button className="button button--primary" disabled={actions.busy} onClick={() => void chooseCodexHome()}>
             <FolderOpen size={16} />{t('firstRun.chooseFolder')}
           </button>
-        </div>
+        </PageHeader>
       </section>}
       {!loading && data && hasHome && <>
         {page === 'accounts' && <ProfilesPage switchBusy={bridgeActions.busy || profileSwitch.starting} activate={profile => profileSwitch.activate(profile, runtime)} data={data} limits={limits} runtime={runtime} t={t} language={language} actions={actions} refresh={refresh} />}
-        {page === 'limits' && <LimitsPage profiles={data.profiles} query={limitsQuery} limits={limits} t={t} language={language} actions={actions} />}
+        {page === 'limits' && <LimitsPage onArchived={id => notifications.dismiss(`reset:${id}`)} profiles={data.profiles} query={limitsQuery} limits={limits} t={t} language={language} actions={actions} />}
         {page === 'api' && <ApiPage actions={actions} t={t} language={language} diagnostics={data.diagnostics} />}
         {page === 'backups' && <BackupsPage actions={actions} t={t} language={language} logDays={data.settings.logDays ?? 7} refresh={refresh} />}
         {page === 'settings' && <SettingsPage data={data} runtime={runtime} t={t} actions={actions} refresh={refresh}
@@ -184,7 +192,7 @@ export default function App() {
       </>}
     </main>
     <NotificationStack items={notifications.items} dismiss={notifications.dismiss} t={t} />
-  </div>
+  </div></LanguageContext.Provider>
 }
 
 function RuntimeCard({ ready, runtime, profile, t, onIssues }: { ready: boolean; runtime: RuntimeSummary; profile?: string; t: Translator; onIssues: () => void }) {

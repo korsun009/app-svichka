@@ -3,13 +3,17 @@ import { join } from 'node:path'
 import { compareVersions, MANIFEST_NAME, validVersion, verifyUpdateManifest, type Asset, type InstallationTarget, type UpdateAsset, type SignedManifest } from './update-manifest'
 import { readBlockMap, readBounded, reconstruct, verifyFile, type Baseline, type TransferProgress, type UpdateRequest } from './update-differential'
 
-const repository = 'korsun009/codex-account-switcher'
-export const releasePage = `https://github.com/${repository}/releases`
+const repository = 'korsun009/app-svichka'
+const repositoryPage = `https://github.com/${repository}`
+export const releasePage = `${repositoryPage}/releases`
+export const compatibilityIssuesUrl = `${repositoryPage}/issues`
 export const compatibilityUrl = `https://raw.githubusercontent.com/${repository}/main/codex-compatibility.json`
+export const resetAnnouncementsUrl = `https://raw.githubusercontent.com/${repository}/main/codex-reset-announcements.json`
 const latestUrl = `https://api.github.com/repos/${repository}/releases/latest`
 const trustedHosts = new Set(['github.com', 'api.github.com', 'raw.githubusercontent.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'])
 
 export interface Candidate {
+  notes?: string
   version: string
   date: string | null
   asset: UpdateAsset
@@ -30,7 +34,7 @@ export function createUpdateRequest(fetcher: typeof fetch = fetch, timeoutMs = 4
         throw new Error('Untrusted update destination')
       }
       const response = await fetcher(target, {
-        headers: { 'user-agent': 'Codex-Account-Switcher', ...Object.fromEntries(new Headers(headers)) },
+        headers: { 'user-agent': 'Svichka', ...Object.fromEntries(new Headers(headers)) },
         redirect: 'manual', signal
       })
       if (![301, 302, 303, 307, 308].includes(response.status)) return response
@@ -70,7 +74,7 @@ export async function discoverRelease(request: UpdateRequest, target: Installati
   const asset = manifest.artifacts.find(item => item.kind === target.kind && item.arch === target.arch)
   if (!asset || names.get(asset.name) !== asset.size) throw new Error('No artifact for this installation')
   const date = typeof release.published_at === 'string' && Number.isFinite(Date.parse(release.published_at)) ? release.published_at : null
-  return { version, date, asset, envelope }
+  return { version, date, asset, envelope, ...(typeof release.body === 'string' ? { notes: release.body.slice(0, 16000) } : {}) }
 }
 
 async function streamAsset(request: UpdateRequest, url: string, asset: Asset, path: string,

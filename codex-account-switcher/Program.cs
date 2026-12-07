@@ -39,12 +39,7 @@ internal static class Program
             return;
         }
 
-        if (args.Any(arg => string.Equals(arg, "--remote-api", StringComparison.OrdinalIgnoreCase)))
-        {
-            RunRemoteApiAsync().GetAwaiter().GetResult();
-            return;
-        }
-
+        if (args.Length != 0) { Environment.ExitCode = 2; return; }
         ApplicationConfiguration.Initialize();
         var database = SqliteAppDatabase.CreateDefault();
         var language = Localizer.FromStorage(database.GetSetting("language"));
@@ -87,39 +82,15 @@ internal static class Program
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Debug.WriteLine("Unable to complete scheduled cleanup of Switcher logs.");
+                Debug.WriteLine($"Unable to complete scheduled cleanup of {Localizer.AppName} logs.");
             }
         }
-    }
-
-    private static async Task RunRemoteApiAsync()
-    {
-        var database = SqliteAppDatabase.CreateDefault();
-        var codexHome = ResolveRemoteCodexHome(database);
-        var layout = CodexHomeLayout.FromHome(codexHome);
-        database.SetSelectedCodexHome(codexHome);
-
-        var processService = new WindowsCodexProcessService(database);
-        var switcher = new AccountSwitcherService(layout, new RealFileSystem(), processService, database);
-        var options = RemoteApiOptions.FromEnvironment();
-        var server = new RemoteApiServer(options, layout, switcher, processService, v2RayTunService: new V2RayTunService(), database: database, backupCreated: StartBackupCleanup);
-
-        using var shutdown = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, eventArgs) =>
-        {
-            eventArgs.Cancel = true;
-            shutdown.Cancel();
-        };
-
-        await server.RunAsync(shutdown.Token);
     }
 
     private static async Task RunManagedWorkerAsync(string worker)
     {
         using var lifetime = new CancellationTokenSource();
         var database = SqliteAppDatabase.CreateDefault();
-        if (worker == "managed-api" && !database.HasApiKeys())
-            return;
         _ = ObserveParentAsync(lifetime);
         try
         {
@@ -129,7 +100,7 @@ internal static class Program
                 "chat" => ChatMonitorWorker.RunAsync(database, lifetime.Token),
                 "usage" => UsageRefreshWorker.RunAsync(database, lifetime.Token),
                 "logs" => DiagnosticLogWorker.RunAsync(database, lifetime.Token),
-                "managed-api" => new ManagedRemoteApi(database, new DesktopBridgeServer(database, backupCreated: StartBackupCleanup))
+                "managed-api" => new ConnectionWorker(database, new DesktopBridgeServer(database, backupCreated: StartBackupCleanup))
                     .RunAsync(lifetime.Token),
                 _ => throw new ArgumentException("Unknown worker.")
             };
@@ -197,35 +168,6 @@ internal static class Program
         {
             DiagnosticLogWorker.Record(database, OperationEvent.CleanupBackups, OperationResult.Failed);
         }
-    }
-
-    private static string ResolveRemoteCodexHome(SqliteAppDatabase database)
-    {
-        var configuredHome = Environment.GetEnvironmentVariable("CODEX_REMOTE_CODEX_HOME");
-        if (!string.IsNullOrWhiteSpace(configuredHome) && CodexHomeLocator.LooksLikeCodexHome(configuredHome))
-        {
-            return configuredHome;
-        }
-
-        var storedHome = database.GetSelectedCodexHome();
-        if (!string.IsNullOrWhiteSpace(storedHome) && CodexHomeLocator.LooksLikeCodexHome(storedHome))
-        {
-            return storedHome;
-        }
-
-        var foundHome = CodexHomeLocator.FindCodexHome();
-        if (foundHome is not null)
-        {
-            return foundHome;
-        }
-
-        var defaultHome = CodexHomeLayout.ForCurrentUser().CodexHome;
-        if (CodexHomeLocator.LooksLikeCodexHome(defaultHome))
-        {
-            return defaultHome;
-        }
-
-        throw new InvalidOperationException("Codex Home was not found. Set CODEX_REMOTE_CODEX_HOME for remote API mode.");
     }
 
     private static string? ResolveCodexHome(SqliteAppDatabase database, AppLanguage language)

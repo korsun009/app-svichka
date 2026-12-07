@@ -1,5 +1,5 @@
-import { app, session, shell } from 'electron'
-import { existsSync, readFileSync } from 'node:fs'
+import { app, dialog, session, shell } from 'electron'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 
 const root = process.env.CODEX_SWITCHER_CORE_ROOT ?? ''
@@ -16,6 +16,16 @@ if (!isAbsolute(root) || !basename(root).startsWith('profile-core-') ||
     process.env.ELECTRON_RENDERER_URL) {
   throw new Error('Core E2E requires isolated data paths and a local backend fixture.')
 }
+
+// Keep native error dialogs inside the isolated test. The test runner records them and fails.
+dialog.showErrorBox = (title, message) => {
+  const report = `[Svichka fixture] Native error dialog: ${title}: ${message}\n`
+  appendFileSync(join(root, 'fixture-errors.log'), report)
+  process.stderr.write(report)
+}
+process.on('uncaughtExceptionMonitor', error => {
+  appendFileSync(join(root, 'fixture-errors.log'), `Uncaught main exception: ${error.stack ?? error.message}\n`)
+})
 
 app.setPath('appData', join(root, 'roaming'))
 app.setPath('home', root)

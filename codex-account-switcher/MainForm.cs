@@ -242,7 +242,7 @@ public sealed class MainForm : Form
         brand.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
         brand.Controls.Add(new ALabel
         {
-            Text = "Codex",
+            Text = T("app.title"),
             Dock = DockStyle.Fill,
             Font = new Font("Segoe UI Variable Display", 19F, FontStyle.Bold)
         }, 0, 0);

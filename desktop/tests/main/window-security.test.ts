@@ -4,6 +4,7 @@ import { createWindowOptions, isTrustedSender } from '../../src/main/window-secu
 describe('window security', () => {
   it('enforces renderer isolation and sandboxing', () => {
     const options = createWindowOptions('C:\\app\\preload.js')
+    expect(options.frame).toBe(false)
     expect(options.webPreferences).toMatchObject({
       contextIsolation: true,
       nodeIntegration: false,
@@ -15,6 +16,10 @@ describe('window security', () => {
 
   it('uses the persisted theme color before the renderer is shown', () => {
     expect(createWindowOptions('C:\\app\\preload.js', '#f3f5f2').backgroundColor).toBe('#f3f5f2')
+  })
+
+  it('uses the product name for the native window', () => {
+    expect(createWindowOptions('C:\\app\\preload.js').title).toBe('Svichka')
   })
 
   it('accepts only the exact renderer entry and ignores hash routing', () => {

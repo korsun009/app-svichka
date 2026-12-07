@@ -10,18 +10,8 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan BodyTimeout = TimeSpan.FromSeconds(5);
-    private string Prefix => testPrefix ?? ListenPrefix;
-
-    public static string ListenPrefix
-    {
-        get
-        {
-            var port = Environment.GetEnvironmentVariable("CODEX_SWITCHER_MANAGED_API_PORT");
-            return int.TryParse(port, out var selected) && selected is >= 1024 and <= 65535
-                ? $"http://127.0.0.1:{selected}/"
-                : "http://127.0.0.1:8766/";
-        }
-    }
+    private string Prefix => testPrefix ?? ListenPrefix(database);
+    private static string ListenPrefix(SqliteAppDatabase db) => $"http://127.0.0.1:{db.ApiConfiguration.Port}/";
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -33,7 +23,7 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
         var inflight = new ConcurrentDictionary<Task, byte>();
         try
         {
-            while (!cancellationToken.IsCancellationRequested && database.HasApiKeys())
+            while (!cancellationToken.IsCancellationRequested && database.ApiConfiguration.Enabled)
             {
                 var context = await listener.GetContextAsync().WaitAsync(cancellationToken);
                 if (!capacity.Wait(0))
@@ -61,9 +51,10 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
 
     public static async Task<object> ReadStatusAsync(SqliteAppDatabase database, CancellationToken cancellationToken)
     {
-        var endpoint = ListenPrefix + "v1";
-        if (!database.HasApiKeys() || !int.TryParse(database.GetSetting("managedApiPid"), out var expectedPid))
-            return new { endpoint, running = false };
+        var config = database.ApiConfiguration;
+        var endpoint = ListenPrefix(database) + "v1";
+        if (!config.Enabled || !int.TryParse(database.GetSetting("managedApiPid"), out var expectedPid))
+            return new { endpoint, running = false, config.Enabled, config.Port };
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
         {
             Timeout = TimeSpan.FromSeconds(1)
@@ -74,11 +65,11 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
             var running = response.IsSuccessStatusCode &&
                 response.Headers.TryGetValues("X-Switcher-Worker", out var values) &&
                 values.FirstOrDefault() == expectedPid.ToString();
-            return new { endpoint, running };
+            return new { endpoint, running, config.Enabled, config.Port };
         }
         catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            return new { endpoint, running = false };
+            return new { endpoint, running = false, config.Enabled, config.Port };
         }
     }
 
@@ -97,47 +88,37 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
 
             var auth = request.Headers["Authorization"];
             var secret = auth?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true ? auth[7..] : "";
-            var scope = database.AuthenticateApiKey(secret);
-            if (scope is null)
+            var grant = database.ApiGrant(secret);
+            if (grant is null || !database.ApiConfiguration.Enabled)
             {
                 context.Response.Headers["WWW-Authenticate"] = "Bearer";
                 await WriteAsync(context.Response, 401, new { error = "unauthorized" });
                 return;
             }
-
-            var command = (request.HttpMethod, path) switch
+            if (path == "/v1/catalog" && request.HttpMethod == "GET")
             {
-                ("GET", "/v1/status") => "getRuntime",
-                ("GET", "/v1/profiles") => "listProfiles",
-                ("GET", "/v1/limits") => "getLimits",
-                ("POST", "/v1/open") => "openCodex",
-                ("POST", "/v1/switch") => "switchProfile",
-                _ => null
-            };
-            if (command is null)
+                await WriteAsync(context.Response, 200, ApiCatalog.Actions.Where(grant.Allows));
+                return;
+            }
+            var action = ApiCatalog.Actions.FirstOrDefault(a => path == "/v1/" + a.Route &&
+                request.HttpMethod == (a.Write ? "POST" : "GET"));
+            if (action is null)
             {
                 await WriteAsync(context.Response, 404, new { error = "not_found" });
                 return;
             }
-            if (request.HttpMethod == "POST" && scope != "control")
+            if (!grant.Allows(action))
             {
-                await WriteAsync(context.Response, 403, new { error = "read_only_key" });
+                await WriteAsync(context.Response, 403, new { error = "forbidden" });
                 return;
             }
-
-            JsonElement? payload = command == "switchProfile" ? await ReadBodyAsync(request, cancellationToken) : null;
-            var bridgeResponse = await bridge.HandleCommandAsync(new DesktopBridgeRequest("managed-api", command, payload),
-                cancellationToken, () => database.AuthenticateApiKey(secret) == scope);
-            if (bridgeResponse.Error == "managed_api_unauthorized")
-            {
-                await WriteAsync(context.Response, 401, new { error = "unauthorized" });
-                return;
-            }
-            var failedAction = bridgeResponse.Data is SwitchResult { Success: false };
-            await WriteAsync(context.Response, bridgeResponse.Ok && !failedAction ? 200 : 409,
-                !bridgeResponse.Ok || failedAction ? new { error = "operation_failed" } :
-                bridgeResponse.Data is SwitchResult changed ? new { success = true, activeProfile = changed.ActiveProfile, warning = changed.Warning } : bridgeResponse.Data);
+            JsonElement? payload = request.HasEntityBody ? await ReadBodyAsync(request, cancellationToken) : null;
+            var result = await ApiCatalog.ExecuteAsync(bridge, action, payload,
+                () => database.ApiConfiguration.Enabled && database.ApiGrant(secret)?.Allows(action) == true, cancellationToken);
+            await WriteAsync(context.Response, 200, result);
         }
+        catch (UnauthorizedAccessException) { await TryWriteFailureAsync(context.Response, 401, "unauthorized"); }
+        catch (InvalidOperationException) { await TryWriteFailureAsync(context.Response, 409, "operation_failed"); }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or OperationCanceledException)
         {
             await TryWriteFailureAsync(context.Response, 400, "invalid_request");
@@ -164,11 +145,7 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
         if (total == 0 || total > maximumBytes)
             throw new InvalidDataException();
         using var document = JsonDocument.Parse(buffer.AsMemory(0, total));
-        if (document.RootElement.ValueKind != JsonValueKind.Object ||
-            !document.RootElement.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
-            name.GetString() is not { Length: > 0 and <= 200 } text)
-            throw new InvalidDataException();
-        return JsonSerializer.SerializeToElement(new { name = text });
+        return document.RootElement.Clone();
     }
 
     private static async Task TryWriteFailureAsync(HttpListenerResponse response, int status, string error)

@@ -1,0 +1,56 @@
+.page-stack .limit-grid {
+  display: block;
+  columns: 285px;
+  column-gap: 12px;
+}
+.limit-grid .limit-card {
+  break-inside: avoid;
+  display: inline-grid;
+  vertical-align: top;
+  width: 100%;
+  margin-bottom: 12px;
+}
+.limit-card__head .row-copy { flex: 1; min-width: 0; }
+.limit-card .plan-badge {
+  flex: none;
+  align-self: flex-start;
+  max-width: 45%;
+  overflow-wrap: anywhere;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--seam);
+  background: var(--progress-track);
+  font-weight: 650;
+}
+.plan-badge[data-known="false"] { color: var(--muted); font-weight: 500; }
+.limit-card[data-exhausted="true"], .profile-card[data-exhausted="true"] { border-color: var(--red); }
+.limit-meter .limit-meter__track [data-band="green"] { background: var(--green); }
+.limit-meter .limit-meter__track [data-band="yellow"] { background: var(--amber); }
+.limit-meter .limit-meter__track [data-band="red"] { background: var(--red); }
+.limit-meter .limit-meter__value[data-band="yellow"] { color: var(--amber); }
+.limit-meter .limit-meter__value[data-band="red"] { color: var(--red); }
+.banked-credits { border-top: 1px dashed var(--seam); padding-top: 9px; font-size: 12px; }
+.banked-credits p { color: var(--secondary); line-height: 1.5; margin: 4px 0; }
+.reset-tabs, .reset-archive { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.reset-card {
+  padding: 17px;
+  border: 1px solid var(--seam);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reset-card header { display: flex; gap: 10px; align-items: center; }
+.reset-card h2 { font-size: 16px; margin: 0; }
+.reset-card time, .reset-card p, .reset-accounts { color: var(--secondary); font-size: 13px; }
+.reset-icon { display: grid; place-items: center; color: var(--green); }
+.reset-probability { margin-left: auto; font-size: 12px; color: var(--secondary); }
+.reset-clock { margin: 14px 0; font-size: 20px; font-variant-numeric: tabular-nums; }
+.reset-message { white-space: pre-wrap; line-height: 1.5; }
+.reset-message a { color: var(--green); text-underline-offset: .15em; }
+.reset-message a svg { margin-inline-start: .2em; }
+.reset-status { font-weight: 650; }
+.reset-accounts { display: grid; padding: 0; }
+.reset-accounts li { display: flex; justify-content: space-between; gap: 12px; border-top: 1px dashed var(--seam); padding: 7px 0; }
+.reset-accounts span[data-state="received"] { color: var(--green); }
+

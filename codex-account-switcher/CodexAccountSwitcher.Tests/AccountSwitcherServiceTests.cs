@@ -27,6 +27,56 @@ public sealed class AccountSwitcherServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task SwitchKeepsDraftAcrossShutdownStartupAndRollback(bool rollback, bool newerInput)
+    {
+        AddProfiles("previous", "target");
+        File.WriteAllText(_layout.ProfileAuthPath("target"), """{"OPENAI_API_KEY":"target-fixture"}""");
+        File.WriteAllText(_layout.ActiveProfilePath, JsonSerializer.Serialize(new ActiveProfileState("previous", DateTimeOffset.UtcNow)));
+        var thread = "local:" + Guid.NewGuid().ToString();
+        var path = SqliteRendererState.PathIn(_root);
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "pragma user_version=1; create table settings(scope text,key text,value text,primary key(scope,key))";
+        cmd.ExecuteNonQuery();
+        void Store(JsonNode? value)
+        {
+            cmd.Parameters.Clear();
+            cmd.CommandText = "insert or replace into settings values('atom','composer-prompt-drafts-v2',$value)";
+            cmd.Parameters.AddWithValue("$value", new JsonObject { [thread] = value }.ToJsonString());
+            cmd.ExecuteNonQuery();
+        }
+        JsonNode? Read()
+        {
+            cmd.CommandText = "select value from settings where scope='atom' and key='composer-prompt-drafts-v2'";
+            return JsonNode.Parse((string)cmd.ExecuteScalar()!)?[thread];
+        }
+        var original = JsonNode.Parse("""{"draft":{"prompt":"original fixture","pullRequestChecks":[]}}""");
+        var replacement = JsonNode.Parse("""{"draft":{"prompt":"new input","pullRequestChecks":[]}}""");
+        Store(original!.DeepClone());
+        _processService.Running = true;
+        _processService.OnStop = () => Store(null);
+        int launches = 0;
+        _processService.OnLaunch = () =>
+        {
+            launches++;
+            Assert.True(JsonNode.DeepEquals(original, Read()));
+            Store(newerInput ? replacement!.DeepClone() : JsonNode.Parse("""{"draft":{"prompt":"","pullRequestChecks":[]}}"""));
+            if (rollback && launches == 1) throw new InvalidOperationException("fixture launch failed");
+        };
+        var result = await _service.SwitchToAsync("target", default);
+        Assert.Equal(!rollback, result.Success);
+        Assert.Equal(rollback ? 2 : 1, launches);
+        Assert.Equal(1, result.AvailableDrafts);
+        Assert.False(result.DraftsUnverified);
+        Assert.True(JsonNode.DeepEquals(newerInput ? replacement : original, Read()));
+        Assert.Equal(rollback ? "previous" : "target", _service.ReadActiveProfile());
+    }
+
+    [Theory]
     [InlineData(false, false, false, false, true)]
     [InlineData(true, false, false, false, true)]
     [InlineData(true, true, false, false, true)]
@@ -129,13 +179,15 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         _processService.InstalledDesktopVersion = version;
         var service = new AccountSwitcherService(_layout, _fileSystem, _processService, database,
             chatSessions: sessions, continueChats: () => true, realtimeChats: () => false);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-
         async Task<SwitchResult> Transition(string profile, bool updateCatalog = false)
         {
+            // Each user action has its own cancellation window. Sharing one across
+            // all three can cancel the last transition while it is still observing.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             _processService.Reset();
             long readyAt = 0;
             long windowReady = 0;
+            TimeSpan? checkedAfter = null;
             _processService.OnLaunch = () =>
             {
                 readyAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -145,6 +197,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
             var result = await service.SwitchToAsync(profile, timeout.Token, status =>
             {
                 statuses.Add(status);
+                if (status.Phase == "checking") checkedAfter = Stopwatch.GetElapsedTime(windowReady);
                 if (updateCatalog && status.Phase == "waiting")
                 {
                     database.ApplyCompatibilityCatalog(new(2, [new(version, false, 30, null, null)]));
@@ -155,8 +208,10 @@ public sealed class AccountSwitcherServiceTests : IDisposable
             var waiting = Assert.Single(statuses, status => status.Phase == "waiting");
             Assert.Equal(2_000, waiting.DurationMs);
             Assert.InRange(waiting.Deadline!.Value, readyAt + 2_000, readyAt + 2_500);
-            Assert.True(Stopwatch.GetElapsedTime(windowReady) >= TimeSpan.FromSeconds(2));
-            Assert.Contains(statuses, status => status.Phase == "checking");
+            Assert.NotNull(checkedAfter);
+            Assert.True(checkedAfter.Value >= TimeSpan.FromSeconds(2));
+            if (updateCatalog)
+                Assert.True(checkedAfter.Value < TimeSpan.FromSeconds(25), $"Expected original 2s grace, observed {checkedAfter}.");
             return result;
         }
 
@@ -1124,6 +1179,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public bool ThrowOnLaunch { get; set; }
         public bool FailStopAfterLaunch { get; set; }
         public bool FailStop { get; set; }
+        public Action? OnStop { get; set; }
         public Action? OnLaunch { get; set; }
         public string? InstalledDesktopVersion { get; set; }
         public string? GetInstalledDesktopVersion() => InstalledDesktopVersion;
@@ -1134,6 +1190,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         public Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
             StopCalled = true;
+            OnStop?.Invoke();
             if (FailStop) throw new TimeoutException("Fixture process is still running.");
             if (FailStopAfterLaunch && LaunchCalled) throw new TimeoutException("Fixture process is still running.");
             return Task.CompletedTask;

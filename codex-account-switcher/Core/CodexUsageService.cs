@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace CodexAccountSwitcher.Core;
 
-public sealed class CodexUsageService
+public sealed partial class CodexUsageService
 {
     private static readonly Uri UsageEndpoint = new("https://chatgpt.com/backend-api/wham/usage");
     private static readonly HttpClient DefaultClient = new(new HttpClientHandler { AllowAutoRedirect = false })
@@ -41,7 +41,7 @@ public sealed class CodexUsageService
         }
     }
 
-    public async Task<CodexUsageResult> FetchAsync(ReadOnlyMemory<byte> authDocument, CancellationToken cancellationToken)
+    public async Task<CodexUsageResult> FetchAsync(ReadOnlyMemory<byte> authDocument, CancellationToken cancellationToken, bool trackGrants = false)
     {
         var auth = ReadAuth(authDocument.Span);
         if (!auth.Success)
@@ -70,8 +70,10 @@ public sealed class CodexUsageService
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
-        var windows = ParseUsageWindows(document.RootElement);
-        if (windows.FiveHour is null && windows.Weekly is null && !windows.ExplicitlyAbsent)
+        var planCode = GetString(document.RootElement, "plan_type");
+        var windows = ParseUsageWindows(document.RootElement, !string.IsNullOrWhiteSpace(planCode));
+        var banked = await ReadBankedResetsAsync(document.RootElement, auth, trackGrants, cancellationToken);
+        if (windows.FiveHour is null && windows.Weekly is null && windows.Monthly is null && !windows.ValidWithoutKnownWindow && banked is null)
         {
             // A successful HTTP status can carry a changed or incomplete schema.
             // Keep the last known windows, with a warning, for the same login.
@@ -79,8 +81,34 @@ public sealed class CodexUsageService
                 with { Retryable = true };
         }
 
-        return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow);
+        return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow)
+            with { PlanName = ReadPlanName(planCode), Banked = banked, Monthly = windows.Monthly,
+                HasUnrecognizedWindows = windows.HasUnrecognizedWindows,
+                AccountFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes(auth.AccountId))) };
     }
+
+    // Mirrors the Codex status labels for RateLimitStatusPayload.plan_type.
+    private static string? ReadPlanName(string? code) =>
+        code switch
+        {
+            "free" => "Free",
+            "go" => "Go",
+            "plus" => "Plus",
+            "prolite" => "Pro 100",
+            "promax" => "Pro 500",
+            "pro" => "Pro 200",
+            "team" or "self_serve_business_usage_based" => "Business",
+            "self_serve_business_prolite" => "Business Premium",
+            "enterprise_cbp_automation" => "Enterprise (Automation)",
+            "business" or "enterprise" or "ent26" or "enterprise_cbp_usage_based" => "Enterprise",
+            "edu" or "education" => "Edu",
+            "edu_plus" => "Edu Plus",
+            "edu_pro" => "Edu Pro",
+            "sci" => "Academic Researchers",
+            "sci_plus" => "Academic Researchers Plus",
+            _ => null
+        };
 
     private static AuthReadResult ReadAuth(ReadOnlySpan<byte> authDocument)
     {
@@ -107,7 +135,8 @@ public sealed class CodexUsageService
         }
     }
 
-    private static (CodexUsageWindow? FiveHour, CodexUsageWindow? Weekly, bool ExplicitlyAbsent) ParseUsageWindows(JsonElement root)
+    private static (CodexUsageWindow? FiveHour, CodexUsageWindow? Weekly, CodexUsageWindow? Monthly,
+        bool HasUnrecognizedWindows, bool ValidWithoutKnownWindow) ParseUsageWindows(JsonElement root, bool hasPlanCode)
     {
         var candidates = new List<CandidateWindow>();
         var scope = root;
@@ -115,21 +144,43 @@ public sealed class CodexUsageService
         {
             foreach (var key in new[] { "rate_limit", "rateLimits", "rateLimit" })
             {
-                if (!root.TryGetProperty(key, out var primary) || primary.ValueKind != JsonValueKind.Object)
+                if (!root.TryGetProperty(key, out var primary))
                     continue;
+                if (primary.ValueKind != JsonValueKind.Object)
+                    return (null, null, null, false, hasPlanCode && primary.ValueKind == JsonValueKind.Null);
                 scope = primary;
                 break;
             }
         }
-        CollectCandidates(scope, "", candidates);
 
-        var fiveHour = PickWindow(candidates, TimeSpan.FromHours(5), "five_hour", "five-hour", "5_hour", "5-hour");
-        var weekly = PickWindow(candidates, TimeSpan.FromDays(7), "weekly", "week");
+        // WHAM can omit the main limits while returning unrelated model or review quotas.
+        // Older responses have their main windows directly at the root.
+        if (scope.ValueKind == JsonValueKind.Object && scope.Equals(root))
+        {
+            var main = root.EnumerateObject().Where(p => p.Name is "five_hour" or "weekly" or "monthly"
+                or "primary_window" or "secondary_window" or "primary" or "secondary").ToArray();
+            if (main.Length == 0 && hasPlanCode) return (null, null, null, false, true);
+            if (main.Length == 0) CollectCandidates(root, "", candidates);
+            foreach (var member in main) CollectCandidates(member.Value, member.Name, candidates);
+        }
+        else CollectCandidates(scope, "", candidates);
 
+        var fiveHour = PickWindow(candidates, UsagePeriod.FiveHour);
+        var weekly = PickWindow(candidates, UsagePeriod.Weekly);
+        var monthly = PickWindow(candidates, UsagePeriod.Monthly);
+        var unknown = candidates.Any(c => c.Period == UsagePeriod.Unknown);
         var explicitlyAbsent = scope.ValueKind == JsonValueKind.Object &&
-            (BothNull(scope, "primary_window", "secondary_window") || BothNull(scope, "primary", "secondary"));
-        return (fiveHour, weekly, explicitlyAbsent);
+            (BothNull(scope, "primary_window", "secondary_window") || BothNull(scope, "primary", "secondary") ||
+             (IsBoolean(scope, "allowed") && IsBoolean(scope, "limit_reached") &&
+              IsAbsentOrNull(scope, "primary_window") && IsAbsentOrNull(scope, "secondary_window")));
+        return (fiveHour, weekly, monthly, unknown, explicitlyAbsent || candidates.Any(c => c.DurationSeconds > 0));
     }
+
+    private static bool IsBoolean(JsonElement scope, string key) =>
+        scope.TryGetProperty(key, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False;
+
+    private static bool IsAbsentOrNull(JsonElement scope, string key) =>
+        !scope.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null;
 
     private static bool BothNull(JsonElement scope, string primary, string secondary) =>
         scope.TryGetProperty(primary, out var first) && first.ValueKind == JsonValueKind.Null &&
@@ -146,14 +197,14 @@ public sealed class CodexUsageService
                     ?? GetNumber(element, "remainingPercent")
                     ?? ComplementPercent(GetNumber(element, "used_percent") ?? GetNumber(element, "usedPercent"));
                 var resetAt = GetResetAt(element);
-                var duration = GetWindowDuration(element);
+                var duration = GetWindowSeconds(element);
                 var label = GetString(element, "limit_name")
                     ?? GetString(element, "limitName")
                     ?? GetString(element, "label");
 
                 if (percentLeft is not null || resetAt is not null || duration is not null || label is not null ||
                     path.EndsWith(".five_hour", StringComparison.OrdinalIgnoreCase) ||
-                    path.EndsWith(".weekly", StringComparison.OrdinalIgnoreCase) || path is "five_hour" or "weekly")
+                    path.EndsWith(".weekly", StringComparison.OrdinalIgnoreCase) || path is "five_hour" or "weekly" or "monthly")
                 {
                     candidates.Add(new CandidateWindow(path, label, percentLeft is { } percent ? Math.Clamp(percent, 0, 100) : null, resetAt, duration));
                 }
@@ -161,7 +212,7 @@ public sealed class CodexUsageService
                 foreach (var property in element.EnumerateObject())
                 {
                     // These windows belong to individual models, not to the profile's main Codex quota.
-                    if (property.Name is not ("additional_rate_limits" or "additionalRateLimits"))
+                    if (property.Name is not ("additional_rate_limits" or "additionalRateLimits" or "code_review_rate_limit" or "codeReviewRateLimit" or "rate_limit_reset_credits"))
                         CollectCandidates(property.Value, JoinPath(path, property.Name), candidates);
                 }
 
@@ -177,24 +228,20 @@ public sealed class CodexUsageService
         }
     }
 
-    private static CodexUsageWindow? PickWindow(
-        IReadOnlyList<CandidateWindow> candidates,
-        TimeSpan expectedDuration,
-        params string[] hints)
-    {
-        var expectedSeconds = expectedDuration.TotalSeconds;
-        var match = candidates
-            .Where(candidate => candidate.Duration is not null &&
-                Math.Abs(candidate.Duration.Value.TotalSeconds - expectedSeconds) <= 60)
-            .OrderByDescending(Completeness)
-            .FirstOrDefault();
+    private enum UsagePeriod { Unknown, FiveHour, Weekly, Monthly }
 
-        match ??= candidates
-            .Where(candidate => candidate.Duration is null && hints.Any(hint =>
-                candidate.Path.Contains(hint, StringComparison.OrdinalIgnoreCase) ||
-                (candidate.Label?.Contains(hint, StringComparison.OrdinalIgnoreCase) ?? false)))
-            .OrderByDescending(Completeness)
-            .FirstOrDefault();
+    private static UsagePeriod PeriodName(string? name) => name?.Trim().ToLowerInvariant() switch
+    {
+        "five_hour" or "five-hour" or "5_hour" or "5-hour" or "5 hours" => UsagePeriod.FiveHour,
+        "weekly" or "week" => UsagePeriod.Weekly,
+        "monthly" or "month" => UsagePeriod.Monthly,
+        _ => UsagePeriod.Unknown
+    };
+
+    private static CodexUsageWindow? PickWindow(IEnumerable<CandidateWindow> candidates, UsagePeriod period)
+    {
+        var match = candidates.Where(c => c.Period == period)
+            .OrderByDescending(c => c.DurationSeconds.HasValue).ThenByDescending(Completeness).FirstOrDefault();
         return match is null ? null : new CodexUsageWindow(match.PercentLeft, match.ResetAt);
     }
 
@@ -269,20 +316,17 @@ public sealed class CodexUsageService
         return null;
     }
 
-    private static TimeSpan? GetWindowDuration(JsonElement element)
+    private static double? GetWindowSeconds(JsonElement element)
     {
         var seconds = GetNumber(element, "limit_window_seconds")
             ?? GetNumber(element, "window_duration_seconds")
             ?? GetNumber(element, "windowDurationSeconds");
-        if (seconds is > 0 and <= 31_536_000)
-        {
-            return TimeSpan.FromSeconds(seconds.Value);
-        }
+        if (seconds.HasValue) return seconds;
 
         var minutes = GetNumber(element, "limit_window_minutes")
             ?? GetNumber(element, "window_duration_mins")
             ?? GetNumber(element, "windowDurationMins");
-        return minutes is > 0 and <= 525_600 ? TimeSpan.FromMinutes(minutes.Value) : null;
+        return minutes * 60;
     }
 
     private sealed record CandidateWindow(
@@ -290,7 +334,24 @@ public sealed class CodexUsageService
         string? Label,
         double? PercentLeft,
         DateTimeOffset? ResetAt,
-        TimeSpan? Duration);
+        double? DurationSeconds)
+    {
+        public UsagePeriod Period
+        {
+            get
+            {
+                if (DurationSeconds is { } seconds)
+                {
+                    if (Math.Abs(seconds - TimeSpan.FromHours(5).TotalSeconds) <= 60) return UsagePeriod.FiveHour;
+                    if (Math.Abs(seconds - TimeSpan.FromDays(7).TotalSeconds) <= 60) return UsagePeriod.Weekly;
+                    if (Math.Abs(seconds - TimeSpan.FromDays(30).TotalSeconds) <= 60) return UsagePeriod.Monthly;
+                    return UsagePeriod.Unknown;
+                }
+                var namedPeriod = PeriodName(Path[(Path.LastIndexOf('.') + 1)..]);
+                return namedPeriod == UsagePeriod.Unknown ? PeriodName(Label) : namedPeriod;
+            }
+        }
+    }
 
     private sealed record AuthReadResult(bool Success, string AccessToken, string AccountId, string ErrorMessage)
     {
@@ -307,7 +368,12 @@ public sealed record CodexUsageResult(
     DateTimeOffset? FetchedAt,
     string Message)
 {
+    public CodexUsageWindow? Monthly { get; init; }
+    public bool HasUnrecognizedWindows { get; init; }
+    public string? PlanName { get; init; }
     public bool Retryable { get; init; }
+    public BankedResets? Banked { get; init; }
+    public string? AccountFingerprint { get; init; }
 
     public static CodexUsageResult Succeeded(CodexUsageWindow? fiveHour, CodexUsageWindow? weekly, DateTimeOffset fetchedAt)
     {

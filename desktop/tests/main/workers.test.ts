@@ -15,7 +15,7 @@ function setup(fixtures = false) {
     children.set(args[1], { child, stdin })
     return child
   })
-  const configuration = { realtimeChats: true, hasApiKeys: true }
+  const configuration = { realtimeChats: true, apiWorkerEnabled: true }
   const invoke = vi.fn(async () => ({ ok: true, data: { ...configuration } }))
   const backend = { executable: () => 'fixture.exe', invoke } as unknown as BackendClient
   return { workers: new Workers(backend, fixtures), children, configuration, invoke }
@@ -54,7 +54,7 @@ it('stops optional workers on configuration changes and can re-enable them immed
   const { workers, children, configuration } = setup()
   await workers.reconcile()
   configuration.realtimeChats = false
-  configuration.hasApiKeys = false
+  configuration.apiWorkerEnabled = false
   await workers.reconcile()
 
   expect(children.get('chat')!.stdin.writableEnded).toBe(true)
@@ -63,7 +63,7 @@ it('stops optional workers on configuration changes and can re-enable them immed
   children.get('chat')!.child.emit('exit', 0)
   children.get('managed-api')!.child.emit('exit', 0)
   configuration.realtimeChats = true
-  configuration.hasApiKeys = true
+  configuration.apiWorkerEnabled = true
   await workers.reconcile()
   expect(spawnedModes()).toEqual(['runtime', 'usage', 'chat', 'managed-api', 'chat', 'managed-api'])
   workers.dispose()
@@ -73,7 +73,7 @@ it('suppresses network workers in fixtures and ignores configuration received af
   const { workers, children, invoke } = setup(true)
   let deliverConfiguration!: () => void
   invoke.mockImplementationOnce(() => new Promise(resolve => {
-    deliverConfiguration = () => resolve({ ok: true, data: { realtimeChats: true, hasApiKeys: true } })
+    deliverConfiguration = () => resolve({ ok: true, data: { realtimeChats: true, apiWorkerEnabled: true } })
   }))
   workers.start()
   expect(spawnedModes()).toEqual(['runtime'])

@@ -1,3 +1,5 @@
+import { windowControlChannel } from './window-controls'
+
 export const IPC_SAVE_LOGS = 'switcher:save-logs'
 export const IPC_OPEN_COMPATIBILITY = 'switcher:open-compatibility'
 export const IPC_EXPORT_PROFILES = 'switcher:export-profiles'
@@ -22,4 +24,5 @@ export const allowedIpcChannels = [
   IPC_UPDATE_START,
   IPC_UPDATE_DISMISS,
   IPC_RENDERER_READY,
+  windowControlChannel,
 ] as const

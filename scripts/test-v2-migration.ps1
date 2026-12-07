@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$PreviousRelease,
     [Parameter(Mandatory)][string]$CandidateRelease,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('2.3.1', '2.3.2')][string]$PreviousVersion = '2.3.2'
+    [ValidateSet('2.3.1', '2.3.2')][string]$PreviousVersion = '2.3.2',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$CandidateVersion = '3.1.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,10 +64,11 @@ function Get-TreeHashes([string]$Root) {
         Sort-Object
 }
 
+$candidateExecutable = if ([version]$CandidateVersion -ge [version]'3.1.2') { 'Svichka.Worker.exe' } else { 'CodexAccountSwitcher.exe' }
 $results = foreach ($architecture in 'win-unpacked', 'win-ia32-unpacked') {
-    $backendPath = "$architecture/resources/backend/CodexAccountSwitcher.exe"
-    $legacy = (Resolve-Path -LiteralPath (Join-Path $PreviousRelease $backendPath)).ProviderPath
-    $candidate = (Resolve-Path -LiteralPath (Join-Path $CandidateRelease $backendPath)).ProviderPath
+    $backendPath = "$architecture/resources/backend"
+    $legacy = (Resolve-Path -LiteralPath (Join-Path $PreviousRelease "$backendPath/CodexAccountSwitcher.exe")).ProviderPath
+    $candidate = (Resolve-Path -LiteralPath (Join-Path $CandidateRelease "$backendPath/$candidateExecutable")).ProviderPath
     $fixture = Join-Path $OutputDirectory $architecture
     $codex = Join-Path $fixture 'codex'
     $data = Join-Path $fixture 'switcher'
@@ -112,7 +114,7 @@ $results = foreach ($architecture in 'win-unpacked', 'win-ia32-unpacked') {
     $new = Start-TestBackend $candidate --desktop-bridge $data $codex
     try {
         $state = Invoke-TestBridge $new bootstrap
-        Assert-Result ($state.diagnostics.backendVersion -match '^3\.1\.0(\.0)?$') 'Candidate must be 3.1.0'
+        Assert-Result ($state.diagnostics.backendVersion -in $CandidateVersion, "$CandidateVersion.0") "Candidate must be $CandidateVersion"
         Assert-Result ($state.diagnostics.codexHome -eq $codex) 'Codex Home changed'
         Assert-Result ($state.profiles.Count -eq 2 -and $state.profiles[0].name -eq $saved.name -and
             $state.profiles[1].name -eq $unsaved.name) 'Profile identity or sort order changed'
@@ -123,8 +125,12 @@ $results = foreach ($architecture in 'win-unpacked', 'win-ia32-unpacked') {
         Assert-Result ($state.settings.language -eq 'zh' -and $state.settings.theme -eq 'dark' -and
             $state.settings.continueActiveChats) 'Switcher settings changed'
         $connections = @(Invoke-TestBridge $new listRemoteConnections)
-        Assert-Result ($connections.Count -eq 1 -and $connections[0].id -eq $remote.id -and
-            $connections[0].hasToken) 'Legacy remote connection was lost'
+        if ([version]$CandidateVersion -ge [version]'4.0.0') {
+            Assert-Result ($connections.Count -eq 0) 'Legacy connection unexpectedly enabled'
+        } else {
+            Assert-Result ($connections.Count -eq 1 -and $connections[0].id -eq $remote.id -and
+                $connections[0].hasToken) 'Legacy remote connection was lost'
+        }
         $backups = @(Invoke-TestBridge $new getBackups)
         Assert-Result ($backups.Count -eq 1 -and $backups[0].id -eq (Split-Path -Leaf $backup.path) -and
             $backups[0].verified) 'Version 2 backup failed validation after migration'

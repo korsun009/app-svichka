@@ -1,3 +1,5 @@
+const { buildDirectoryAction, addDirectoryAction } = require('./msi-install-directory.cjs')
+const { addDialogTranslations, dialogResources } = require('./msi-dialogs.cjs')
 const { readFile, writeFile } = require('node:fs/promises')
 
 function addAutostartCleanup(xml) {
@@ -18,7 +20,16 @@ function addAutostartCleanup(xml) {
 
 module.exports = async function msiProjectCreated(projectPath) {
   const source = await readFile(projectPath, 'utf8')
-  await writeFile(projectPath, addAutostartCleanup(source), 'utf8')
+  const path = require('node:path')
+  // light runs in the generated project directory. Keep the localized strings in Unicode.
+  await writeFile(path.join(path.dirname(projectPath), 'svichka-installer.wxl'),
+    dialogResources(), 'utf8')
+  const escapedPath = name => require('node:path').join(__dirname, name).replaceAll('&', '&amp;').replaceAll('"', '&quot;')
+  const artwork = `<WixVariable Id="WixUIBannerBmp" Value="${escapedPath('msiBanner.bmp')}"/>
+    <WixVariable Id="WixUIDialogBmp" Value="${escapedPath('msiDialog.bmp')}"/>`
+  const withPages = addDialogTranslations(require('./msi-options.cjs').addOptions(addAutostartCleanup(source)))
+  const withDirectory = addDirectoryAction(withPages, buildDirectoryAction(path.dirname(projectPath), source))
+  await writeFile(projectPath, withDirectory.replace('  </Product>', artwork + '\n  </Product>'), 'utf8')
 }
 
 module.exports.addAutostartCleanup = addAutostartCleanup

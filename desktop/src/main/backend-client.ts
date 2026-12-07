@@ -1,3 +1,4 @@
+import { createTranslator, type Translator } from '../renderer/src/locales/i18n'
 import { randomUUID } from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { app } from 'electron'
@@ -6,9 +7,10 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isBackendCommand, type BackendCommand, type TransferCommand, type BridgeRequest, type BridgeResponse } from '../shared/contracts'
 import { backendCommandTimeout } from '../shared/timeouts'
+import { WORKER_EXECUTABLE } from '../shared/branding'
 
 type InternalCommand = 'getWorkerConfiguration' | 'exportLogs' | 'getDesktopState' | 'prepareDesktopShutdown'
-  | 'importCodexCompatibility' | 'getDismissedRelease' | 'dismissRelease' | 'getReleaseOffer' | 'saveReleaseOffer'
+  | 'importResetAnnouncements' | 'importCodexCompatibility' | 'getDismissedRelease' | 'dismissRelease' | 'getReleaseOffer' | 'saveReleaseOffer'
 
 interface PendingRequest {
   resolve: (response: BridgeResponse) => void
@@ -20,6 +22,8 @@ export class BackendClient {
   private readonly pending = new Map<string, PendingRequest>()
   private disposed = false
   private paused = false
+
+  constructor(private readonly translate: Translator = createTranslator('en')) {}
 
   get canAdmitRequests(): boolean {
     return !this.disposed && !this.paused
@@ -58,8 +62,8 @@ export class BackendClient {
   }
 
   async invoke<T>(command: BackendCommand | TransferCommand | InternalCommand, payload?: unknown): Promise<BridgeResponse<T>> {
-    if (this.disposed) throw new Error('Desktop backend is disposed.')
-    if (this.paused) throw new Error('desktop.closing')
+    if (this.disposed) throw new Error(this.translate('backendTransport.disposed'))
+    if (this.paused) throw new Error(this.translate('backendTransport.closing'))
     return this.request(command, payload)
   }
 
@@ -71,7 +75,7 @@ export class BackendClient {
     return await new Promise<BridgeResponse<T>>((resolve) => {
       const timeout = setTimeout(() => {
         this.pending.delete(id)
-        resolve({ id, ok: false, data: null, error: 'Backend request timed out.' })
+        resolve({ id, ok: false, data: null, error: this.translate('backendTransport.timeout') })
       }, command === 'prepareDesktopShutdown' ? 180_000
         : command === 'exportProfiles' || command === 'importProfiles' ? 120_000
         : isBackendCommand(command) ? backendCommandTimeout(command) : 30_000)
@@ -80,7 +84,7 @@ export class BackendClient {
       if (this.child?.stdin.writableEnded || this.child?.stdin.destroyed) {
         this.pending.delete(id)
         clearTimeout(timeout)
-        resolve({ id, ok: false, data: null, error: 'Desktop backend is finishing a previous shutdown.' })
+        resolve({ id, ok: false, data: null, error: this.translate('backendTransport.draining') })
         return
       }
       this.child?.stdin.write(`${JSON.stringify(request)}\n`)
@@ -89,14 +93,14 @@ export class BackendClient {
 
   dispose(): void {
     this.disposed = true
-    this.failPending('Desktop backend stopped.')
+    this.failPending(this.translate('backendTransport.stopped'))
     this.child?.stdin.end()
     this.child = null
   }
 
   private ensureStarted(): void {
     if (this.disposed) {
-      throw new Error('Desktop backend is disposed.')
+      throw new Error(this.translate('backendTransport.disposed'))
     }
     if (this.child && !this.child.killed) {
       return
@@ -104,7 +108,7 @@ export class BackendClient {
 
     const executable = this.executable()
     if (!existsSync(executable)) {
-      throw new Error(`Desktop backend is missing: ${executable}`)
+      throw new Error(this.translate('backendTransport.missing'))
     }
 
     const child = spawn(executable, ['--desktop-bridge'], {
@@ -113,7 +117,7 @@ export class BackendClient {
     })
 
     this.child = child
-    child.stdin.on('error', () => { if (this.child === child) this.failPending('Desktop backend closed its input.') })
+    child.stdin.on('error', () => { if (this.child === child) this.failPending(this.translate('backendTransport.inputClosed')) })
     child.stdin.setDefaultEncoding('utf8')
     child.stdout.setEncoding('utf8')
     const lines = createInterface({ input: child.stdout })
@@ -151,7 +155,7 @@ export class BackendClient {
   private handleExit(child: ChildProcessWithoutNullStreams): void {
     if (this.child !== child) return
     this.child = null
-    this.failPending('Desktop backend exited unexpectedly.')
+    this.failPending(this.translate('backendTransport.exited'))
   }
 
   private failPending(error: string): void {
@@ -167,6 +171,6 @@ export class BackendClient {
     if (!app.isPackaged && override) {
       return override
     }
-    return join(process.resourcesPath, 'backend', 'CodexAccountSwitcher.exe')
+    return join(process.resourcesPath, 'backend', WORKER_EXECUTABLE)
   }
 }

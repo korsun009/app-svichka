@@ -30,15 +30,47 @@ public sealed class DesktopBridgeTests : IDisposable
         using var count = sql.CreateCommand();
         count.CommandText = "select count(*) from OperationLogs";
         Assert.Equal(2L, count.ExecuteScalar());
-        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var worker = DiagnosticLogWorker.RunAsync(database, lifetime.Token, TimeSpan.FromMilliseconds(25));
-        Assert.Equal(1L, count.ExecuteScalar());
-        database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
-        while ((long)count.ExecuteScalar()! != 1) await Task.Delay(20, lifetime.Token);
-        await lifetime.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker);
+        using var lifetime = new CancellationTokenSource();
+        using var tick = new SemaphoreSlim(0);
+        var repeatFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cycles = 0;
+        async ValueTask<bool> WaitForTick(CancellationToken token)
+        {
+            if (++cycles == 2) repeatFinished.SetResult();
+            await tick.WaitAsync(token);
+            return true;
+        }
+        var worker = DiagnosticLogWorker.RunAsync(database, lifetime.Token, WaitForTick);
+        try
+        {
+            Assert.Equal(1L, count.ExecuteScalar());
+            database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
+            Assert.Equal(2L, count.ExecuteScalar());
+            tick.Release();
+            await repeatFinished.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            Assert.Equal(1L, count.ExecuteScalar());
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker);
+        }
         database.RecordOperation(OperationEvent.OpenCodex, OperationResult.Success, old);
         Assert.Equal(2L, count.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task NotificationTimeoutSurvivesRestartAndRejectsInvalidDurations()
+    {
+        async Task<int> Read() => JsonSerializer.SerializeToElement((await CreateServer().HandleLineAsync(
+            """{"id":"read","command":"getSettings"}""", default)).Data).GetProperty("notificationSeconds").GetInt32();
+        Assert.Equal(20, await Read());
+        var server = CreateServer();
+        var saved = await server.HandleLineAsync("""{"id":"save","command":"setNotificationSeconds","payload":{"seconds":7}}""", default);
+        Assert.True(saved.Ok, saved.Error);
+        foreach (var seconds in new[] { "0", "601", "1.5" })
+            Assert.False((await server.HandleLineAsync($$"""{"id":"bad","command":"setNotificationSeconds","payload":{"seconds":{{seconds}}} }""", default)).Ok);
+        Assert.Equal(7, await Read());
     }
 
     [Fact]
@@ -320,18 +352,12 @@ public sealed class DesktopBridgeTests : IDisposable
     }
 
     [Fact]
-    public async Task DiagnosticsReadRemoteApiTokenFromUserEnvironment()
+    public async Task DiagnosticsReadManagedListenerConfiguration()
     {
         var database = new SqliteAppDatabase(_databasePath);
         database.SetSelectedCodexHome(_root);
-        string? ReadEnvironment(string name, EnvironmentVariableTarget target) =>
-            name == "CODEX_REMOTE_API_TOKEN" && target == EnvironmentVariableTarget.User
-                ? "configured-without-exposing-value"
-                : null;
-        var server = new DesktopBridgeServer(
-            database,
-            processService: new FakeProcessService(),
-            environmentVariableReader: ReadEnvironment);
+        database.ConfigureApi(true, 8766);
+        var server = new DesktopBridgeServer(database, processService: new FakeProcessService());
 
         var response = await server.HandleLineAsync(
             """{"id":"diagnostics-remote","command":"getDiagnostics"}""",
@@ -347,14 +373,14 @@ public sealed class DesktopBridgeTests : IDisposable
     public async Task RemoteConnectionsNeverReturnPlaintextToken()
     {
         var server = CreateServer();
-        const string token = "bridge-secret-token-value";
+        var token = "svd_" + new string('a',32) + "_" + new string('x',43);
 
         var created = await server.HandleLineAsync(
             JsonSerializer.Serialize(new
             {
                 id = "connection",
                 command = "createRemoteConnection",
-                payload = new { displayName = "Gateway", type = "telegram", endpoint = "https://gateway.example/health", token }
+                payload = new { displayName = "Gateway", groups = new[]{"runtime"}, access = "read", endpoint = "https://gateway.example", token }
             }),
             CancellationToken.None);
         var listed = await server.HandleLineAsync(
@@ -365,7 +391,7 @@ public sealed class DesktopBridgeTests : IDisposable
         Assert.True(listed.Ok);
         Assert.DoesNotContain(token, JsonSerializer.Serialize(created));
         Assert.DoesNotContain(token, JsonSerializer.Serialize(listed));
-        Assert.Contains("\"HasToken\":true", JsonSerializer.Serialize(listed));
+        Assert.Contains("Gateway", JsonSerializer.Serialize(listed));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+import { windowControlChannel, windowStateChannel, type WindowControls, type WindowAction } from '../shared/window-controls'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { BackendCommand, BridgeResponse, DesktopApi } from '../shared/contracts'
 import {
@@ -26,6 +27,22 @@ const api: DesktopApi = Object.freeze({
   ...(process.argv.includes(rendererReadinessArgument)
     ? { confirmStartup: () => ipcRenderer.invoke(IPC_RENDERER_READY) }
     : {}),
+  welcomeEnabled: process.argv.includes('--svichka-welcome'),
+  welcomeUpgrade: process.argv.includes('--svichka-upgrade'),
+  desktopNotices: {
+    get: () => ipcRenderer.invoke('notices:get'),
+    set: (kind: import('../shared/desktop-notices').NoticeKind, enabled: boolean) => ipcRenderer.invoke('notices:set',kind,enabled),
+    onOpenReset: (callback:(id:string)=>void) => {
+      const receive = async () => {
+        const id: unknown = await ipcRenderer.invoke('notices:take-reset')
+        if (typeof id === 'string') callback(id)
+      }
+      const notify = () => { void receive().catch(() => {}) }
+      ipcRenderer.on('notices:open-reset', notify)
+      notify() // Collect a click made while the window or React subscription was starting.
+      return () => { ipcRenderer.off('notices:open-reset', notify) }
+    }
+  },
   updates: Object.freeze({
     get: () => ipcRenderer.invoke(IPC_UPDATE_GET),
     check: () => ipcRenderer.invoke(IPC_UPDATE_CHECK),
@@ -34,4 +51,18 @@ const api: DesktopApi = Object.freeze({
   })
 })
 
+const control = (action: WindowAction) => ipcRenderer.invoke(windowControlChannel, action)
+const windowControls: WindowControls = {
+  minimize: () => control('minimize'),
+  toggleMaximize: () => control('toggleMaximize'),
+  close: () => control('close'),
+  isMaximized: () => control('state'),
+  onMaximized: change => {
+    const listener = (_event: unknown, value: unknown) => { if (typeof value === 'boolean') change(value) }
+    ipcRenderer.on(windowStateChannel, listener)
+    return () => { ipcRenderer.removeListener(windowStateChannel, listener) }
+  }
+}
+
+contextBridge.exposeInMainWorld('svichkaWindow', Object.freeze(windowControls))
 contextBridge.exposeInMainWorld('codexSwitcher', api)

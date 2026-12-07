@@ -20,6 +20,11 @@ it('pairs independent release and catalog queries through one update process', a
   const catalog = worker.readCatalog('"v1"')
   const releaseId = child.postMessage.mock.calls[0][0].id
   const catalogId = child.postMessage.mock.calls[1][0].id
+  const resets = worker.readCatalog('"reset-revision"', 'resets')
+  const resetId = child.postMessage.mock.calls[2][0].id
+  expect(child.postMessage).toHaveBeenCalledWith({ kind: 'resets', id: resetId, etag: '"reset-revision"' })
+  child.emit('message', { id: resetId, ok: true, data: null })
+  expect(await resets).toBeNull()
   expect(child.postMessage).toHaveBeenCalledWith({ kind: 'catalog', id: catalogId, etag: '"v1"' })
   child.emit('message', { id: catalogId, ok: true, data: { catalog: '{}', etag: '"v2"' } })
   child.emit('message', { id: releaseId, ok: true, data: null })

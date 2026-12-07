@@ -5,8 +5,8 @@ import { createTranslator } from '../../src/renderer/src/locales/i18n'
 
 const t = createTranslator('en')
 
-function Fixture() {
-  const { items, put, dismiss } = useNotifications()
+function Fixture({ seconds = 20 }: { seconds?: number }) {
+  const { items, put, dismiss } = useNotifications(seconds)
   return <>
     <button onClick={() => put('first', { message: 'First saved', tone: 'success' })}>First</button>
     <button onClick={() => put('second', { message: 'Second saved', tone: 'success' })}>Second</button>
@@ -18,11 +18,36 @@ function Fixture() {
       countdown: { deadline: Date.now() + 4_000, durationMs: 4_000 }
     })}>Wait</button>
     <button onClick={() => put('switch', { message: 'Finished', tone: 'success' })}>Finish</button>
+    <button onClick={() => put('switch', { message: 'Check the chat', tone: 'warning',
+      chats: [{ id: 'ch1', title: 'Build', state: 'pending' }] })}>Result</button>
     <NotificationStack items={items} dismiss={dismiss} t={t} />
   </>
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('explains why a single chat needs verification on demand', () => {
+  render(<Fixture />)
+  fireEvent.click(screen.getByText('Result'))
+  fireEvent.click(screen.getByRole('button', { name: 'Chat results' }))
+  expect(screen.getByText('Build')).toBeVisible()
+  expect(screen.getByText(/Codex has not confirmed the turn state/)).toBeVisible()
+})
+
+it('expires identical updates against their original deadline at the chosen duration', () => {
+  vi.useFakeTimers()
+  render(<Fixture seconds={5} />)
+  fireEvent.click(screen.getByText('First'))
+  act(() => vi.advanceTimersByTime(3_000))
+  fireEvent.click(screen.getByText('First'))
+  fireEvent.click(screen.getByText('Second'))
+  fireEvent.click(screen.getByRole('button', { name: /Expand notifications/ }))
+  act(() => vi.advanceTimersByTime(2_000))
+  expect(screen.queryByText('First saved')).toBeNull()
+  expect(screen.getByText('Second saved')).toBeVisible()
+  act(() => vi.advanceTimersByTime(3_000))
+  expect(screen.queryByText('Second saved')).toBeNull()
+})
 
 it('keeps each finished notification for its own 20 seconds and retains active work', () => {
   vi.useFakeTimers()

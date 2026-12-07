@@ -1,12 +1,12 @@
 {
-  "name": "codex-account-switcher-desktop",
-  "version": "3.1.1",
+  "name": "svichka",
+  "version": "4.1.0",
   "description": "Secure Windows account switcher for Codex",
   "main": "out/main/index.js",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/korsun009/codex-account-switcher.git"
+    "url": "https://github.com/korsun009/app-svichka.git"
   },
   "type": "module",
   "packageManager": "pnpm@11.20.0",
@@ -49,7 +49,7 @@
   },
   "build": {
     "appId": "app.codexaccountswitcher.desktop",
-    "productName": "Codex Account Switcher",
+    "productName": "Svichka",
     "extraMetadata": {
       "author": {
         "name": "korsyn.<div>",
@@ -70,7 +70,7 @@
       {
         "provider": "github",
         "owner": "korsun009",
-        "repo": "codex-account-switcher",
+        "repo": "app-svichka",
         "channel": "latest",
         "releaseType": "release"
       }
@@ -112,17 +112,33 @@
           ]
         }
       ],
-      "artifactName": "Codex-Account-Switcher-${version}-${arch}-Setup.${ext}"
+      "artifactName": "Svichka-${version}-${arch}-Setup.${ext}"
     },
     "nsis": {
       "include": "build/installer.nsh",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "guid": "46496e38-c773-566c-b0c4-a8505306ddae",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "deleteAppDataOnUninstall": false,
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "installerLanguages": [
+        "en_US",
+        "ru_RU",
+        "zh_CN"
+      ]
+    },
+    "msi": {
+      "oneClick": false,
+      "runAfterFinish": false,
+      "additionalLightArgs": [
+        "-cultures:en-us",
+        "-loc",
+        "svichka-installer.wxl"
+      ]
     }
   }
 }

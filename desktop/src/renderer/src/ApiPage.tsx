@@ -1,28 +1,28 @@
 import { useState } from 'react'
 import { Cable, Clipboard, KeyRound, Plus, Trash2 } from 'lucide-react'
-import type { BootstrapData, LocalApiAccess, LocalApiKey, LocalApiStatus, NewLocalApiKey, RemoteConnectionSummary, RemoteConnectionTestResult } from '../../shared/contracts'
+import { Dropdown } from './Dropdown'
+import type { ApiAction, ApiGroup, BootstrapData, LocalApiAccess, LocalApiKey, LocalApiStatus, NewLocalApiKey, RemoteConnectionSummary, RemoteConnectionTestResult } from '../../shared/contracts'
 import { formatDateTime, type Language, type Translator } from './locales/i18n'
 import { Confirm, Dialog, ErrorMessage, PageHeader, Pending, useBridgeQuery, type Actions } from './ui'
 
 type Props = { actions: Actions; t: Translator; language: Language }
 
-export function ApiPage({ actions, t, language, diagnostics }: Props & { diagnostics: BootstrapData['diagnostics'] }) {
+export function ApiPage({ actions, t, language }: Props & { diagnostics: BootstrapData['diagnostics'] }) {
   const [tab, setTab] = useState<'keys' | 'integrations'>('keys')
   const [creating, setCreating] = useState(false)
 
   return <section className="page-stack">
-    <PageHeader title={t('api.title')}>
+    <PageHeader title={t('api.title')} tabs={<div className="segmented" role="group" aria-label={t('api.title')}>
+      <button aria-pressed={tab === 'keys'} onClick={() => { actions.reset(); setTab('keys') }}><KeyRound size={15} />{t('api.keys')}</button>
+      <button aria-pressed={tab === 'integrations'} onClick={() => { actions.reset(); setTab('integrations') }}><Cable size={15} />{t('api.integrations')}</button>
+    </div>}>
       <button className="button button--primary" disabled={actions.busy} onClick={() => { actions.reset(); setCreating(true) }}>
         <Plus size={16} />{t(tab === 'keys' ? 'api.create' : 'remote.addConnection')}
       </button>
     </PageHeader>
-    <div className="segmented" role="group" aria-label={t('api.title')}>
-      <button aria-pressed={tab === 'keys'} onClick={() => { actions.reset(); setTab('keys') }}><KeyRound size={15} />{t('api.keys')}</button>
-      <button aria-pressed={tab === 'integrations'} onClick={() => { actions.reset(); setTab('integrations') }}><Cable size={15} />{t('api.integrations')}</button>
-    </div>
     {tab === 'keys'
       ? <KeysTab actions={actions} t={t} language={language} creating={creating} closeCreate={() => setCreating(false)} />
-      : <IntegrationsTab actions={actions} t={t} creating={creating} closeCreate={() => setCreating(false)} configured={diagnostics.remoteApiConfigured} />}
+      : <IntegrationsTab actions={actions} t={t} creating={creating} closeCreate={() => setCreating(false)} />}
   </section>
 }
 
@@ -51,8 +51,8 @@ function KeysTab({ actions, t, language, creating, closeCreate }: Props & { crea
   const [created, setCreated] = useState<NewLocalApiKey | null>(null)
   const { copy, copied } = useClipboard(t, actions.notify)
 
-  async function create(label: string, access: LocalApiAccess) {
-    const result = await actions.run<NewLocalApiKey>('createApiKey', { label, access }, '')
+  async function create(label: string, access: LocalApiAccess, groups: ApiGroup[]) {
+    const result = await actions.run<NewLocalApiKey>('createApiKey', { label, access, groups }, '')
     if (!result?.data) return
     closeCreate()
     setCreated(result.data)
@@ -69,6 +69,7 @@ function KeysTab({ actions, t, language, creating, closeCreate }: Props & { crea
   const running = status.data?.running ?? false
 
   return <>
+    {status.data && <ListenerSettings key={status.data.port} status={status.data} actions={actions} t={t} reload={status.reload} />}
     {status.data && <section className="api-address panel" aria-label={t('api.address')}>
       <div className="row-copy"><strong>{t('api.address')}</strong><code>{status.data.endpoint}</code></div>
       <span className={'status-pill status-pill--' + (running ? 'ready' : 'neutral')}>{t(running ? 'api.running' : 'api.stopped')}</span>
@@ -80,7 +81,7 @@ function KeysTab({ actions, t, language, creating, closeCreate }: Props & { crea
     {keys.loading && !keys.data && <Pending>{t('common.loadingBackend')}</Pending>}
     {keys.data && (keys.data.length === 0 ? <div className="empty-inline">{t('api.noKeys')}</div> : <div className="panel">
       {keys.data.map(key => <article key={key.id} className="record-row">
-        <div className="row-copy"><strong title={key.label}>{key.label}</strong><span>{formatDateTime(key.createdAt, language)}</span></div>
+        <div className="row-copy"><strong title={key.label}>{key.label}</strong><span>{formatDateTime(key.createdAt, language)} · {(key.groups ?? []).map(g => t(`api.group.${g}`)).join(', ')}</span></div>
         <span className="status-pill">{t(key.access === 'control' ? 'api.control' : 'api.read')}</span>
         <button className="icon-button icon-button--danger" aria-label={t('api.revokeNamed', { label: key.label })} title={t('api.revoke')}
           disabled={actions.busy} onClick={() => { actions.reset(); setDeleting(key) }}><Trash2 size={16} /></button>
@@ -89,10 +90,9 @@ function KeysTab({ actions, t, language, creating, closeCreate }: Props & { crea
     {status.data && <details className="disclosure panel">
       <summary>{t('api.connectHelp')}</summary>
       <div className="disclosure-body api-instructions">
-        <p>{t('api.loopbackHelp')}</p>
-        <code>curl.exe -H "Authorization: Bearer &lt;KEY&gt;" {status.data.endpoint}/status</code>
-        <p><code>GET /status · GET /profiles · GET /limits</code></p>
-        <p>{t('api.controlRoutes')} <code>POST /open · POST /switch {'{"name":"profile-id"}'}</code></p>
+        <ol><li>{t('api.stepLocal')}</li><li>{t('api.stepGrant')}</li><li>{t('api.stepCall')}</li></ol>
+        <code>curl.exe -H "Authorization: Bearer &lt;KEY&gt;" {status.data.endpoint}/catalog</code>
+        <p>{t('api.stepNetwork')}</p><p>{t('api.stepWan')}</p>
       </div>
     </details>}
     {creating && <NewKeyDialog actions={actions} t={t} close={() => { actions.reset(); closeCreate() }} create={create} />}
@@ -102,22 +102,48 @@ function KeysTab({ actions, t, language, creating, closeCreate }: Props & { crea
   </>
 }
 
+function ListenerSettings({ status, actions, t, reload }: {
+  status: LocalApiStatus; actions: Actions; t: Translator; reload: () => Promise<void>
+}) {
+  const [port, setPort] = useState(String(status.port))
+  const valid = /^\d+$/.test(port) && Number(port) >= 1024 && Number(port) <= 65535
+  async function save(enabled: boolean) {
+    if (valid && await actions.run('configureApi', { enabled, port: Number(port) }, t('api.saved'))) await reload()
+  }
+  return <section className="record-row panel">
+    <label className="field">{t('api.port')}<input type="number" min={1024} max={65535} value={port} onChange={event => setPort(event.target.value)} /></label>
+    <button className="button" disabled={!valid || actions.busy || Number(port) === status.port} onClick={() => void save(status.enabled)}>{t('common.save')}</button>
+    <label className="check-row"><input type="checkbox" checked={status.enabled} disabled={!valid || actions.busy} onChange={event => void save(event.target.checked)} />{t('api.enable')}</label>
+  </section>
+}
+
+function GrantFields({ access, setAccess, groups, setGroups, t }: {
+  access: LocalApiAccess; setAccess: (value: LocalApiAccess) => void; groups: ApiGroup[]; setGroups: (value: ApiGroup[]) => void; t: Translator
+}) {
+  const catalog = useBridgeQuery<ApiAction[]>('getApiCatalog')
+  const available = [...new Set((catalog.data ?? []).map(a => a.group))]
+  return <>
+    <div className="field"><span>{t('api.access')}</span><Dropdown label={t('api.access')} value={access} options={[{ value: 'read', label: t('api.read') }, { value: 'control', label: t('api.control') }]} onChange={setAccess} /></div>
+    <fieldset className="api-grant-groups"><legend>{t('api.groups')}</legend>{available.map(group => <label key={group} className="check-row">
+      <input type="checkbox" checked={groups.includes(group)} onChange={event => setGroups(event.target.checked ? [...groups, group] : groups.filter(g => g !== group))} />
+      {t(`api.group.${group}`)}</label>)}</fieldset>
+    {catalog.error !== null && <ErrorMessage t={t} retry={() => void catalog.reload()}>{t('api.catalogError')}</ErrorMessage>}
+  </>
+}
+
 function NewKeyDialog({ actions, t, close, create }: {
-  actions: Actions; t: Translator; close: () => void; create: (label: string, access: LocalApiAccess) => Promise<void>
+  actions: Actions; t: Translator; close: () => void; create: (label: string, access: LocalApiAccess, groups: ApiGroup[]) => Promise<void>
 }) {
   const [label, setLabel] = useState('')
   const [access, setAccess] = useState<LocalApiAccess>('read')
-
+  const [groups, setGroups] = useState<ApiGroup[]>(['runtime'])
   return <Dialog title={t('api.create')} busy={actions.busy} error={actions.error} onClose={close} t={t}>
-    <form className="dialog-form" onSubmit={event => { event.preventDefault(); if (label.trim() && !actions.busy) void create(label.trim(), access) }}>
+    <form className="dialog-form" onSubmit={event => { event.preventDefault(); if (label.trim() && groups.length && !actions.busy) void create(label.trim(), access, groups) }}>
       <label className="field">{t('api.name')}<input data-initial-focus value={label} maxLength={80} onChange={event => setLabel(event.target.value)} required /></label>
-      <label className="field">{t('api.access')}<select value={access} onChange={event => setAccess(event.target.value as LocalApiAccess)}>
-        <option value="read">{t('api.read')}</option><option value="control">{t('api.control')}</option>
-      </select></label>
-      <p className="field-help">{t(access === 'read' ? 'api.readHelp' : 'api.controlHelp')}</p>
+      <GrantFields {...{ access, setAccess, groups, setGroups, t }} />
       <div className="dialog-actions">
         <button className="button" type="button" disabled={actions.busy} onClick={close}>{t('common.cancel')}</button>
-        <button className="button button--primary" type="submit" disabled={actions.busy || !label.trim()}>{t('common.create')}</button>
+        <button className="button button--primary" type="submit" disabled={actions.busy || !label.trim() || !groups.length}>{t('common.create')}</button>
       </div>
     </form>
   </Dialog>
@@ -137,10 +163,10 @@ function KeyReveal({ secret, t, close, notify }: { secret: string; t: Translator
   </Dialog>
 }
 
-type ConnectionInput = { displayName: string; type: RemoteConnectionSummary['type']; endpoint: string; token: string }
+type ConnectionInput = { displayName: string; access: LocalApiAccess; groups: ApiGroup[]; endpoint: string; token: string }
 
-function IntegrationsTab({ actions, t, creating, closeCreate, configured }: {
-  actions: Actions; t: Translator; creating: boolean; closeCreate: () => void; configured: boolean
+function IntegrationsTab({ actions, t, creating, closeCreate }: {
+  actions: Actions; t: Translator; creating: boolean; closeCreate: () => void
 }) {
   const connections = useBridgeQuery<RemoteConnectionSummary[]>('listRemoteConnections')
   const [deleting, setDeleting] = useState<RemoteConnectionSummary | null>(null)
@@ -168,16 +194,19 @@ function IntegrationsTab({ actions, t, creating, closeCreate, configured }: {
   }
 
   return <>
-    <section className="record-row panel">
-      <div className="row-copy"><strong>{t('api.legacy')}</strong><span>{t('api.legacyHelp')}</span></div>
-      <span className={'status-pill status-pill--' + (configured ? 'ready' : 'neutral')}>{t(configured ? 'common.configured' : 'remote.tokenMissing')}</span>
-    </section>
+    <details className="disclosure panel"><summary>{t('api.companionGuide')}</summary><div className="disclosure-body api-instructions">
+      <ol><li>{t('api.serverStart')} <code>docker compose up -d --build</code></li>
+        <li>{t('api.serverHttps')}</li><li>{t('api.serverDevice')} <code>docker compose exec companion python service.py device Office</code></li>
+        <li>{t('api.serverPair')}</li><li>{t('api.serverClient')} <code>docker compose exec companion python service.py client &lt;DEVICE_ID&gt; control settings</code></li>
+        <li>{t('api.serverUse')} <code>GET /v1/devices/&lt;DEVICE_ID&gt;/state</code></li></ol>
+      <p>{t('api.serverQueue')}</p><p>{t('api.serverRevoke')} <code>docker compose exec companion python service.py revoke &lt;ID&gt;</code></p>
+    </div></details>
     {connections.error !== null && <ErrorMessage t={t} retry={() => void connections.reload()}>{connections.error || t('remote.connectionsLoadError')}</ErrorMessage>}
     {connections.loading && !connections.data && <Pending>{t('common.loadingBackend')}</Pending>}
     {connections.data && (connections.data.length === 0 ? <div className="empty-inline">{t('remote.noConnections')}</div> : <div className="panel">
       {connections.data.map(connection => <article className="record-row connection-row" key={connection.id}>
         <div className="row-copy"><strong title={connection.displayName}>{connection.displayName}</strong><span title={connection.endpoint}>{connection.endpoint}</span></div>
-        {connection.hasToken && <span className="status-pill status-pill--ready">{t('remote.tokenProtected')}</span>}
+        <span className="status-pill">{t(connection.access === 'control' ? 'api.control' : 'api.read')} · {(connection.groups ?? []).map(g => t(`api.group.${g}`)).join(', ')}</span>
         <div className="row-actions">
           <button className="button" disabled={actions.busy} onClick={() => void check(connection.id)}>{t('remote.testConnection')}</button>
           <button className="icon-button icon-button--danger" aria-label={t('api.deleteConnectionNamed', { name: connection.displayName })} title={t('remote.deleteConnection')}
@@ -195,22 +224,21 @@ function NewConnectionDialog({ t, actions, close, create }: {
   t: Translator; actions: Actions; close: () => void; create: (input: ConnectionInput) => Promise<void>
 }) {
   const [displayName, setDisplayName] = useState('')
-  const [type, setType] = useState<RemoteConnectionSummary['type']>('generic')
+  const [access, setAccess] = useState<LocalApiAccess>('read')
+  const [groups, setGroups] = useState<ApiGroup[]>(['runtime'])
   const [endpoint, setEndpoint] = useState('')
   const [token, setToken] = useState('')
-  const valid = Boolean(displayName.trim() && endpoint.trim() && token.trim().length >= 8)
+  const valid = Boolean(displayName.trim() && /^https:\/\//i.test(endpoint.trim()) && groups.length && /^svd_[0-9a-f]{32}_[A-Za-z0-9_-]{43}$/.test(token.trim()))
 
   return <Dialog title={t('remote.addConnection')} busy={actions.busy} error={actions.error} onClose={close} t={t}>
     <form className="dialog-form" onSubmit={event => {
       event.preventDefault()
-      if (valid && !actions.busy) void create({ displayName: displayName.trim(), type, endpoint: endpoint.trim(), token: token.trim() })
+      if (valid && !actions.busy) void create({ displayName: displayName.trim(), access, groups, endpoint: endpoint.trim(), token: token.trim() })
     }}>
       <label className="field">{t('remote.connectionName')}<input data-initial-focus value={displayName} maxLength={80} onChange={event => setDisplayName(event.target.value)} required /></label>
-      <label className="field">{t('remote.connectionType')}<select value={type} onChange={event => setType(event.target.value as RemoteConnectionSummary['type'])}>
-        <option value="generic">{t('remote.typeGeneric')}</option><option value="telegram">{t('remote.typeTelegram')}</option><option value="webhook">{t('remote.typeWebhook')}</option>
-      </select></label>
-      <label className="field">{t('remote.connectionEndpoint')}<input type="url" placeholder="https://service.example/health" value={endpoint} onChange={event => setEndpoint(event.target.value)} required /></label>
-      <label className="field">{t('remote.connectionToken')}<input type="password" autoComplete="new-password" value={token} onChange={event => setToken(event.target.value)} minLength={8} required /></label>
+      <GrantFields {...{ access, setAccess, groups, setGroups, t }} />
+      <label className="field">{t('api.serverUrl')}<input type="url" placeholder="https://svichka.example/" value={endpoint} onChange={event => setEndpoint(event.target.value)} required /></label>
+      <label className="field">{t('api.deviceKey')}<input type="password" autoComplete="new-password" value={token} onChange={event => setToken(event.target.value)} required /></label>
       <div className="dialog-actions">
         <button className="button" type="button" disabled={actions.busy} onClick={close}>{t('common.cancel')}</button>
         <button className="button button--primary" type="submit" disabled={!valid || actions.busy}>{t('common.create')}</button>

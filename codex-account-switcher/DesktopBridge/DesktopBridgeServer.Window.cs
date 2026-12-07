@@ -35,6 +35,9 @@ public sealed partial class DesktopBridgeServer
     private static bool IsWindowMode(string loginMode, string closeAction) =>
         (loginMode is "window" or "tray") && (closeAction is "quit" or "tray");
 
+    private int ReadNotificationSeconds() => int.TryParse(_database.GetSetting("notificationSeconds"), out var seconds)
+        && seconds is >= 1 and <= 600 ? seconds : 20;
+
     private object GetDesktopState()
     {
         var layout = ResolveLayout();
@@ -46,6 +49,7 @@ public sealed partial class DesktopBridgeServer
             language = language is "en" or "zh" ? language : "ru",
             theme = theme is "dark" or "light" ? theme : "system",
             windowBehavior = ReadWindowBehavior(),
+            notificationSeconds = ReadNotificationSeconds(),
             runtime = CodexRuntimeWorker.ReadStatus(_database),
             profiles = service is null ? Array.Empty<DesktopProfileDto>() : CreateProfiles(service),
             pendingProfileLogin = service?.HasPendingProfileLogin() ?? false

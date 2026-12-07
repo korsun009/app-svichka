@@ -4,6 +4,7 @@ param(
     [string]$StageRoot = (Join-Path $env:SystemDrive ("codex-build\stage-" + (Get-Date -Format "yyyyMMdd-HHmmss"))),
     [string]$OutputDirectory,
     [switch]$AllowUnsigned,
+    [switch]$SignUpdateMetadata,
     [string]$MetadataKey = (Join-Path $env:USERPROFILE '.codex\secrets\switcher-release-signing\updates-ed25519.dpapi')
 )
 
@@ -29,16 +30,16 @@ function Copy-SourceTree {
         [Parameter(Mandatory)] [string[]]$ExcludedDirectoryNames
     )
 
-    Get-ChildItem -LiteralPath $Source -Recurse -File -Force | ForEach-Object {
-        $sourcePrefix = $Source.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-        $relative = $_.FullName.Substring($sourcePrefix.Length)
-        $segments = $relative -split "[\\/]"
-        if (@($segments | Where-Object { $_ -in $ExcludedDirectoryNames }).Count -gt 0) {
-            return
+    [IO.Directory]::CreateDirectory($Destination) | Out-Null
+    foreach ($item in Get-ChildItem -LiteralPath $Source -Force) {
+        $target = Join-Path $Destination $item.Name
+        if ($item.PSIsContainer) {
+            if ($item.Name -notin $ExcludedDirectoryNames -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Copy-SourceTree -Source $item.FullName -Destination $target -ExcludedDirectoryNames $ExcludedDirectoryNames
+            }
+        } else {
+            Copy-Item -LiteralPath $item.FullName -Destination $target -Force
         }
-        $target = Join-Path $Destination $relative
-        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-        Copy-Item -LiteralPath $_.FullName -Destination $target -Force
     }
 }
 
@@ -76,10 +77,16 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid desktop version" }
 
 Copy-SourceTree -Source $backendSource -Destination $backendStage -ExcludedDirectoryNames @("bin", "obj", ".vs")
 Copy-SourceTree -Source $desktopSource -Destination $desktopStage -ExcludedDirectoryNames @("node_modules", "out", "release", "test-results", "playwright-report", "bin", "obj")
+$companionStage = New-Item -ItemType Directory -Path (Join-Path $StageRoot "companion") -Force
+foreach ($file in "catalog.json", "service.py", "test_service.py", "Dockerfile", ".dockerignore", "compose.yaml") {
+    Copy-Item -LiteralPath (Join-Path $root "companion/$file") -Destination $companionStage.FullName
+}
 Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination (Join-Path $StageRoot "LICENSE")
+Copy-Item -LiteralPath (Join-Path $root "codex-reset-announcements.json") -Destination (Join-Path $StageRoot "codex-reset-announcements.json")
 Copy-Item -LiteralPath (Join-Path $root "codex-compatibility.json") -Destination (Join-Path $StageRoot "codex-compatibility.json")
 New-Item -ItemType Directory -Path (Join-Path $StageRoot "scripts") -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "test-local.ps1") -Destination (Join-Path $StageRoot "scripts")
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "make-switcher-update.mjs") -Destination (Join-Path $StageRoot "scripts")
 
 Push-Location $desktopStage
 try {
@@ -127,11 +134,11 @@ try {
 
 $stageRelease = Join-Path $desktopStage "release"
 $requiredPackages = @(
-    "Codex-Account-Switcher-${version}-Setup.exe",
-    "Codex-Account-Switcher-${version}-x64-Setup.exe",
-    "Codex-Account-Switcher-${version}-ia32-Setup.exe",
-    "Codex-Account-Switcher-${version}-x64-Setup.msi",
-    "Codex-Account-Switcher-${version}-ia32-Setup.msi"
+    "Svichka-${version}-Setup.exe",
+    "Svichka-${version}-x64-Setup.exe",
+    "Svichka-${version}-ia32-Setup.exe",
+    "Svichka-${version}-x64-Setup.msi",
+    "Svichka-${version}-ia32-Setup.msi"
 )
 foreach ($name in $requiredPackages) {
     if (-not (Test-Path -LiteralPath (Join-Path $stageRelease $name))) {
@@ -144,11 +151,14 @@ $unpackedByArchitecture = [ordered]@{
     ia32 = Join-Path $stageRelease "win-ia32-unpacked"
 }
 foreach ($entry in $unpackedByArchitecture.GetEnumerator()) {
-    $executable = Join-Path $entry.Value "Codex Account Switcher.exe"
-    if (-not (Test-Path -LiteralPath $executable)) {
-        throw "Packaged application executable was not produced for $($entry.Key)."
+    foreach ($relativeExecutable in "Svichka.exe", "resources\backend\Svichka.Worker.exe") {
+        $executable = Join-Path $entry.Value $relativeExecutable
+        $versionInfo = (Get-Item -LiteralPath $executable).VersionInfo
+        if ($versionInfo.ProductName -cne "Svichka" -or $versionInfo.ProductVersion -notin @($version, "$version.0")) {
+            throw "Incorrect product metadata in $relativeExecutable for $($entry.Key)."
+        }
     }
-    $zipPath = Join-Path $stageRelease "Codex-Account-Switcher-${version}-$($entry.Key)-Portable.zip"
+    $zipPath = Join-Path $stageRelease "Svichka-${version}-$($entry.Key)-Portable.zip"
     Compress-Archive -Path (Join-Path $entry.Value "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
 }
 
@@ -157,9 +167,9 @@ if (-not (Test-Path -LiteralPath $updateMetadata)) {
     throw "Updater metadata latest.yml was not produced."
 }
 $requiredBlockMaps = @(
-    "Codex-Account-Switcher-${version}-Setup.exe.blockmap",
-    "Codex-Account-Switcher-${version}-x64-Setup.exe.blockmap",
-    "Codex-Account-Switcher-${version}-ia32-Setup.exe.blockmap"
+    "Svichka-${version}-Setup.exe.blockmap",
+    "Svichka-${version}-x64-Setup.exe.blockmap",
+    "Svichka-${version}-ia32-Setup.exe.blockmap"
 )
 foreach ($name in $requiredBlockMaps) {
     if (-not (Test-Path -LiteralPath (Join-Path $stageRelease $name))) {
@@ -169,6 +179,10 @@ foreach ($name in $requiredBlockMaps) {
 
 $signedFiles = @(
     $requiredPackages | ForEach-Object { Join-Path $stageRelease $_ }
+) + @(
+    foreach ($suffix in '', 'x64-', 'ia32-') {
+        Join-Path $stageRelease "Svichka-${version}-${suffix}Setup.__uninstaller.exe.verify.exe"
+    }
 ) + @(
     $unpackedByArchitecture.Values | ForEach-Object {
         Get-ChildItem -LiteralPath $_ -Filter "*.exe" -File -Recurse | Select-Object -ExpandProperty FullName
@@ -183,10 +197,14 @@ $signatureResults = @($signedFiles | ForEach-Object {
         Publisher = if ($result.SignerCertificate) { $result.SignerCertificate.GetNameInfo("SimpleName", $false) } else { $null }
     }
 })
-$invalidSignatures = @($signatureResults | Where-Object { $_.Status -ne "Valid" -or $_.Publisher -cne "SignPath Foundation" })
-if ($invalidSignatures.Count -gt 0 -and -not $AllowUnsigned) {
+$unsignedFiles = @($signatureResults | Where-Object Status -eq "NotSigned")
+$invalidSignatures = @($signatureResults | Where-Object {
+    if ($_.Status -eq "NotSigned") { return -not $AllowUnsigned }
+    return $_.Status -ne "Valid" -or $_.Publisher -cne "SignPath Foundation"
+})
+if ($invalidSignatures.Count -gt 0) {
     $summary = ($invalidSignatures | ForEach-Object { "$($_.File): $($_.Status)" }) -join "; "
-    throw "Production release requires valid Authenticode signatures: $summary"
+    throw "Unexpected Windows signature or publisher: $summary"
 }
 
 $updateBuilder = Join-Path $PSScriptRoot "make-switcher-update.mjs"
@@ -194,11 +212,13 @@ $assetJson = & node $updateBuilder $desktopStage $stageRelease $version maps
 if ($LASTEXITCODE -ne 0) { throw "Could not create update block maps." }
 $rangeMaps = @($assetJson | ConvertFrom-Json | Where-Object { $_.blockMap } | ForEach-Object { $_.blockMap.name })
 $verifiedManifest = @()
-if ($invalidSignatures.Count -eq 0) {
+$signMode = if ($unsignedFiles.Count) { "sign-unsigned" } else { "sign" }
+[IO.File]::WriteAllText((Join-Path $StageRoot 'update-sign-mode.txt'), $signMode)
+if ($SignUpdateMetadata -or -not $AllowUnsigned -or ($unsignedFiles.Count -eq 0 -and (Test-Path -LiteralPath $MetadataKey))) {
     if (-not (Test-Path -LiteralPath $MetadataKey -PathType Leaf)) { throw "No DPAPI-protected release manifest key." }
     $key = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($MetadataKey), $null, "CurrentUser")
     try {
-        [Convert]::ToBase64String($key) | & node $updateBuilder $desktopStage $stageRelease $version sign | Out-Null
+        [Convert]::ToBase64String($key) | & node $updateBuilder $desktopStage $stageRelease $version $signMode | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not sign update metadata." }
     } finally { [Array]::Clear($key) }
     $verifiedManifest = @("switcher-updates.json")
@@ -206,12 +226,12 @@ if ($invalidSignatures.Count -eq 0) {
 $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $desktopSource "release" }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $knownReleasePatterns = @(
-    "Codex-Account-Switcher-*-Setup.exe",
-    "Codex-Account-Switcher-*-Setup.exe.blockmap",
-    "Codex-Account-Switcher-*-Setup.msi",
-    "Codex-Account-Switcher-*-Portable.zip",
+    "Svichka-*-Setup.exe",
+    "Svichka-*-Setup.exe.blockmap",
+    "Svichka-*-Setup.msi",
+    "Svichka-*-Portable.zip",
     "latest.yml",
-    "Codex-Account-Switcher-*.range.blockmap",
+    "Svichka-*.range.blockmap",
     "switcher-updates.json",
     "SHA256SUMS.txt"
 )
@@ -220,8 +240,8 @@ foreach ($pattern in $knownReleasePatterns) {
 }
 
 $releaseAssetNames = @($requiredPackages) + @($requiredBlockMaps) + $rangeMaps + $verifiedManifest + @(
-    "Codex-Account-Switcher-${version}-x64-Portable.zip",
-    "Codex-Account-Switcher-${version}-ia32-Portable.zip",
+    "Svichka-${version}-x64-Portable.zip",
+    "Svichka-${version}-ia32-Portable.zip",
     "latest.yml"
 )
 $publishedAssets = @()
@@ -251,9 +271,10 @@ $publishedAssets += $checksumPath
             Sha256 = $digest
         }
     })
-    Authenticode = if ($invalidSignatures.Count -eq 0) { "Valid" } else { "NotSigned" }
+    Authenticode = if ($unsignedFiles.Count -eq 0) { "Valid" } elseif ($unsignedFiles.Count -eq $signatureResults.Count) { "NotSigned" } else { "Mixed" }
     SignatureFiles = $signatureResults
-    ReleaseReady = ($invalidSignatures.Count -eq 0)
+    SignedUpdateManifest = ($verifiedManifest.Count -gt 0)
+    ReleaseReady = ($verifiedManifest.Count -gt 0)
     StageRoot = $StageRoot
     Published = $false
 } | ConvertTo-Json -Depth 5

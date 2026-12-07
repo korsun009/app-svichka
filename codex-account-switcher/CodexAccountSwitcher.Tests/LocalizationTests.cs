@@ -14,12 +14,28 @@ public sealed class LocalizationTests
         Assert.Equal(expected, Localizer.FromStorage(value));
     }
 
-    [Fact]
-    public void LocalizerProvidesThreeUiLanguages()
+    [Theory]
+    [InlineData(AppLanguage.Russian, "Аккаунты Codex")]
+    [InlineData(AppLanguage.English, "Codex Accounts")]
+    [InlineData(AppLanguage.Chinese, "Codex 账号")]
+    public void LocalizesTheAppSubtitleAndKeepsTheProductName(AppLanguage language, string subtitle)
     {
-        Assert.Equal("Аккаунты Codex", Localizer.Get(AppLanguage.Russian, "app.title"));
-        Assert.Equal("Codex Accounts", Localizer.Get(AppLanguage.English, "app.title"));
-        Assert.Equal("Codex 账号", Localizer.Get(AppLanguage.Chinese, "app.title"));
+        Assert.Equal("Svichka", Localizer.Get(language, "app.title"));
+        Assert.Equal(subtitle, Localizer.Get(language, "app.subtitle"));
+        Assert.Contains("Svichka", Localizer.Get(language, "instructions.header"));
+    }
+
+    [Theory]
+    [InlineData(AppLanguage.Russian, "Русский")]
+    [InlineData(AppLanguage.English, "English")]
+    [InlineData(AppLanguage.Chinese, "中文")]
+    public void LoadsNativeNamesAndMultilineInstructionsFromEmbeddedCatalogs(AppLanguage language, string nativeName)
+    {
+        Assert.Contains(Localizer.Options, option => option.Language == language && option.DisplayName == nativeName);
+        var instructions = Localizer.Get(language, "instructions.service.text");
+        Assert.Contains("\n", instructions);
+        Assert.Contains("Svichka", instructions);
+        Assert.DoesNotContain("{{appName}}", instructions);
     }
 
     [Fact]
