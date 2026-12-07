@@ -1,5 +1,296 @@
 {
   "schemaVersion": 1,
-  "revision": 1,
-  "announcements": []
+  "revision": 2,
+  "announcements": [
+    {
+      "id": "codex-banked-2026-11-12",
+      "scheduledUtc": "2026-11-12",
+      "probability": "high",
+      "kind": "banked",
+      "messages": {
+        "ru": [
+          {
+            "text": "Был активирован дополнительный сброс Codex. Публичный трекер подтвердил поступление на наблюдаемые аккаунты 12 ноября по UTC. "
+          },
+          {
+            "text": "Публикация Тибо",
+            "href": "https://x.com/thsottiaux/status/2120999993079451919"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Подробности",
+            "href": "https://tiboreset.com/tracker"
+          }
+        ],
+        "en": [
+          {
+            "text": "A banked Codex reset was activated. A public tracker observed it reaching monitored accounts on November 12 UTC. "
+          },
+          {
+            "text": "Tibo’s post",
+            "href": "https://x.com/thsottiaux/status/2120999993079451919"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Details",
+            "href": "https://tiboreset.com/tracker"
+          }
+        ],
+        "zh": [
+          {
+            "text": "Codex 已启用一次可手动使用的额度重置。公开追踪器于 UTC 11 月 12 日观察到该重置已发放到其监测账户。"
+          },
+          {
+            "text": "Tibo 的原帖",
+            "href": "https://x.com/thsottiaux/status/2120999993079451919"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "详情",
+            "href": "https://tiboreset.com/tracker"
+          }
+        ]
+      },
+      "execution": "reported",
+      "placement": "history"
+    },
+    {
+      "id": "codex-banked-2026-11-24-business",
+      "scheduledUtc": "2026-11-24",
+      "probability": "high",
+      "kind": "banked",
+      "messages": {
+        "ru": [
+          {
+            "text": "Дополнительный сброс для подходящих рабочих пространств ChatGPT Business. По справке OpenAI, на использование было семь дней с момента получения. "
+          },
+          {
+            "text": "Публикация Тибо",
+            "href": "https://x.com/thsottiaux/status/2125299248782778588"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Подробности",
+            "href": "https://help.openai.com/en/articles/20001498-how-resets-work-in-codex"
+          }
+        ],
+        "en": [
+          {
+            "text": "A banked reset for eligible ChatGPT Business workspaces. OpenAI says it could be redeemed within seven days of receiving it. "
+          },
+          {
+            "text": "Tibo’s post",
+            "href": "https://x.com/thsottiaux/status/2125299248782778588"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Details",
+            "href": "https://help.openai.com/en/articles/20001498-how-resets-work-in-codex"
+          }
+        ],
+        "zh": [
+          {
+            "text": "符合条件的 ChatGPT Business 工作区获得了一次可手动使用的额度重置。根据 OpenAI 的说明，有效期为到账后七天。"
+          },
+          {
+            "text": "Tibo 的原帖",
+            "href": "https://x.com/thsottiaux/status/2125299248782778588"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "详情",
+            "href": "https://help.openai.com/en/articles/20001498-how-resets-work-in-codex"
+          }
+        ]
+      },
+      "execution": "reported",
+      "placement": "history"
+    },
+    {
+      "id": "codex-banked-2026-11-26",
+      "scheduledUtc": "2026-11-26",
+      "probability": "high",
+      "kind": "banked",
+      "messages": {
+        "ru": [
+          {
+            "text": "В качестве компенсации за ошибку учёта расхода GPT-6.2 OpenAI выдала по одному дополнительному сбросу пользователям Go, Plus, Pro и Business. "
+          },
+          {
+            "text": "Публикация Тибо",
+            "href": "https://x.com/thsottiaux/status/2125853628250599730"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Подробности",
+            "href": "https://x.com/thsottiaux/status/2125784147889393806"
+          }
+        ],
+        "en": [
+          {
+            "text": "OpenAI issued one banked reset to Go, Plus, Pro, and Business users after correcting a GPT-6.2 usage calculation error. "
+          },
+          {
+            "text": "Tibo’s post",
+            "href": "https://x.com/thsottiaux/status/2125853628250599730"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Details",
+            "href": "https://x.com/thsottiaux/status/2125784147889393806"
+          }
+        ],
+        "zh": [
+          {
+            "text": "修正 GPT-6.2 用量计算错误后，OpenAI 为 Go、Plus、Pro 和 Business 用户各发放了一次可手动使用的额度重置。"
+          },
+          {
+            "text": "Tibo 的原帖",
+            "href": "https://x.com/thsottiaux/status/2125853628250599730"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "详情",
+            "href": "https://x.com/thsottiaux/status/2125784147889393806"
+          }
+        ]
+      },
+      "execution": "reported",
+      "placement": "history"
+    },
+    {
+      "id": "codex-full-2026-12-02",
+      "scheduledUtc": "2026-12-02",
+      "probability": "high",
+      "kind": "full",
+      "messages": {
+        "ru": [
+          {
+            "text": "Тибо подтвердил завершение глобального сброса Codex 2 декабря. Подтверждение опубликовано в 07:44 МСК. "
+          },
+          {
+            "text": "Публикация Тибо",
+            "href": "https://x.com/thsottiaux/status/2127987172976529572"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Подробности",
+            "href": "https://nextreset.org/codex-reset-history/"
+          }
+        ],
+        "en": [
+          {
+            "text": "Tibo confirmed that the global Codex reset had finished rolling out on December 2. He posted the confirmation at 04:44 UTC. "
+          },
+          {
+            "text": "Tibo’s post",
+            "href": "https://x.com/thsottiaux/status/2127987172976529572"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Details",
+            "href": "https://nextreset.org/codex-reset-history/"
+          }
+        ],
+        "zh": [
+          {
+            "text": "Tibo 于 12 月 2 日确认 Codex 全局额度重置已完成。确认帖发布于 UTC 04:44。"
+          },
+          {
+            "text": "Tibo 的原帖",
+            "href": "https://x.com/thsottiaux/status/2127987172976529572"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "详情",
+            "href": "https://nextreset.org/codex-reset-history/"
+          }
+        ]
+      },
+      "execution": "reported",
+      "placement": "history"
+    },
+    {
+      "id": "codex-full-2026-12-03",
+      "scheduledUtc": "2026-12-03",
+      "probability": "high",
+      "kind": "full",
+      "messages": {
+        "ru": [
+          {
+            "text": "Тибо подтвердил второй глобальный сброс Codex 3 декабря. Подтверждение опубликовано в 10:47 МСК. "
+          },
+          {
+            "text": "Публикация Тибо",
+            "href": "https://x.com/thsottiaux/status/2128395632465576043"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Подробности",
+            "href": "https://nextreset.org/codex-reset-history/"
+          }
+        ],
+        "en": [
+          {
+            "text": "Tibo confirmed a second global Codex reset on December 3. He posted the confirmation at 07:47 UTC. "
+          },
+          {
+            "text": "Tibo’s post",
+            "href": "https://x.com/thsottiaux/status/2128395632465576043"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Details",
+            "href": "https://nextreset.org/codex-reset-history/"
+          }
+        ],
+        "zh": [
+          {
+            "text": "Tibo 于 12 月 3 日确认第二次 Codex 全局额度重置已完成。确认帖发布于 UTC 07:47。"
+          },
+          {
+            "text": "Tibo 的原帖",
+            "href": "https://x.com/thsottiaux/status/2128395632465576043"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "详情",
+            "href": "https://nextreset.org/codex-reset-history/"
+          }
+        ]
+      },
+      "execution": "reported",
+      "placement": "history"
+    }
+  ]
 }
