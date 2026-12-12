@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 2,
+  "revision": 3,
   "announcements": [
     {
       "id": "codex-banked-2026-11-12",
@@ -286,6 +286,64 @@
           {
             "text": "详情",
             "href": "https://nextreset.org/codex-reset-history/"
+          }
+        ]
+      },
+      "execution": "reported",
+      "placement": "history"
+    },
+    {
+      "id": "codex-reset-2026-12-11",
+      "scheduledUtc": "2026-12-12",
+      "probability": "high",
+      "kind": "full",
+      "messages": {
+        "ru": [
+          {
+            "text": "Тибо подтвердил сброс лимитов Codex в честь выхода GPT-6.3 Astra и годовщины OpenAI. Подтверждение опубликовано 12 декабря в 07:09 МСК. "
+          },
+          {
+            "text": "Подтверждение Тибо",
+            "href": "https://x.com/thsottiaux/status/2131602423676641488"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Объявление о сбросе",
+            "href": "https://x.com/thsottiaux/status/2131494304573215049"
+          }
+        ],
+        "en": [
+          {
+            "text": "Tibo confirmed the Codex usage reset celebrating the GPT-6.3 Astra launch and OpenAI’s anniversary. The confirmation was posted on December 12 at 04:09 UTC. "
+          },
+          {
+            "text": "Tibo’s confirmation",
+            "href": "https://x.com/thsottiaux/status/2131602423676641488"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Reset announcement",
+            "href": "https://x.com/thsottiaux/status/2131494304573215049"
+          }
+        ],
+        "zh": [
+          {
+            "text": "Tibo 确认，为庆祝 GPT-6.3 Astra 发布和 OpenAI 周年纪念，Codex 用量额度已重置。确认帖于 12 月 12 日 04:09（UTC）发布。 "
+          },
+          {
+            "text": "Tibo 的确认帖",
+            "href": "https://x.com/thsottiaux/status/2131602423676641488"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "重置公告",
+            "href": "https://x.com/thsottiaux/status/2131494304573215049"
           }
         ]
       },
