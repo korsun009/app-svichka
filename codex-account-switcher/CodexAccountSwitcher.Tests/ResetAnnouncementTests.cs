@@ -15,7 +15,7 @@ public sealed class ResetAnnouncementTests : IDisposable
         new[] { "ru", "en", "zh" }.ToDictionary(k => k, k => new[] { new ResetText("OpenAI", "https://openai.com/") }),
         "reported", placement);
     private static string Feed(int revision, params ResetAnnouncement[] items) =>
-        JsonSerializer.Serialize(new ResetFeed(1, revision, items), ResetFeed.Json);
+        JsonSerializer.Serialize(new ResetFeed(1, ResetFeed.Bundled.Value.Revision + revision, items), ResetFeed.Json);
 
     private static CodexUsageResult Quota(DateTimeOffset at, double weekly, double? five = null, string identity = "account",
         DateTimeOffset? due = null) =>
@@ -172,7 +172,7 @@ public sealed class ResetAnnouncementTests : IDisposable
         db.SetSetting("codex.resetLedger.v1:broken", "{");
         Assert.Throws<JsonException>(() => db.ImportResetFeed(Feed(3)));
         Assert.Single(db.GetResetBoard(_home).History);
-        Assert.Equal(2, ResetFeed.Parse(db.GetSetting("codex.resetFeed.v1")!).Revision);
+        Assert.Equal(ResetFeed.Bundled.Value.Revision + 2, ResetFeed.Parse(db.GetSetting("codex.resetFeed.v1")!).Revision);
     }
 
     [Fact]

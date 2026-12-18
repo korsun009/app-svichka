@@ -200,7 +200,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
                 if (status.Phase == "checking") checkedAfter = Stopwatch.GetElapsedTime(windowReady);
                 if (updateCatalog && status.Phase == "waiting")
                 {
-                    database.ApplyCompatibilityCatalog(new(2, [new(version, false, 30, null, null)]));
+                    database.ApplyCompatibilityCatalog(new(CodexCompatibilityCatalog.Bundled.Revision + 1, [new(version, false, 30, null, null)]));
                 }
             });
             Assert.True(result.Success, result.Message);
@@ -218,7 +218,7 @@ public sealed class AccountSwitcherServiceTests : IDisposable
         var first = await Transition("previous", updateCatalog: true);
         Assert.Equal(1, first.Continuation?.Sent);
         Assert.Equal(TimeSpan.FromSeconds(30), ChatSessionService.RecoveryGrace(version, database));
-        database.ApplyCompatibilityCatalog(new(3, [new(version, false, 2, null, null)]));
+        database.ApplyCompatibilityCatalog(new(CodexCompatibilityCatalog.Bundled.Revision + 2, [new(version, false, 2, null, null)]));
 
         client.ResumeNatively = true;
         var restarted = await Transition("previous");

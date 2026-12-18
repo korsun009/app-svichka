@@ -35,7 +35,7 @@ public sealed class CompatibilityCatalogTests : IDisposable
         object entry = verified
             ? new { version, verified, recoveryGraceSeconds = seconds, verifiedOn = "2026-11-30", verification = "docs/checks.md" }
             : new { version, verified, recoveryGraceSeconds = seconds };
-        return JsonSerializer.Serialize(new { schemaVersion = 1, revision, versions = new[] { entry } });
+        return JsonSerializer.Serialize(new { schemaVersion = 1, revision = CodexCompatibilityCatalog.Bundled.Revision + revision - 1, versions = new[] { entry } });
     }
 
     private static Task<DesktopBridgeResponse> Request(DesktopBridgeServer server, string command, object? payload = null)
@@ -57,7 +57,7 @@ public sealed class CompatibilityCatalogTests : IDisposable
         Assert.True(changed.Ok, changed.Error);
         var result = JsonSerializer.SerializeToElement(changed.Data, BridgeJson);
         Assert.True(result.GetProperty("changed").GetBoolean());
-        Assert.Equal(2, result.GetProperty("revision").GetInt32());
+        Assert.Equal(CodexCompatibilityCatalog.Bundled.Revision + 1, result.GetProperty("revision").GetInt32());
         Assert.False(Assert.IsType<CodexRuntimeStatus>((await Request(server, "getRuntime")).Data).Verified);
         Assert.Equal(TimeSpan.FromSeconds(2), ChatSessionService.RecoveryGrace("26.1120.6357.0", database));
         Assert.Equal(TimeSpan.FromSeconds(30), ChatSessionService.RecoveryGrace("26.1120.6357.1", database));
@@ -75,7 +75,7 @@ public sealed class CompatibilityCatalogTests : IDisposable
             catalog = Catalog(1, "26.1120.6357.0", verified: true, seconds: 30)
         });
         Assert.True(outdated.Ok, outdated.Error);
-        Assert.Equal(2, JsonSerializer.SerializeToElement(outdated.Data, BridgeJson).GetProperty("revision").GetInt32());
+        Assert.Equal(CodexCompatibilityCatalog.Bundled.Revision + 1, JsonSerializer.SerializeToElement(outdated.Data, BridgeJson).GetProperty("revision").GetInt32());
         Assert.False(Assert.IsType<CodexRuntimeStatus>((await Request(server, "getRuntime")).Data).Verified);
     }
 
