@@ -14,7 +14,8 @@ vi.mock('electron', () => ({
     bounds?: {height: number; width: number}
     webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, executeJavaScriptInIsolatedWorld: async () => 137 })
     setBounds(bounds: {height: number; width: number}) { this.bounds = bounds }
-    constructor() {
+    constructor(bounds: { height: number; width: number }) {
+      this.bounds = bounds
       windows.push(this)
     }
     removeMenu() {}
@@ -97,6 +98,20 @@ it('keeps retry available when a desktop update cannot start', async () => {
   expect(popup.destroyed).toBe(false)
   expect(popup.html).toContain('https://notice.invalid/update')
   expect(popup.html).not.toContain('test note')
+})
+it('keeps a full line for a retry error when an update has no release notes', async () => {
+  const { updates, publish } = fixture()
+  updates.get.mockReturnValue({ announcement: '4.2.0', notes: '' })
+  publish()
+  const popup = windows[0]
+  expect(popup.bounds!.height).toBeLessThan(226)
+  popup.webContents.emit('will-navigate', { preventDefault() {} }, 'https://notice.invalid/update')
+  await vi.advanceTimersByTimeAsync(0)
+  // Electron uses 133 px for the header, title, buttons and spacing, plus 19 px per line.
+  expect(popup.bounds!.height).toBeGreaterThanOrEqual(133 + 19)
+  expect(popup.destroyed).toBe(false)
+  expect(popup.html).toContain('https://notice.invalid/update')
+  expect(popup.html).not.toContain('<p></p>')
 })
 it('replaces an older visible release when a newer offer arrives', () => {
   const { updates, publish } = fixture()

@@ -133,8 +133,9 @@ export function desktopNotices(
     const tr = createTranslator(lang())
     if (!window) {
       const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      // A failed update reuses the same window and needs one line above the retry button.
       const w = Math.min(360, area.width),
-        h = Math.min(n.kind === 'updates' && !n.detail?.trim() ? 146 : 226, area.height)
+        h = Math.min(n.kind === 'updates' && !n.detail?.trim() ? 160 : 226, area.height)
       window = new BrowserWindow({
         width: w,
         height: h,
