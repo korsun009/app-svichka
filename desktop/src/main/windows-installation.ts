@@ -115,16 +115,7 @@ export function identifyInstallation(executable: string, arch: NodeJS.Architectu
     kind: registration ? registration.msi ? 'msi' : 'nsis' : 'portable', registration }
 }
 
-export async function getRegistrations(): Promise<RegistryEntry[]> {
-  const msiCodes = [electronMsiUpgradeCode, ...legacyMsiUpgradeCodes].map(psQuote).join(',')
-  const { stdout } = await invokeWindows(String.raw`
-    $installer = New-Object -ComObject WindowsInstaller.Installer
-    $productCodes = @{}
-    foreach ($upgradeCode in ${msiCodes}) {
-      $related = $installer.RelatedProducts($upgradeCode)
-      foreach ($product in $related) { $productCodes[[string]$product] = $upgradeCode }
-    }
-
+export const msiInstallationPathProbe = String.raw`
     function Read-InstallationPath([string]$product) {
       try {
         $path = [string]$installer.ProductInfo($product, 'InstallLocation')
@@ -136,15 +127,15 @@ export async function getRegistrations(): Promise<RegistryEntry[]> {
         $db = $installer.OpenDatabase($cached, 0)
         $quote = [char]96
         $view = $db.OpenView('SELECT ' + $quote + 'File' + $quote + ',' + $quote + 'Component_' + $quote + ' FROM ' + $quote + 'File' + $quote)
-        $view.Execute()
+        [void]$view.Execute()
         $component = $null
         while ($record = $view.Fetch()) {
           if ($record.StringData(1) -eq 'mainExecutable') { $component = $record.StringData(2); break }
         }
-        $view.Close()
+        [void]$view.Close()
         if (!$component) { return }
         $view = $db.OpenView('SELECT ' + $quote + 'Component' + $quote + ',' + $quote + 'ComponentId' + $quote + ' FROM ' + $quote + 'Component' + $quote)
-        $view.Execute()
+        [void]$view.Execute()
         while ($record = $view.Fetch()) {
           if ($record.StringData(1) -eq $component) {
             $path = [string]$installer.ComponentPath($product, $record.StringData(2))
@@ -152,9 +143,22 @@ export async function getRegistrations(): Promise<RegistryEntry[]> {
             break
           }
         }
-        $view.Close()
+        [void]$view.Close()
       } catch { }
     }
+`
+
+export async function getRegistrations(): Promise<RegistryEntry[]> {
+  const msiCodes = [electronMsiUpgradeCode, ...legacyMsiUpgradeCodes].map(psQuote).join(',')
+  const { stdout } = await invokeWindows(String.raw`
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $productCodes = @{}
+    foreach ($upgradeCode in ${msiCodes}) {
+      $related = $installer.RelatedProducts($upgradeCode)
+      foreach ($product in $related) { $productCodes[[string]$product] = $upgradeCode }
+    }
+
+    ${msiInstallationPathProbe}
 
     $rows = foreach ($scope in 'user', 'machine') {
       $hive = if ($scope -eq 'machine') { 'LocalMachine' } else { 'CurrentUser' }
@@ -250,10 +254,10 @@ function Get-SwitcherMsiIdentity([string]$package) {
   $database = $installer.OpenDatabase($package, 0)
   $quote = [char]96
   $view = $database.OpenView('SELECT ' + $quote + 'Property' + $quote + ',' + $quote + 'Value' + $quote + ' FROM ' + $quote + 'Property' + $quote)
-  $view.Execute()
+  [void]$view.Execute()
   $fields = @{}
   while ($record = $view.Fetch()) { $fields[$record.StringData(1)] = $record.StringData(2) }
-  $view.Close()
+  [void]$view.Close()
   $summary = $database.SummaryInformation(0)
   return [pscustomobject]@{ code=$fields.ProductCode; upgradeCode=$fields.UpgradeCode;
     version=$fields.ProductVersion; arch=(([string]$summary.Property(7)) -split ';')[0] }

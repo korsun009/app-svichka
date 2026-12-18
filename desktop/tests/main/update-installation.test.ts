@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertMachineNsisTarget, identifyInstallation, installerArguments, msiRemovalArguments, nsisProduct, electronMsiUpgradeCode, versionFromRegistration,
   assertWindowsSignature, invokeWindows, verifyWindowsExecutable, machineNsisTargetProbe, plainWindowsPathProbe,
-  executableName, machineNsisPermissionsProbe, type RegistryEntry, type Installation
+  executableName, machineNsisPermissionsProbe, msiInstallationPathProbe, type RegistryEntry, type Installation
 } from '../../src/main/windows-installation'
 import { checkedTree, ownedPortablePath, removeUpdateDirectory, replacePortableFiles, snapshotSwitcherDatabase } from '../../src/main/portable-update-files'
 
@@ -19,6 +19,31 @@ const nsis: RegistryEntry = { key: nsisProduct, directory, scope: 'machine', msi
 const msi: RegistryEntry = { key: msiProduct, directory, scope: 'user', msi: true, version: '3.0.0.0', upgradeCode: electronMsiUpgradeCode }
 
 describe('Windows installer identity', () => {
+  it('returns only the MSI directory when COM view methods emit nulls during legacy registration lookup', async () => {
+    const { stdout } = await invokeWindows(String.raw`
+      ${msiInstallationPathProbe}
+      # Windows Installer COM emits a null object for Execute and Close.
+      $installer = [pscustomobject]@{}
+      $installer | Add-Member ScriptMethod ProductInfo { if ($args[1] -eq 'LocalPackage') { 'cached.msi' } }
+      $installer | Add-Member ScriptMethod OpenDatabase { $this }
+      $installer | Add-Member ScriptMethod OpenView {
+        $view = [pscustomobject]@{ fileTable=$args[0].Contains('Component_'); fetched=$false }
+        $view | Add-Member ScriptMethod Execute { return $null }
+        $view | Add-Member ScriptMethod Close { return $null }
+        $view | Add-Member ScriptMethod Fetch { if (!$this.fetched) { $this.fetched=$true; return $this } }
+        $view | Add-Member ScriptMethod StringData {
+          if ($this.fileTable) { return @('mainExecutable','component')[$args[0]-1] }
+          return @('component','id')[$args[0]-1]
+        }
+        return $view
+      }
+      $installer | Add-Member ScriptMethod ComponentPath { if ($args[0] -eq 'legacy') { 'C:\Old\Codex Account Switcher.exe' } }
+      ConvertTo-Json -Compress -InputObject @(Read-InstallationPath 'legacy')
+      ConvertTo-Json -Compress -InputObject @(Read-InstallationPath 'missing')
+    `)
+    expect(stdout.trim().split(/\r?\n/).map(line => JSON.parse(line))).toEqual([['C:\\Old'], []])
+  })
+
   it('fits a machine upgrade with long supported Windows paths and all signed digests into the UAC command', async () => {
     const { elevatedInstallerCommand } = await import('../../src/main/release-service')
     const folder = 'C:\\Users\\' + 'owner'.repeat(7) + '\\AppData\\Local\\CodexAccountSwitcher\\updates\\session-' + 'e'.repeat(32)
