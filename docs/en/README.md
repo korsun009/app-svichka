@@ -8,23 +8,26 @@ Svichka is an open-source Windows app for switching multiple OpenAI Codex accoun
 
 Developed by **`korsyn.<div>`** under the [MIT license](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-Svichka 4.1.0 is in development on this branch. [Changes in 4.1.0](../RELEASE_NOTES_4.1.0.md).
+[Download Svichka 4.2.0](https://github.com/korsun009/app-svichka/releases/tag/v4.2.0) · [What's new](../RELEASE_NOTES_4.2.0.md)
 
-## 4.1.0 Windows packages
+## 4.2.0 Windows packages
 
 Get the release from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-x64-Setup.exe` | `Svichka-4.1.0-x64-Setup.msi` | `Svichka-4.1.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-ia32-Setup.exe` | `Svichka-4.1.0-ia32-Setup.msi` | `Svichka-4.1.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-x64-Setup.exe` | `Svichka-4.2.0-x64-Setup.msi` | `Svichka-4.2.0-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-ia32-Setup.exe` | `Svichka-4.2.0-ia32-Setup.msi` | `Svichka-4.2.0-ia32-Portable.zip` |
 
 `ia32` means 32-bit x86 Windows. Builds are self-contained. macOS, Linux, Windows 8, and Windows 8.1 are unsupported.
 
-> To upgrade, close the app and run the matching Svichka installer in the same scope. For portable use, unpack the new ZIP into a separate folder and open `Svichka.exe`.
+> From 4.1.0, select **Update** in Svichka. The updater chooses the matching format and architecture and verifies the signed manifest and package checksum. From 4.0 or earlier, [upgrade manually](../UPDATES_3.1.md) using the same installer type, architecture and scope. For portable use, unpack the ZIP into a separate folder and open `Svichka.exe`.
 
 ## Highlights
 
+- Set quota thresholds and a profile order in **Settings → Automations**. Returning after a reset and sending a greeting to start a new period are independent options.
+- Choose other computers when switching. Connect directly over HTTPS on a reachable network or use the Linux companion.
+- Use **Codex tools** for web search, image generation, edits and transcription. Connect [Paseo](../../paseo/README.md) or [Pi](../../pi/README.md) from the same page.
 - GUI profile creation, removal, and switching.
 - DPAPI CurrentUser encryption for saved sign-ins and backups.
 - `auth.json` validation, backup, and rollback.
@@ -51,7 +54,7 @@ See [API and Linux companion setup](../LOCAL_API.md).
 
 Community translations are welcome through a fork and pull request. Edit [`desktop/src/renderer/src/locales`](../../desktop/src/renderer/src/locales), preserve the key tree and `{{placeholders}}`, validate, and open a PR. See [TRANSLATIONS.md](../TRANSLATIONS.md).
 
-Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v4.1.0 release notes](../RELEASE_NOTES_4.1.0.md).
+Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v4.2.0 release notes](../RELEASE_NOTES_4.2.0.md).
 
 ## Encrypted profile transfer
 

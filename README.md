@@ -13,7 +13,7 @@ Svichka is an open-source Windows desktop app for safely switching between multi
 
 Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
 
-Svichka 4.2.0 is in development on this branch. [Changes in 4.2.0](docs/RELEASE_NOTES_4.2.0.md).
+[Download Svichka 4.2.0](https://github.com/korsun009/app-svichka/releases/tag/v4.2.0) · [What's new](docs/RELEASE_NOTES_4.2.0.md)
 
 ## 4.2.0 Windows packages
 
@@ -26,7 +26,7 @@ Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/
 
 `ia32` is the Electron name for 32-bit x86 Windows. The self-contained builds do not require a separate .NET installation. macOS, Linux, Windows 8, and Windows 8.1 are not supported.
 
-> To upgrade an existing EXE or MSI installation, close the app and run the matching Svichka installer in the same scope. For portable use, unpack the new ZIP into a separate folder and open Svichka.exe. Your profiles are shared with the previous version.
+> From 4.1.0, select **Update** in Svichka. The updater chooses the matching format and architecture and verifies the signed manifest and package checksum. For a manual upgrade, close the app and use the same installer type, architecture and scope. For portable use, unpack the ZIP into a separate folder and open Svichka.exe.
 
 ## Features
 
@@ -52,8 +52,6 @@ Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/
 4. Sign in to the required account in Codex, return to the switcher, and save the sign-in.
 5. Use **Switch** on a profile card. Do not use the normal Codex logout button between saved profiles because logout can revoke the refresh token.
 
-Svichka 4.1 selects an update that matches your installation format and architecture. If an older updater refuses the first upgrade, download the matching 4.1 installer or portable ZIP from GitHub Releases once the release is available.
-
 ## Security Model
 
 - Switching a saved profile also merges local projects, chat assignments, pins and sections into its Codex sidebar. Codex keeps its shared chat database and files in place. Cloud projects and cloud chats belong to the signed-in account. Svichka restores supported drafts for local chats, including references to attachments that are still on disk.
@@ -71,7 +69,7 @@ Create scoped local keys and manage the loopback port on the API page. For PCs b
 
 ## Updates
 
-Svichka is the new name for Codex Account Switcher. The first upgrade to Svichka is manual. Use the same architecture and installer type to replace your current installation. The existing [3.1 upgrade instructions](docs/UPDATES_3.1.md) explain how to identify earlier installation types and where the shared data is stored.
+If you use Codex Account Switcher or Svichka 4.0, upgrade manually. The [upgrade instructions](docs/UPDATES_3.1.md) explain how to identify your installation type and where the shared data is stored.
 
 ## Community Translations
 
