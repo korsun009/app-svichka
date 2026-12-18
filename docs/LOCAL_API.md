@@ -6,6 +6,19 @@ The local API accepts a bearer token in the Authorization header. Get the live r
 
 The PC listener binds to 127.0.0.1. For a private network, put an authenticated HTTPS reverse proxy or Tailscale Serve on the PC in front of this listener. For public access, terminate TLS on a reverse proxy, forward only the HTTPS port on the router and restrict inbound sources. A dynamic public address needs dynamic DNS or a private network. Carrier-grade NAT typically requires an outbound connection, overlay network or tunnel. Keep the loopback HTTP port private.
 
+## Additional computers
+
+On the target PC, enable the local API and issue a dedicated control key scoped to **profiles**. Under **API → Computers**, enable the separate HTTPS listener on a private IPv4 address. Copy its address, port and SHA-256 certificate fingerprint to the sending PC over a trusted channel, then add the direct connection with that key. The listener only exposes a catalog, the profile list and switching. Direct mode needs network reachability. Svichka does not create firewall rules or forward router ports.
+
+For a companion connection use the HTTPS server URL, enrollment ID and a client key with profile control. Check the connection on the sender. Give the same account a unique matching display name on both PCs. When switching, select the recipients. Each target resolves its own profile ID. Check each outcome before retrying an uncertain switch. Remote switches do not cascade.
+
+## Tools and automation
+
+- Read automation rules with `GET /v1/automation`. Send an updated object to `POST /v1/automation/configure`. The order contains local profile IDs. Use null to skip an individual threshold. Keep `greetOnReset` off unless you want automatic requests that use quota.
+- `GET /v1/studio` lists profile capabilities, choices and requested model IDs. The `studio` control grant permits `POST /v1/studio/run` and `POST /v1/studio/open`. For example, send `{"kind":"search","name":"PROFILE_ID","prompt":"Find the latest documentation"}` to the run route. Enable the tool for that profile first. Upload one image or audio file as base64 in `file` with its `mime` type, up to 8 MiB decoded. Files and prompts go to the selected provider. Outputs may be returned to the calling agent.
+- Grant `studioConfig` separately to change profile choices. The `pi` control grant permits chat requests using saved profiles through `POST /v1/pi/{name}/responses`. This is a powerful permission. Share access only with trusted hosts. The local adapter keeps account credentials on the PC and streams the response to Pi.
+- Studio and Pi routes are excluded from the companion queue. Keep the loopback API private. Clients of a shared Paseo daemon inherit the permissions you enable for that daemon. Disconnect an integration on the PC to revoke its key.
+
 ## Linux companion
 
 From the repository's `companion` directory, run `docker compose up -d --build`. The process runs as UID 10001. Its persistent `data` volume holds the SQLite database. Point an HTTPS reverse proxy with a trusted certificate at `127.0.0.1:8780`; verify `GET /ready`. Each Windows PC initiates outgoing HTTPS. No incoming port is needed on those PCs.

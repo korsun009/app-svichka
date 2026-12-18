@@ -13,16 +13,16 @@ Svichka is an open-source Windows desktop app for safely switching between multi
 
 Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
 
-Svichka 4.1.0 is in development on this branch. [Changes in 4.1.0](docs/RELEASE_NOTES_4.1.0.md).
+Svichka 4.2.0 is in development on this branch. [Changes in 4.2.0](docs/RELEASE_NOTES_4.2.0.md).
 
-## 4.1.0 Windows packages
+## 4.2.0 Windows packages
 
 Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify them with `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-x64-Setup.exe` | `Svichka-4.1.0-x64-Setup.msi` | `Svichka-4.1.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-ia32-Setup.exe` | `Svichka-4.1.0-ia32-Setup.msi` | `Svichka-4.1.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-x64-Setup.exe` | `Svichka-4.2.0-x64-Setup.msi` | `Svichka-4.2.0-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-ia32-Setup.exe` | `Svichka-4.2.0-ia32-Setup.msi` | `Svichka-4.2.0-ia32-Portable.zip` |
 
 `ia32` is the Electron name for 32-bit x86 Windows. The self-contained builds do not require a separate .NET installation. macOS, Linux, Windows 8, and Windows 8.1 are not supported.
 
@@ -30,6 +30,9 @@ Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/
 
 ## Features
 
+- Set quota thresholds and a profile order in **Settings → Automations**. Returning after a reset and sending a greeting to start a new period are independent options.
+- Choose other computers when switching. Connect directly over HTTPS on a reachable network or use the Linux companion.
+- Use **Codex tools** for web search, image generation and editing, and audio transcription. Connect [Paseo](paseo/README.md) or [Pi](pi/README.md) from the same page.
 - Add, rename, remove, and switch Codex account profiles from a Russian, English, or Chinese interface.
 - Keep chats, projects, sessions, MCP servers, plugins, skills, and tool configuration shared in one `.codex` directory.
 - Encrypt saved profile credentials with Windows DPAPI for the current Windows user.
@@ -87,7 +90,7 @@ To build release packages, run `pwsh -NoProfile -File .\scripts\build-release.ps
 
 The production build rejects unsigned executables by default. `-AllowUnsigned` is reserved for explicit local candidates and does not make them signed.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [4.1.0 release notes](docs/RELEASE_NOTES_4.1.0.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [4.2.0 release notes](docs/RELEASE_NOTES_4.2.0.md).
 
 ## License
 

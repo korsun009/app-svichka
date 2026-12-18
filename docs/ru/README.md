@@ -8,16 +8,16 @@ Svichka — открытая Windows-программа для безопасн�
 
 Разработчик — **`korsyn.<div>`**. Приложение распространяется по [лицензии MIT](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-В этой ветке готовится Свичка 4.1.0. [Изменения в 4.1.0](../RELEASE_NOTES_4.1.0.md).
+В этой ветке готовится Свичка 4.2.0. [Изменения в 4.2.0](../RELEASE_NOTES_4.2.0.md).
 
-## Файлы сборки 4.1.0 для Windows
+## Файлы сборки 4.2.0 для Windows
 
 Файлы находятся в [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest). Проверяйте их по `SHA256SUMS.txt`.
 
 | Windows | Универсальный EXE | Установщик архитектуры | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-x64-Setup.exe` | `Svichka-4.1.0-x64-Setup.msi` | `Svichka-4.1.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-ia32-Setup.exe` | `Svichka-4.1.0-ia32-Setup.msi` | `Svichka-4.1.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-x64-Setup.exe` | `Svichka-4.2.0-x64-Setup.msi` | `Svichka-4.2.0-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-ia32-Setup.exe` | `Svichka-4.2.0-ia32-Setup.msi` | `Svichka-4.2.0-ia32-Portable.zip` |
 
 `ia32` означает 32-битную x86-сборку. .NET отдельно устанавливать не нужно. macOS, Linux, Windows 8 и 8.1 не поддерживаются.
 
@@ -25,6 +25,9 @@ Svichka — открытая Windows-программа для безопасн�
 
 ## Возможности
 
+- В настройках автоматизации задай порядок профилей и пороги остатка. Возврат после сброса и запуск нового периода сообщением «Привет» включаются отдельно.
+- При переключении отметь другие компьютеры. Подключи их напрямую по HTTPS в доступной сети или через Linux-компаньон.
+- В разделе «Инструменты» можешь искать в интернете, создавать и менять изображения, диктовать и расшифровывать записи. Там же подключаются [Paseo](../../paseo/README.md) и [Pi](../../pi/README.md).
 - Добавление, удаление и переключение профилей Codex через графический интерфейс.
 - Шифрование сохранённых входов Windows DPAPI для текущего пользователя Windows.
 - Проверка `auth.json`, зашифрованные резервные копии и откат при ошибке.
@@ -67,7 +70,7 @@ Pop-Location
 pwsh -File .\scripts\build-release.ps1
 ```
 
-См. [изменения 4.1.0](../RELEASE_NOTES_4.1.0.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
+См. [изменения 4.2.0](../RELEASE_NOTES_4.2.0.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
 
 ## Экспорт и импорт профилей
 
