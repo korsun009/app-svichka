@@ -99,7 +99,8 @@ code, .secret-field { font-family: "Cascadia Mono", Consolas, monospace; }
   border-right: 1px solid var(--line);
   background: var(--sidebar);
 }
-.sidebar nav { display: grid; gap: 3px; }
+.sidebar nav { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.nav-item span { min-width: 0; overflow-wrap: anywhere; }
 .nav-item {
   display: flex;
   position: relative;
@@ -607,14 +608,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .setting-row .row-actions { max-width: 52%; }
 }
 @media (max-width: 640px) {
-  .app-shell { grid-template-columns: 115px minmax(0, 1fr); }
-  .sidebar { gap: 12px; padding-inline: 5px; }
-  .nav-item { gap: 5px; padding-inline: 5px; }
+  .app-shell { grid-template-columns: 130px minmax(0, 1fr); }
+  .sidebar { gap: 12px; padding-inline: 5px; min-height: 0; overflow-y: auto; }
+  .nav-item { gap: 5px; padding-inline: 5px; font-size: 12px; min-height: 32px; }
   .nav-item.is-active::before { display: none; }
   .workspace { padding: 13px 10px; }
   .page-header { padding-right: 112px; }
   .version-stamp { max-height: 98px; right: 12px; }
-  .window-caption { background: linear-gradient(to right, var(--sidebar) 0 115px, var(--workspace) 115px); }
+  .window-caption { background: linear-gradient(to right, var(--sidebar) 0 130px, var(--workspace) 130px); }
   .profile-card__header { gap: 4px; }
   .profile-card__icon .profile-avatar { width: 28px; height: 28px; }
   .runtime-card { padding-inline: 5px; }

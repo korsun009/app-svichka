@@ -259,7 +259,15 @@ test('shares refreshed profile limits and keeps the cards aligned at the minimum
     }
     expect(Math.abs(geometry[0].footerTop - geometry[1].footerTop)).toBeLessThanOrEqual(1)
     expect(await page.locator('.workspace').evaluate(view => view.scrollWidth <= view.clientWidth)).toBe(true)
-    await page.screenshot({ path: info.outputPath(`profile-limits-${theme}.png`) })
+    const navFits = await page.locator('.sidebar').evaluate(sidebar =>
+      Array.from(sidebar.querySelectorAll('.nav-item')).every(item =>
+        item.getBoundingClientRect().right <= sidebar.getBoundingClientRect().right &&
+        item.scrollWidth <= item.clientWidth))
+    expect(navFits).toBe(true)
+    // Electron zoom changes the CSS viewport. Capture the entire native content area.
+    const shot = await app.evaluate(async ({ BrowserWindow }) =>
+      (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'))
+    await writeFile(info.outputPath(`profile-limits-${theme}.png`), Buffer.from(shot,'base64'))
   }
   await button(nav, 'Лимиты Codex').click()
   await expect(weekly.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '38')
