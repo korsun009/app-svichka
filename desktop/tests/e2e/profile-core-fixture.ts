@@ -26,7 +26,9 @@ export const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetF
   resetFeed: [false, { option: true }],
   releaseFeed: [false, { option: true }],
   downloads: async ({}, use) => { await use([]) },
-  fixture: async ({ releaseFeed, resetFeed, switchRecovery, downloads }, use, info) => {
+  // A first launch can include a cold .NET startup and migration. Give setup its
+  // own budget so it cannot consume the scenario's 90 seconds or abort navigation.
+  fixture: [async ({ releaseFeed, resetFeed, switchRecovery, downloads }, use, info) => {
     const backend = process.env.CODEX_SWITCHER_CORE_BACKEND ?? ''
     if (!isAbsolute(backend) || basename(backend) !== 'ProfileCoreBackend.exe') {
       throw new Error('Set CODEX_SWITCHER_CORE_BACKEND to the absolute path to the built ProfileCoreBackend.exe.')
@@ -83,7 +85,7 @@ export const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetF
     app.process().stdout?.on('data', capture)
     app.process().stderr?.on('data', capture)
     try {
-      const page = await app.firstWindow()
+      const page = await app.firstWindow({ timeout: 120_000 })
       const errors: string[] = []
       page.on('pageerror', error => errors.push(error.message))
       page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
@@ -128,7 +130,7 @@ export const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetF
         expect(diagnostic, 'An unexpected native error occurred in the isolated main process').toBe('')
       }
     }
-  }
+  }, { timeout: 180_000 }]
 })
 
 export function profile(page: Page, displayName: string) {
