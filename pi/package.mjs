@@ -7,21 +7,11 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 if (!process.argv[2]) throw new Error('node pi/package.mjs <target>')
 const target = path.resolve(process.argv[2])
 const source = fileURLToPath(new URL('../', import.meta.url))
-const common = ['server/studio.mjs', 'shared/strings.mjs', 'shared/en.json', 'shared/ru.json', 'shared/zh.json']
-const files = {
-  pi: ['index.js', 'extension.mjs'],
-  paseo: [
-    'index.client.tsx',
-    'index.server.ts',
-    'client/panel.tsx',
-    'client/web.ts',
-    'shared/rpc.ts',
-    'paseo-plugin.json'
-  ]
-}
+const files = JSON.parse(await readFile(path.join(source, 'desktop/src/shared/integration-files.json'), 'utf8'))
+const { common, metadata } = files
 const version = JSON.parse(await readFile(path.join(source, 'desktop/package.json'), 'utf8')).version
 for (const app of ['paseo', 'pi']) {
-  for (const relative of ['LICENSE', 'package.json', 'README.md', ...common, ...files[app]]) {
+  for (const relative of [...metadata, ...common, ...files[app]]) {
     const src = path.join(source, relative === 'LICENSE' ? '' : common.includes(relative) ? 'paseo' : app, relative)
     const dest = path.join(target, app, relative)
     if (path.resolve(src) === path.resolve(dest)) throw new Error('Choose a separate output directory')

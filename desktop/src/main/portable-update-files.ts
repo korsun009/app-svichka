@@ -1,9 +1,16 @@
 import { constants } from 'node:fs'
-import { copyFile, lstat, mkdir, readdir, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
-import { join, resolve, relative, isAbsolute } from 'node:path'
+import * as fsPromises from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { join, resolve, relative, isAbsolute, posix } from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { executableName } from './windows-installation'
 import { WORKER_EXECUTABLE } from '../shared/branding'
+import integrationFiles from '../shared/integration-files.json'
+
+// Operate on app.asar itself throughout copy, rollback and cleanup. Other Electron
+// code must still be able to read modules inside the running application's ASAR.
+const { copyFile, lstat, mkdir, readdir, realpath, rename, rmdir, unlink, writeFile }: typeof fsPromises =
+  process.versions.electron ? createRequire(import.meta.url)('original-fs').promises : fsPromises
 
 const files = new Set([executableName, 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'd3dcompiler_47.dll',
   'dxcompiler.dll', 'dxil.dll', 'ffmpeg.dll', 'icudtl.dat', 'libEGL.dll', 'libGLESv2.dll', 'LICENSE.electron.txt',
@@ -12,9 +19,20 @@ const files = new Set([executableName, 'chrome_100_percent.pak', 'chrome_200_per
 const resources = new Set(['app-update.yml', 'app.asar', 'elevate.exe', 'LICENSE'])
 const backend = new Set([WORKER_EXECUTABLE])
 const ownershipMarker = '.switcher-owned'
+const directories = new Set(['locales', 'resources', 'resources/backend'])
+const integrations = new Set<string>()
+for (const plugin of ['pi', 'paseo'] as const) {
+  for (const name of [...integrationFiles.common, ...integrationFiles.metadata, ...integrationFiles[plugin]]) {
+    const path = 'resources/integrations/' + plugin + '/' + name
+    integrations.add(path)
+    for (let dir = posix.dirname(path); dir !== '.'; dir = posix.dirname(dir)) directories.add(dir)
+  }
+}
 
 export function ownedPortablePath(path: string): boolean {
-  const parts = path.replaceAll('\\', '/').split('/')
+  const normalized = path.replaceAll('\\', '/')
+  if (integrations.has(normalized)) return true
+  const parts = normalized.split('/')
   const [first, second, third] = parts
   if (parts.length === 1) return files.has(first)
   if (parts.length === 2 && first === 'locales') return /^[a-zA-Z0-9-]+\.pak$/.test(second)
@@ -28,7 +46,7 @@ export async function checkedTree(root: string, rejectUnknown = false): Promise<
   const inspect = async (path: string) => {
     for (const entry of await readdir(join(root, path), { withFileTypes: true })) {
       const relativePath = join(path, entry.name)
-      if ((!path && ['locales', 'resources'].includes(entry.name)) || (path === 'resources' && entry.name === 'backend')) {
+      if (directories.has(relativePath.replaceAll('\\', '/'))) {
         if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Linked application directory')
         await inspect(relativePath)
       } else if (ownedPortablePath(relativePath)) {

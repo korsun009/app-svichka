@@ -17,6 +17,8 @@ interface UpdateManagerOptions {
   pollIntervalMs?: number
 }
 
+export class UpdatePermissionsError extends Error {}
+
 export class UpdateManager {
   private state: UpdateState
   private listeners = new Set<() => void>()
@@ -42,7 +44,7 @@ export class UpdateManager {
   }
 
   private publish(patch: Partial<UpdateState>) {
-    this.state = { ...this.state, ...patch }
+    this.state = { ...this.state, errorStage: patch.phase ? undefined : this.state.errorStage, ...patch }
     for (const listener of this.listeners) listener()
   }
 
@@ -130,9 +132,11 @@ export class UpdateManager {
         const candidate = await this.refreshOffer()
         if (!candidate) return this.get()
         this.publish({ phase: 'handing-off' })
-        if (!await this.options.handoff(candidate)) this.publish({ phase: 'error' })
-      } catch {
-        this.publish({ phase: 'error' })
+        if (!await this.options.handoff(candidate)) this.publish({ phase: 'error', errorStage: 'prepare' })
+      } catch (error) {
+        const errorStage = this.state.phase !== 'handing-off' ? undefined :
+          error instanceof UpdatePermissionsError ? 'permissions' : 'prepare'
+        this.publish({ phase: 'error', errorStage })
       }
       return this.get()
     })().finally(() => { this.handoff = null })

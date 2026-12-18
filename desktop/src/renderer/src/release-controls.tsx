@@ -7,6 +7,12 @@ import { SettingRow } from './ui'
 
 const id = 'switcher-release'
 
+function updateError(t: Translator, state: UpdateState | null) {
+  if (state?.errorStage === 'permissions') return t('settings.updatePermissionsError')
+  if (state?.errorStage === 'prepare') return t('settings.updatePrepareError')
+  return t('settings.updateError')
+}
+
 export function useReleaseControls({ put, dismiss, notify }: ReturnType<typeof useNotifications>, t: Translator) {
   const [state, setState] = useState<UpdateState | null>(null)
   const [busy, setBusy] = useState(false)
@@ -38,7 +44,7 @@ export function useReleaseControls({ put, dismiss, notify }: ReturnType<typeof u
     try {
       const next = await window.codexSwitcher.updates[action]()
       setState(next)
-      if (action === 'start' && next.phase === 'error') notify(t('settings.updateError'), 'error')
+      if (action === 'start' && next.phase === 'error') notify(updateError(t, next), 'error')
     } catch {
       setFailed(true)
       notify(t('settings.updateError'), 'error')
@@ -73,9 +79,9 @@ export function UpdateSettingsRow({ t, disabled, release: { state, busy, failed,
   t: Translator; disabled: boolean; release: ReleaseControls
 }) {
   const [notesOpen, setNotesOpen] = useState(false)
-  const available = Boolean(state?.availableVersion && state.phase !== 'error')
+  const available = Boolean(state?.availableVersion && (state.phase !== 'error' || state.errorStage))
   let description: string
-  if (failed || state?.phase === 'error') description = t('settings.updateError')
+  if (failed || state?.phase === 'error') description = updateError(t, failed ? null : state)
   else if (!state) description = t('common.loadingBackend')
   else if (state.phase === 'disabled') description = t('settings.updateDisabled')
   else if (state.phase === 'checking') description = t('settings.updateChecking')

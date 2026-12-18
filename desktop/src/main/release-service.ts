@@ -12,12 +12,12 @@ import { readBounded, verifyFile, type Baseline } from './update-differential'
 import { compareVersions, MANIFEST_NAME, validVersion, verifyUpdateManifest, type SignedManifest } from './update-manifest'
 import {
   assertMachineNsisTarget, assertPlainWindowsPath, assertWindowsSignature, encodedScript, executableName, getInstallation, getRegistrations,
-  installerArguments, invokeWindows, machineNsisTargetProbe, msiRemovalArguments, quotedWindowsPath,
+  installerArguments, invokeWindows, machineNsisPermissionsProbe, machineNsisTargetProbe, msiRemovalArguments, quotedWindowsPath,
   plainWindowsPathProbe, psQuote, runWindowsScript,
   verifyInstalledRegistration, verifyMsiIdentity, verifyWindowsExecutable,
   versionFromRegistration, type Installation
 } from './windows-installation'
-import { UpdateManager } from './update-manager'
+import { UpdateManager, UpdatePermissionsError } from './update-manager'
 import { CatalogContentError, GithubUnavailable } from './github-catalog'
 import { ReleaseNetworkWorker } from './release-network'
 import { createReleaseDiscoveryCache } from './release-discovery-cache'
@@ -145,6 +145,12 @@ const detached = async (path: string, args: string[], cwd?: string) => (await de
 const hasExited = (child: ReturnType<typeof spawn>) => child.exitCode !== null || child.signalCode !== null
 
 async function handoff(candidate: Candidate, installation: Installation, drain: () => Promise<boolean>): Promise<boolean> {
+  // Give feedback while the app is still open. The helper and elevated
+  // installer must independently recheck permissions and uninstaller identity.
+  if (installation.kind === 'nsis' && installation.scope === 'machine') {
+    try { await invokeWindows(machineNsisPermissionsProbe(installation)) }
+    catch (cause) { throw new UpdatePermissionsError('Cannot confirm installation permissions', { cause }) }
+  }
   await mkdir(root(), { recursive: true })
   if (!(await present(root()))?.isDirectory()) throw new Error('Invalid update storage')
   const id = token()

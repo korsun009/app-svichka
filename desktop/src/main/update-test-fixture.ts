@@ -8,6 +8,7 @@ import { fetchGithubCatalog } from './github-catalog'
 import { type UpdateRequest } from './update-differential'
 import { verifyUpdateManifest } from './update-manifest'
 import { UpdateManager } from './update-manager'
+import { copyOwnedFiles, createOwnedUpdateDirectory, removeUpdateDirectory } from './portable-update-files'
 
 // Only the unbundled, isolated Playwright launcher can exercise the local channel.
 // A fixture can exercise discovery and download; it never executes its payload.
@@ -36,6 +37,11 @@ export function createFixtureReleaseManager(bridge: BackendClient) {
       return discoverRelease(request, { arch: 'x64', kind: 'portable' }, currentVersion, (data, version) => verifyUpdateManifest(data, version, trust))
     },
     handoff: async candidate => {
+      const session = join(root, 'session-' + 'a'.repeat(32))
+      await createOwnedUpdateDirectory(session)
+      await copyOwnedFiles(join(root, 'fixture-installed'), join(root, 'fixture-helper'))
+      await copyOwnedFiles(join(root, 'fixture-helper'), join(session, 'old'))
+      await removeUpdateDirectory(root, session)
       const directory = await mkdtemp(join(root, 'release-download-'))
       const download = await downloadRelease(candidate, directory, null, () => undefined, request)
       await writeFile(join(root, 'fixture-release-result.json'), JSON.stringify({ version: candidate.version, ...download }))

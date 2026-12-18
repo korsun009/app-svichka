@@ -304,6 +304,8 @@
     "updateDownloaded": "Version {{version}} is ready to install",
     "updateCurrent": "No updates available",
     "updateError": "Could not check for updates",
+    "updatePrepareError": "An update is available, but preparation failed. Try again.",
+    "updatePermissionsError": "Could not confirm that the Svichka folder is protected. Check its permissions before updating.",
     "checkUpdates": "Check",
     "downloadUpdate": "Download",
     "installUpdate": "Install and restart",

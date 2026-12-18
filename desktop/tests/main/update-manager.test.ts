@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GithubUnavailable } from '../../src/main/github-catalog'
-import { UpdateManager } from '../../src/main/update-manager'
+import { UpdateManager, UpdatePermissionsError } from '../../src/main/update-manager'
 import type { Candidate } from '../../src/main/release-download'
 
 function candidate(version = '3.1.1'): Candidate {
@@ -22,6 +22,19 @@ function setup(supported = true) {
 afterEach(() => vi.useRealTimers())
 
 describe('release detection and one-click handoff', () => {
+  it('distinguishes preparation, folder protection and discovery failures on retry', async () => {
+    const { manager, handoff, discover } = setup()
+    handoff.mockRejectedValueOnce(new Error('copy failed'))
+    expect(await manager.start()).toMatchObject({ phase: 'error', errorStage: 'prepare', availableVersion: '3.1.1' })
+    handoff.mockResolvedValueOnce(false)
+    expect((await manager.start()).errorStage).toBe('prepare')
+    handoff.mockRejectedValueOnce(new UpdatePermissionsError())
+    expect((await manager.start()).errorStage).toBe('permissions')
+    discover.mockRejectedValueOnce(new Error('offline'))
+    expect((await manager.start()).errorStage).toBeUndefined()
+    expect((await manager.check()).errorStage).toBeUndefined()
+  })
+
   it('does nothing in unpackaged development', async () => {
     const { manager, discover } = setup(false)
     manager.beginPolling()

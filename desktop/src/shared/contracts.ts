@@ -220,6 +220,7 @@ export interface BridgeResponse<T = unknown> {
 }
 
 export interface UpdateState {
+  errorStage?: 'prepare' | 'permissions'
   githubUnavailable?: boolean
   notes?: string
   supported: boolean

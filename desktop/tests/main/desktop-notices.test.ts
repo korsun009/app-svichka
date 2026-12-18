@@ -99,6 +99,18 @@ it('keeps retry available when a desktop update cannot start', async () => {
   expect(popup.html).toContain('https://notice.invalid/update')
   expect(popup.html).not.toContain('test note')
 })
+it('expands a compact offer when a protected installation path cannot be confirmed', async () => {
+  const { updates, publish } = fixture()
+  updates.get.mockReturnValue({ announcement: '4.2.0', notes: '' })
+  updates.start.mockResolvedValue({ phase: 'error', errorStage: 'permissions' })
+  publish()
+  const popup = windows[0]
+  const initial = popup.bounds!.height
+  popup.webContents.emit('will-navigate', { preventDefault() {} }, 'https://notice.invalid/update')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(popup.html).toContain('Check its permissions')
+  expect(popup.bounds!.height).toBeGreaterThan(initial)
+})
 it('keeps a full line for a retry error when an update has no release notes', async () => {
   const { updates, publish } = fixture()
   updates.get.mockReturnValue({ announcement: '4.2.0', notes: '' })

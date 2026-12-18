@@ -304,6 +304,8 @@
     "updateDownloaded": "版本 {{version}} 已准备好安装",
     "updateCurrent": "暂无可用更新",
     "updateError": "无法检查更新",
+    "updatePrepareError": "已找到更新，但准备失败。请重试。",
+    "updatePermissionsError": "无法确认 Svichka 文件夹是否受保护。请在更新前检查访问权限。",
     "checkUpdates": "检查",
     "downloadUpdate": "下载",
     "installUpdate": "安装并重启",

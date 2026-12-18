@@ -285,10 +285,7 @@ export async function verifyInstalledRegistration(installation: Installation, ve
 }
 
 
-export function machineNsisTargetProbe(installation: Installation, oldHashes: string[] = [], newHashes: string[] = []): string {
-  if (installation.kind !== 'nsis' || installation.scope !== 'machine') {
-    return 'function Assert-SwitcherNsisTarget([switch]$Recovering) {}'
-  }
+export function machineNsisPermissionsProbe(installation: Installation): string {
   const uninstaller = installation.registration?.uninstaller
   if (!uninstaller || !drivePath(uninstaller) ||
       ![uninstallerName, legacyUninstaller].some(name => same(uninstaller, win32.join(installation.directory, name)))) {
@@ -296,8 +293,7 @@ export function machineNsisTargetProbe(installation: Installation, oldHashes: st
   }
   // A machine NSIS upgrade may run its registered uninstaller with elevation.
   // Reject local paths where a regular user could replace it or an ancestor.
-  const aclCheck = [
-    'function Assert-SwitcherNsisTarget([switch]$Recovering) {',
+  return [
     '$targetUninstaller = ' + quotedWindowsPath(uninstaller),
     '$checkedPath = $targetUninstaller',
     '$trustedOwners = @("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")',
@@ -317,7 +313,17 @@ export function machineNsisTargetProbe(installation: Installation, oldHashes: st
     '  }',
     '  $checkedPath = [IO.Path]::GetDirectoryName($checkedPath)',
     '  $pathLevels += 1',
-    '}',
+    '}'
+  ].join('\n')
+}
+
+export function machineNsisTargetProbe(installation: Installation, oldHashes: string[] = [], newHashes: string[] = []): string {
+  if (installation.kind !== 'nsis' || installation.scope !== 'machine') {
+    return 'function Assert-SwitcherNsisTarget([switch]$Recovering) {}'
+  }
+  const aclCheck = [
+    'function Assert-SwitcherNsisTarget([switch]$Recovering) {',
+    machineNsisPermissionsProbe(installation),
     'if (Test-Path -LiteralPath $targetUninstaller) {',
     'Assert-PlainSwitcherPath $targetUninstaller',
     assertWindowsSignature('$targetUninstaller', Boolean(oldHashes.length || newHashes.length)),

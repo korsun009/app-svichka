@@ -1,0 +1,6 @@
+{
+  "common": ["server/studio.mjs", "shared/strings.mjs", "shared/en.json", "shared/ru.json", "shared/zh.json"],
+  "metadata": ["LICENSE", "package.json", "README.md"],
+  "pi": ["index.js", "extension.mjs"],
+  "paseo": ["index.client.tsx", "index.server.ts", "client/panel.tsx", "client/web.ts", "shared/rpc.ts", "paseo-plugin.json"]
+}

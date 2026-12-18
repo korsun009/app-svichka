@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 import { createServer } from 'node:http'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseOption } from './choose-option'
 import {
@@ -395,10 +395,18 @@ test.describe('update from the normal app route', () => {
     await page.getByRole('button', { name: 'Настройки', exact: true }).click()
     await page.getByRole('button', { name: 'Обслуживание', exact: true }).click()
     await expect(page.getByText('Ура, доступно обновление 99.0.1')).toBeVisible()
+    // A real empty ASAR archive. Electron sees a virtual directory through patched fs.
+    const archive = Buffer.from('BAAAABQAAAAQAAAADAAAAHsiZmlsZXMiOnt9fQ==', 'base64')
+    const installed = join(root, 'fixture-installed')
+    await mkdir(join(installed, 'resources'), { recursive: true })
+    await writeFile(join(installed, 'Svichka.exe'), 'fixture-only')
+    await writeFile(join(installed, 'resources', 'app.asar'), archive)
     await expect(page.getByRole('button', { name: 'Проверить', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Обновить', exact: true }).click()
     await expect.poll(async () => readFile(join(root, 'fixture-release-result.json'), 'utf8').then(text => JSON.parse(text).version).catch(() => null)).toBe('99.0.1')
     expect(downloads).toEqual(['99.0.1'])
+    expect(await readFile(join(root, 'fixture-helper', 'resources', 'app.asar'))).toEqual(archive)
+    expect((await readdir(root)).filter(name => name.startsWith('session-'))).toEqual([])
   })
 })
 

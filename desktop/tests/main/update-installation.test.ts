@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,9 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertMachineNsisTarget, identifyInstallation, installerArguments, msiRemovalArguments, nsisProduct, electronMsiUpgradeCode, versionFromRegistration,
   assertWindowsSignature, invokeWindows, verifyWindowsExecutable, machineNsisTargetProbe, plainWindowsPathProbe,
-  executableName, type RegistryEntry, type Installation
+  executableName, machineNsisPermissionsProbe, type RegistryEntry, type Installation
 } from '../../src/main/windows-installation'
-import { ownedPortablePath, removeUpdateDirectory, replacePortableFiles, snapshotSwitcherDatabase } from '../../src/main/portable-update-files'
+import { checkedTree, ownedPortablePath, removeUpdateDirectory, replacePortableFiles, snapshotSwitcherDatabase } from '../../src/main/portable-update-files'
 
 const directory = 'C:\\My custom apps\\Codex Account Switcher'
 const executable = directory + '\\' + executableName
@@ -91,6 +91,37 @@ describe('Windows installer identity', () => {
     expect(script).toContain('ReparsePoint')
   })
 
+  it('preflights machine folder permissions before handoff without running an installer', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'switcher-access-'))
+    try {
+      const target = identifyInstallation(join(root, executableName), 'x64',
+        [{ ...nsis, directory: root, uninstaller: join(root, 'Uninstall Svichka.exe') }])
+      const probe = machineNsisPermissionsProbe(target)
+      expect(machineNsisTargetProbe(target)).toContain(probe)
+      expect(probe).not.toContain('Get-AuthenticodeSignature')
+      const script = `
+        function Get-Acl([string]$LiteralPath) {
+          $acl = New-Object PSObject
+          $acl | Add-Member ScriptMethod GetOwner { return [pscustomobject]@{Value='S-1-5-18'} }
+          $acl | Add-Member ScriptMethod GetAccessRules {
+            return @([pscustomobject]@{ IdentityReference=[pscustomobject]@{Value='S-1-5-32-545'}
+              FileSystemRights=[Security.AccessControl.FileSystemRights]$script:access
+              AccessControlType='Allow'; PropagationFlags=0 })
+          }
+          return $acl
+        }
+        foreach ($script:access in @('ReadAndExecute','FullControl')) {
+          try { ${probe}
+            'ok'
+          } catch { $_.Exception.Message }
+        }
+      `
+      expect((await invokeWindows(script)).stdout.trim().split(/\r?\n/)).toEqual([
+        'ok', 'Machine installation path is writable by a regular user'
+      ])
+    } finally { await rm(root, { force: true, recursive: true }) }
+  }, 30_000)
+
   it('pins an unsigned machine uninstaller to the installed package and accepts the new digest only during rollback', async () => {
     const root = await mkdtemp(join(tmpdir(), 'switcher-uninstaller-'))
     const uninstaller = join(root, 'Uninstall Svichka.exe')
@@ -168,12 +199,39 @@ describe('ownership of update files', () => {
       await writeFile(join(dir, 'resources', 'app.asar'), value)
     }
     await writeFile(join(installed, 'personal.txt'), 'stay')
+    const panel = 'resources/integrations/paseo/client/panel.tsx'
+    const extension = 'resources/integrations/pi/extension.mjs'
+    for (const dir of [installed, incoming]) {
+      await mkdir(join(dir, 'resources/integrations/paseo/client'), { recursive: true })
+      await writeFile(join(dir, panel), dir === installed ? 'old' : 'new')
+    }
+    await mkdir(join(incoming, 'resources/integrations/pi'))
+    await writeFile(join(incoming, extension), 'new')
+    await writeFile(join(installed, 'resources/integrations/personal.txt'), 'keep')
     const restore = await replacePortableFiles(installed, incoming, rollbackDir)
+    expect(await readFile(join(installed, panel), 'utf8')).toBe('new')
+    expect(await readFile(join(installed, extension), 'utf8')).toBe('new')
     expect(await readFile(join(installed, executableName), 'utf8')).toBe('new')
     await restore()
     await restore()
     expect(await readFile(join(installed, executableName), 'utf8')).toBe('old')
     expect(await readFile(join(installed, 'personal.txt'), 'utf8')).toBe('stay')
+    expect(await readFile(join(installed, panel), 'utf8')).toBe('old')
+    await expect(readFile(join(installed, extension))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(installed, 'resources/integrations/personal.txt'), 'utf8')).toBe('keep')
+  })
+
+  it('refuses unknown integration content and nested directory junctions', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cas-plugin-test-'))
+    roots.push(root)
+    const plugin = join(root, 'resources/integrations/pi')
+    await mkdir(plugin, { recursive: true })
+    await writeFile(join(root, executableName), 'exe')
+    await writeFile(join(root, 'resources/app.asar'), 'app')
+    await writeFile(join(plugin, 'extra.js'), 'unknown')
+    await expect(checkedTree(root, true)).rejects.toThrow('Unknown file')
+    await symlink(root, join(plugin, 'shared'), 'junction')
+    await expect(checkedTree(root)).rejects.toThrow('Linked application directory')
   })
 
   it('refuses bogus owned path depths and does not erase an unowned session tree', async () => {

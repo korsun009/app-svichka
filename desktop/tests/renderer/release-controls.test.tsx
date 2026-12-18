@@ -35,6 +35,22 @@ it('keeps a single in-app outage notice past expiry and removes it when service 
   expect(screen.queryByText(/GitHub is temporarily unavailable/)).toBeNull()
 })
 
+it.each([['prepare', 'settings.updatePrepareError'], ['permissions', 'settings.updatePermissionsError']] as const)(
+  'explains a %s failure in both the row and notification and keeps the update action', async (errorStage, key) => {
+    const current: UpdateState = {
+      phase: 'available', currentVersion: '4.1.0', supported: true,
+      availableVersion: '4.2.0', releaseDate: null, downloadPercent: null, announcement: null
+    }
+    const get = vi.fn().mockResolvedValue(current)
+    const start = vi.fn().mockResolvedValue({ ...current, phase: 'error', errorStage })
+    vi.stubGlobal('codexSwitcher', { updates: { get, start } })
+    await act(async () => { render(<Fixture />) })
+    await act(async () => screen.getByRole('button', { name: t('settings.updateAction') }).click())
+    expect(screen.getAllByText(t(key))).toHaveLength(2)
+    expect(screen.queryByText(t('settings.updateError'))).toBeNull()
+    expect(screen.getByRole('button', { name: t('settings.updateAction') })).toBeEnabled()
+  })
+
 it('clears a temporary connection error when update status is available again', async () => {
   vi.useFakeTimers()
   const current: UpdateState = {

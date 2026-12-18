@@ -95,7 +95,9 @@ export function desktopNotices(
     if (notice.kind === 'updates' && name === 'update') {
       const state = await updates.start()
       if (state.phase === 'error' && updates.get().announcement === notice.id) {
-        show({ ...notice, detail: createTranslator(lang())('updater.failed') })
+        const t = createTranslator(lang())
+        show({ ...notice, detail: state.errorStage === 'permissions' ? t('settings.updatePermissionsError') :
+          state.errorStage === 'prepare' ? t('settings.updatePrepareError') : t('updater.failed') })
         return
       }
     }
@@ -131,16 +133,13 @@ export function desktopNotices(
       }
     }
     const tr = createTranslator(lang())
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+    const w = Math.min(360, area.width)
+    const h = Math.min(n.kind === 'updates' && !n.detail?.trim() ? 160 : 226, area.height)
+    const bounds = { width: w, height: h, x: area.x + area.width - w - 12, y: area.y + area.height - h - 12 }
     if (!window) {
-      const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-      // A failed update reuses the same window and needs one line above the retry button.
-      const w = Math.min(360, area.width),
-        h = Math.min(n.kind === 'updates' && !n.detail?.trim() ? 160 : 226, area.height)
       window = new BrowserWindow({
-        width: w,
-        height: h,
-        x: area.x + area.width - w - 12,
-        y: area.y + area.height - h - 12,
+        ...bounds,
         frame: false,
         resizable: false,
         alwaysOnTop: true,
@@ -156,6 +155,9 @@ export function desktopNotices(
         const match = /^https:\/\/notice\.invalid\/(close|later|update|open|details)$/.exec(url)
         if (match) void action(match[1]).catch(() => {})
       })
+    } else if (n.kind === 'updates') {
+      // A short offer without notes can turn into a multiline error on retry.
+      window.setBounds(bounds)
     }
     showing = n
     const btn = (name: string, text: string) => '<a href="https://notice.invalid/' + name + '">' + escape(text) + '</a>'
@@ -176,7 +178,6 @@ export function desktopNotices(
           ? btn('open', tr('v4.open'))
           : '') +
       '</footer>'
-    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
     const width = Math.min(300, area.width)
     if (n.kind === 'switches') {
       html = switchPopupHtml(n, tr)
