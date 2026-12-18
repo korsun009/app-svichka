@@ -44,7 +44,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function fixture(main: () => WebContents | undefined = () => undefined, seconds = 20) {
+function fixture(main: () => WebContents | undefined = () => undefined, seconds = 20, background = true) {
   vi.useFakeTimers()
   const dir = mkdtempSync(join(tmpdir(), 'svichka-notice-test-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -66,7 +66,7 @@ function fixture(main: () => WebContents | undefined = () => undefined, seconds 
     backend as unknown as BackendClient,
     updates as unknown as UpdateManager,
     async () => {},
-    true,
+    background,
     () => seconds
   )
   cleanups.push(controller.stop)
@@ -225,4 +225,15 @@ it('retains a reset clicked before the renderer subscribed and only releases it 
   expect(() => take({ sender, senderFrame: {} })).toThrow()
   expect(await take({ sender, senderFrame: frame })).toBe('later')
   expect(await take({ sender, senderFrame: frame })).toBeNull()
+})
+
+it('keeps test update offers and outages off the Windows desktop', async () => {
+  const { updates, publish } = fixture(undefined, 20, false)
+  updates.get.mockReturnValue({ announcement:'99.0.1', notes:'fixture' })
+  publish()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(windows).toHaveLength(0)
+  updates.get.mockReturnValue({announcement:'',notes:'',githubUnavailable:true} as ReturnType<typeof updates.get>)
+  publish()
+  expect(windows).toHaveLength(0)
 })

@@ -50,7 +50,8 @@ public sealed class CodexProcessServiceTests
         var activator = new RecordingAppActivator();
         var launcher = new WindowsCodexAppLauncher(activator);
         await launcher.LaunchAsync(default);
-        Assert.Equal([CodexAppIdentity.StoreAumid], activator.ActivatedAumids);
+        // Issue #1: Windows can show this registration under ChatGPT in Start.
+        Assert.Equal(["OpenAI.Codex_2p2nqsd0c76g0!App"], activator.ActivatedAumids);
     }
 
     [Fact]

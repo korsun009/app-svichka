@@ -113,7 +113,8 @@ export function desktopNotices(
     if (showing?.id === notice.id) next()
   }
   function show(n: Notice) {
-    if (disposed || !prefs[n.kind]) return
+    // Synthetic offers stay inside the test renderer. No system windows in isolated runs.
+    if (!background || disposed || !prefs[n.kind]) return
     if (n.kind === 'switches' && n.done && n.expiresAt == null) {
       const previous = showing?.id === n.id ? showing : queue.get(n.id)
       const identical = previous?.done && previous.text === n.text && previous.detail === n.detail &&
@@ -133,7 +134,7 @@ export function desktopNotices(
     if (!window) {
       const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
       const w = Math.min(360, area.width),
-        h = Math.min(226, area.height)
+        h = Math.min(n.kind === 'updates' && !n.detail?.trim() ? 146 : 226, area.height)
       window = new BrowserWindow({
         width: w,
         height: h,
