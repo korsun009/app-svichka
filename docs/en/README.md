@@ -8,20 +8,20 @@ Svichka is an open-source Windows app for switching multiple OpenAI Codex accoun
 
 Developed by **`korsyn.<div>`** under the [MIT license](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-[Download Svichka 4.2.0](https://github.com/korsun009/app-svichka/releases/tag/v4.2.0) · [What's new](../RELEASE_NOTES_4.2.0.md)
+[Download Svichka 4.2.1](https://github.com/korsun009/app-svichka/releases/tag/v4.2.1) · [What's new](../RELEASE_NOTES_4.2.1.md)
 
-## 4.2.0 Windows packages
+## 4.2.1 Windows packages
 
 Get the release from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-x64-Setup.exe` | `Svichka-4.2.0-x64-Setup.msi` | `Svichka-4.2.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-ia32-Setup.exe` | `Svichka-4.2.0-ia32-Setup.msi` | `Svichka-4.2.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.2.1-Setup.exe` | `Svichka-4.2.1-x64-Setup.exe` | `Svichka-4.2.1-x64-Setup.msi` | `Svichka-4.2.1-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.2.1-Setup.exe` | `Svichka-4.2.1-ia32-Setup.exe` | `Svichka-4.2.1-ia32-Setup.msi` | `Svichka-4.2.1-ia32-Portable.zip` |
 
 `ia32` means 32-bit x86 Windows. Builds are self-contained. macOS, Linux, Windows 8, and Windows 8.1 are unsupported.
 
-> From 4.1.0, select **Update** in Svichka. The updater chooses the matching format and architecture and verifies the signed manifest and package checksum. From 4.0 or earlier, [upgrade manually](../UPDATES_3.1.md) using the same installer type, architecture and scope. For portable use, unpack the ZIP into a separate folder and open `Svichka.exe`.
+> **Upgrade to 4.2.1 manually.** The updater in 4.1.0 and 4.2.0 can fail before the download starts. Close Svichka and run the matching installer with the same architecture and installation scope. For portable use, extract the ZIP to a new folder and launch `Svichka.exe`.
 
 ## Highlights
 
@@ -54,7 +54,7 @@ See [API and Linux companion setup](../LOCAL_API.md).
 
 Community translations are welcome through a fork and pull request. Edit [`desktop/src/renderer/src/locales`](../../desktop/src/renderer/src/locales), preserve the key tree and `{{placeholders}}`, validate, and open a PR. See [TRANSLATIONS.md](../TRANSLATIONS.md).
 
-Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v4.2.0 release notes](../RELEASE_NOTES_4.2.0.md).
+Build and contribution details are in the [main README](../../README.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), and [v4.2.1 release notes](../RELEASE_NOTES_4.2.1.md).
 
 ## Encrypted profile transfer
 

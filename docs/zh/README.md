@@ -8,20 +8,20 @@ Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI C
 
 开发者为 **`korsyn.<div>`**。应用采用 [MIT 许可证](../../LICENSE)。 [korsyn.net](https://korsyn.net/)
 
-[下载 Svichka 4.2.0](https://github.com/korsun009/app-svichka/releases/tag/v4.2.0) · [更新说明](../RELEASE_NOTES_4.2.0.md)
+[下载 Svichka 4.2.1](https://github.com/korsun009/app-svichka/releases/tag/v4.2.1) · [更新说明](../RELEASE_NOTES_4.2.1.md)
 
-## 4.2.0 Windows 软件包
+## 4.2.1 Windows 软件包
 
 请从 [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) 下载，并使用 `SHA256SUMS.txt` 验证文件。
 
 | Windows | 通用 EXE 安装包 | 架构安装包 | MSI | 便携版 |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-x64-Setup.exe` | `Svichka-4.2.0-x64-Setup.msi` | `Svichka-4.2.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-ia32-Setup.exe` | `Svichka-4.2.0-ia32-Setup.msi` | `Svichka-4.2.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.2.1-Setup.exe` | `Svichka-4.2.1-x64-Setup.exe` | `Svichka-4.2.1-x64-Setup.msi` | `Svichka-4.2.1-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.2.1-Setup.exe` | `Svichka-4.2.1-ia32-Setup.exe` | `Svichka-4.2.1-ia32-Setup.msi` | `Svichka-4.2.1-ia32-Portable.zip` |
 
 `ia32` 表示 32 位 x86 Windows。构建包已包含运行环境。不支持 macOS、Linux、Windows 8 和 8.1。
 
-> 在 Svichka 4.1.0 中点击**更新**。应用会自动选择匹配的软件包，验证更新清单的签名和软件包的校验和。使用 4.0 或更早版本时，请[手动升级](../UPDATES_3.1.md)。关闭应用后，选择与原安装类型、架构和安装范围一致的软件包。便携版请解压到独立目录并打开 Svichka.exe。
+> **请手动升级到 4.2.1。** 4.1.0 和 4.2.0 的更新程序可能在下载前失败。请关闭 Svichka，选择与原安装类型、架构和安装范围一致的软件包。便携版请解压到新目录并运行 `Svichka.exe`。
 
 ## 主要功能
 
@@ -48,7 +48,7 @@ Svichka 是一款开源 Windows 桌面应用，用于安全切换多个 OpenAI C
 
 欢迎社区翻译。Fork 本仓库，编辑 [`desktop/src/renderer/src/locales`](../../desktop/src/renderer/src/locales)，保持所有 key 和 `{{placeholders}}` 一致，运行验证，然后提交 pull request。详细说明见 [TRANSLATIONS.md](../TRANSLATIONS.md)。
 
-构建和贡献说明见 [Main README](../../README.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md) 和 [4.2.0 release notes](../RELEASE_NOTES_4.2.0.md)。
+构建和贡献说明见 [Main README](../../README.md)、[CONTRIBUTING.md](../../CONTRIBUTING.md) 和 [4.2.1 release notes](../RELEASE_NOTES_4.2.1.md)。
 
 ## 加密配置文件传输
 

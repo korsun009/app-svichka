@@ -13,20 +13,20 @@ Svichka is an open-source Windows desktop app for safely switching between multi
 
 Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
 
-[Download Svichka 4.2.0](https://github.com/korsun009/app-svichka/releases/tag/v4.2.0) · [What's new](docs/RELEASE_NOTES_4.2.0.md)
+[Download Svichka 4.2.1](https://github.com/korsun009/app-svichka/releases/tag/v4.2.1) · [What's new](docs/RELEASE_NOTES_4.2.1.md)
 
-## 4.2.0 Windows packages
+## 4.2.1 Windows packages
 
 Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify them with `SHA256SUMS.txt`.
 
 | Windows | Universal EXE installer | Architecture installer | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-x64-Setup.exe` | `Svichka-4.2.0-x64-Setup.msi` | `Svichka-4.2.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-ia32-Setup.exe` | `Svichka-4.2.0-ia32-Setup.msi` | `Svichka-4.2.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.2.1-Setup.exe` | `Svichka-4.2.1-x64-Setup.exe` | `Svichka-4.2.1-x64-Setup.msi` | `Svichka-4.2.1-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.2.1-Setup.exe` | `Svichka-4.2.1-ia32-Setup.exe` | `Svichka-4.2.1-ia32-Setup.msi` | `Svichka-4.2.1-ia32-Portable.zip` |
 
 `ia32` is the Electron name for 32-bit x86 Windows. The self-contained builds do not require a separate .NET installation. macOS, Linux, Windows 8, and Windows 8.1 are not supported.
 
-> From 4.1.0, select **Update** in Svichka. The updater chooses the matching format and architecture and verifies the signed manifest and package checksum. For a manual upgrade, close the app and use the same installer type, architecture and scope. For portable use, unpack the ZIP into a separate folder and open Svichka.exe.
+> **Upgrade to 4.2.1 manually.** The updater in 4.1.0 and 4.2.0 can fail before the download starts. Close Svichka and run the matching installer with the same architecture and installation scope. For portable use, extract the ZIP to a new folder and launch `Svichka.exe`.
 
 ## Features
 
@@ -88,7 +88,7 @@ To build release packages, run `pwsh -NoProfile -File .\scripts\build-release.ps
 
 The production build rejects unsigned executables by default. `-AllowUnsigned` is reserved for explicit local candidates and does not make them signed.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [4.2.0 release notes](docs/RELEASE_NOTES_4.2.0.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [4.2.1 release notes](docs/RELEASE_NOTES_4.2.1.md).
 
 ## License
 

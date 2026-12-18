@@ -8,20 +8,20 @@ Svichka — открытая Windows-программа для безопасн�
 
 Разработчик — **`korsyn.<div>`**. Приложение распространяется по [лицензии MIT](../../LICENSE). [korsyn.net](https://korsyn.net/)
 
-[Скачать Свичку 4.2.0](https://github.com/korsun009/app-svichka/releases/tag/v4.2.0) · [Что нового](../RELEASE_NOTES_4.2.0.md)
+[Скачать Свичку 4.2.1](https://github.com/korsun009/app-svichka/releases/tag/v4.2.1) · [Что нового](../RELEASE_NOTES_4.2.1.md)
 
-## Файлы сборки 4.2.0 для Windows
+## Файлы сборки 4.2.1 для Windows
 
 Файлы находятся в [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest). Для ручной проверки используй `SHA256SUMS.txt`.
 
 | Windows | Универсальный EXE | Установщик архитектуры | MSI | Portable |
 | --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-x64-Setup.exe` | `Svichka-4.2.0-x64-Setup.msi` | `Svichka-4.2.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-4.2.0-Setup.exe` | `Svichka-4.2.0-ia32-Setup.exe` | `Svichka-4.2.0-ia32-Setup.msi` | `Svichka-4.2.0-ia32-Portable.zip` |
+| 10/11 x64 | `Svichka-4.2.1-Setup.exe` | `Svichka-4.2.1-x64-Setup.exe` | `Svichka-4.2.1-x64-Setup.msi` | `Svichka-4.2.1-x64-Portable.zip` |
+| 10 x86 | `Svichka-4.2.1-Setup.exe` | `Svichka-4.2.1-ia32-Setup.exe` | `Svichka-4.2.1-ia32-Setup.msi` | `Svichka-4.2.1-ia32-Portable.zip` |
 
 `ia32` означает 32-битную x86-сборку. .NET отдельно устанавливать не нужно. macOS, Linux, Windows 8 и 8.1 не поддерживаются.
 
-> В Свичке 4.1.0 нажми **Обновить**. Программа выберет пакет под твою установку, проверит подпись манифеста и контрольную сумму файла. Если у тебя 4.0 или более ранняя версия, обновись [вручную](../UPDATES_3.1.md). Закрой приложение и выбери прежние формат, разрядность и область установки. Для portable распакуй ZIP в отдельную папку и открой Svichka.exe.
+> **Перейди на 4.2.1 вручную.** В версиях 4.1.0 и 4.2.0 обновление может прерваться ещё до загрузки. Закрой Свичку и запусти установщик того же формата и разрядности. Сохрани прежнюю область установки. Для portable распакуй ZIP в новую папку и открой `Svichka.exe`.
 
 ## Возможности
 
@@ -70,7 +70,7 @@ Pop-Location
 pwsh -File .\scripts\build-release.ps1
 ```
 
-См. [изменения 4.2.0](../RELEASE_NOTES_4.2.0.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
+См. [изменения 4.2.1](../RELEASE_NOTES_4.2.1.md), [участие в разработке](../../CONTRIBUTING.md) и [модель безопасности](../../SECURITY.md).
 
 ## Экспорт и импорт профилей
 
