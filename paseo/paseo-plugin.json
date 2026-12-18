@@ -1,0 +1,18 @@
+{
+  "id": "svichka",
+  "name": "Svichka",
+  "description": "ChatGPT profiles, limits, web search, images and audio transcription.",
+  "requirements": {
+    "paseo": ">=0.21.6"
+  },
+  "translations": {
+    "ru": {
+      "name": "Свичка",
+      "description": "Профили ChatGPT, лимиты, поиск, изображения и расшифровка аудио."
+    },
+    "zh": {
+      "name": "Svichka",
+      "description": "ChatGPT 账号、限额、网页搜索、图片与语音转写。"
+    }
+  }
+}

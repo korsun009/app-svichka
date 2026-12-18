@@ -8,6 +8,8 @@ public sealed partial class DesktopBridgeServer
     private sealed class Ticket
     {
         public volatile SwitchStatus Status = new("starting");
+        public PeerSwitch[] Peers = [];
+        public Task? PeerWork;
         public Task Work = Task.CompletedTask;
         public CancellationTokenSource? StopObservation = new();
     }
@@ -16,10 +18,10 @@ public sealed partial class DesktopBridgeServer
 
     private object StartProfileSwitch(JsonElement? payload, CancellationToken token)
     {
-        _ = RequiredString(payload, "name");
+        var profileName = RequiredString(payload, "name");
         var request = payload!.Value.Clone();
         var operationId = Guid.NewGuid().ToString("N");
-        var ticket = new Ticket();
+        var ticket = new Ticket { Peers = SelectPeers(request) };
         lock (_switches)
         {
             // Keep enough final results for slower renderers to collect them.
@@ -31,13 +33,23 @@ public sealed partial class DesktopBridgeServer
             }
             if (_switches.Values.Any(item => item.Status.Phase == "starting"))
                 throw new InvalidOperationException("switch.starting");
+            if (ticket.Peers.Any(p => _switches.Values.Any(other =>
+                other.Peers.Any(t => t.Peer.Id == p.Peer.Id && t.Outcome == "waiting"))))
+                throw new InvalidOperationException("peers.busy");
             _switches.Add(operationId, ticket);
             ticket.Work = Task.Run(async () =>
             {
                 try
                 {
                     var result = (SwitchResult)(await DispatchLoggedAsync("switchProfile", request, token, null,
-                        status => ticket.Status = status))!;
+                        status =>
+                        {
+                            ticket.Status = status;
+                            // Recovery starts after the new local account is committed and Codex has opened.
+                            if (status.Phase is "waiting" or "checking" or "sending" or "rechecking")
+                                StartPeers(ticket,profileName);
+                        }))!;
+                    if (result.Success) StartPeers(ticket,profileName);
                     var phase = !result.Success ? "failed" : result.Warning switch
                     {
                         "continuationReplaced" => "replaced",
@@ -58,6 +70,12 @@ public sealed partial class DesktopBridgeServer
                 }
                 finally
                 {
+                    if (ticket.PeerWork != null)
+                    {
+                        try { await ticket.PeerWork; }
+                        catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                    }
+                    else foreach (var target in ticket.Peers) target.Outcome = "skipped";
                     lock (_switches)
                     {
                         ticket.StopObservation?.Dispose();

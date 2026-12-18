@@ -47,6 +47,7 @@ public sealed record ProfileDefinition(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("displayName")] string DisplayName)
 {
+    public StudioTools Tools { get; init; } = new();
     [JsonPropertyName("icon")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Icon { get; init; }

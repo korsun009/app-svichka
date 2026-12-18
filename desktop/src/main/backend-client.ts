@@ -9,7 +9,7 @@ import { isBackendCommand, type BackendCommand, type TransferCommand, type Bridg
 import { backendCommandTimeout } from '../shared/timeouts'
 import { WORKER_EXECUTABLE } from '../shared/branding'
 
-type InternalCommand = 'getWorkerConfiguration' | 'exportLogs' | 'getDesktopState' | 'prepareDesktopShutdown'
+type InternalCommand = 'provisionIntegration' | 'getWorkerConfiguration' | 'exportLogs' | 'getDesktopState' | 'prepareDesktopShutdown'
   | 'importResetAnnouncements' | 'importCodexCompatibility' | 'getDismissedRelease' | 'dismissRelease' | 'getReleaseOffer' | 'saveReleaseOffer'
 
 interface PendingRequest {
@@ -128,7 +128,7 @@ export class BackendClient {
   }
 
   private handleLine(line: string): void {
-    if (line.length > 2_000_000) {
+    if (line.length > 32 * 1024 * 1024) {
       return
     }
 

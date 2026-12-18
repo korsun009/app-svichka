@@ -1,6 +1,6 @@
 {
   "name": "svichka",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "Secure Windows account switcher for Codex",
   "main": "out/main/index.js",
   "license": "MIT",
@@ -76,6 +76,10 @@
       }
     ],
     "extraResources": [
+      {
+        "from": "../artifacts/integrations",
+        "to": "integrations"
+      },
       {
         "from": "../LICENSE",
         "to": "LICENSE"

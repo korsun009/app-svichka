@@ -23,6 +23,7 @@ function setup(invoke: ReturnType<typeof vi.fn<(command: BackendCommand, payload
     return <>
       <button disabled={starting} onClick={() => void activate(active, state)}>First</button>
       <button disabled={starting} onClick={() => void activate(other, state)}>Second</button>
+      <button disabled={starting} onClick={() => void activate(other, state, ['office', 'laptop'])}>Linked</button>
       <button disabled={switching}>Edit profiles</button>
       <NotificationStack items={items} dismiss={dismiss} t={t} />
     </>
@@ -58,6 +59,25 @@ describe('profile switch feedback', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  })
+
+  it('keeps peer acknowledgements separate from the local result and stops after the last result', async () => {
+    let remote = 'waiting'
+    const invoke = vi.fn(async (command: BackendCommand, _payload: unknown) =>
+      ok(command === 'startProfileSwitch' ? { operationId: 'switch' } : command === 'getPeerSwitchStatus'
+        ? [{ id: 'office', label: 'Office', outcome: remote }, { id: 'laptop', label: 'Laptop', outcome: 'denied' }]
+        : status('complete')))
+    setup(invoke)
+    await click('Linked')
+    expect(invoke).toHaveBeenCalledWith('startProfileSwitch', { name: other.name, peerIds: ['office', 'laptop'] })
+    await click('Expand notifications (3)')
+    expect(notices().getByRole('alert')).toHaveTextContent('Laptop · ' + t('peers.denied'))
+    expect(notices().getByText(t('profiles.switched', { name: 'Second' }))).toBeVisible()
+    remote = 'done'
+    await act(() => vi.advanceTimersByTimeAsync(1_000))
+    expect(notices().getByText('Office · ' + t('peers.done', { name: 'Second' }))).toBeVisible()
+    await act(() => vi.advanceTimersByTimeAsync(4_000))
+    expect(invoke.mock.calls.filter(([command]) => command === 'getPeerSwitchStatus')).toHaveLength(2)
   })
 
   it.each([

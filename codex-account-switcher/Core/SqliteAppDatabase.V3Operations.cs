@@ -115,12 +115,12 @@ public sealed partial class SqliteAppDatabase
             return null;
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "select SecretHash, Access, GroupsJson from ManagedApiKeys where Id = $id";
+        command.CommandText = "select SecretHash, Access, GroupsJson, Label from ManagedApiKeys where Id = $id";
         command.Parameters.AddWithValue("$id", secret.Substring(4, 16));
         using var reader = command.ExecuteReader();
         return reader.Read() && CryptographicOperations.FixedTimeEquals((byte[])reader[0], HashApiKey(secret))
             ? reader.GetString(2) == "[]" ? new Remote.ApiGrant(reader.GetString(1), Remote.ApiCatalog.LegacyGroups, true)
-                : new Remote.ApiGrant(reader.GetString(1), JsonSerializer.Deserialize<string[]>(reader.GetString(2))!)
+                : new Remote.ApiGrant(reader.GetString(1), JsonSerializer.Deserialize<string[]>(reader.GetString(2))!, Integration: reader.GetString(3) is "Svichka · Pi" or "Svichka · Paseo")
             : null;
     }
 
@@ -237,7 +237,8 @@ public sealed partial class SqliteAppDatabase
         command.ExecuteNonQuery();
     }
 
-    internal IReadOnlyDictionary<string, CodexUsageResult> ReadLimits(string home, Func<string, string>? currentCredentialVersion = null)
+    internal IReadOnlyDictionary<string, CodexUsageResult> ReadLimits(string home, Func<string, string>? currentCredentialVersion = null,
+        Func<string, string?>? currentAccount = null)
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
@@ -248,11 +249,16 @@ public sealed partial class SqliteAppDatabase
         while (reader.Read())
         {
             var name = reader.GetString(0);
-            if (currentCredentialVersion is not null && currentCredentialVersion(name) != reader.GetString(2))
-                continue;
             var data = JsonSerializer.Deserialize<CodexUsageResult>(reader.GetString(1));
-            if (data is not null)
-                results.Add(name, data);
+            if (data is null) continue;
+            if (currentCredentialVersion is not null && currentCredentialVersion(name) != reader.GetString(2))
+            {
+                // A rotated login may show this account's last reading, never authorize an action.
+                if (data.FetchedAt is null || data.AccountFingerprint is null ||
+                    data.AccountFingerprint != currentAccount?.Invoke(name)) continue;
+                data = data with { Success = false, LoginRequired = false, Message = "limits.stale" };
+            }
+            results.Add(name, data);
         }
         return results;
     }
@@ -270,9 +276,7 @@ public sealed partial class SqliteAppDatabase
             command.Parameters.AddWithValue("$name", name);
             command.Parameters.AddWithValue("$credential", credentialVersion);
             if (command.ExecuteScalar() is string raw && JsonSerializer.Deserialize<CodexUsageResult>(raw) is { } old)
-                data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, Monthly = old.Monthly,
-                    HasUnrecognizedWindows = old.HasUnrecognizedWindows, FetchedAt = old.FetchedAt, PlanName = old.PlanName,
-                    Banked = old.Banked, AccountFingerprint = old.AccountFingerprint };
+                data = data.KeepLastGood(old);
             command.Parameters.Clear();
         }
         command.CommandText = """

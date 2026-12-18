@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, Cable, CircleGauge, ExternalLink, FolderOpen, Settings, UsersRound } from 'lucide-react'
+import { Archive, Cable, CircleGauge, ExternalLink, FolderOpen, WandSparkles, Settings, UsersRound } from 'lucide-react'
 import { setAppTimeZone } from './time-zone'
 import { Welcome } from './Welcome'
 import { TitleBar } from './TitleBar'
 import { LanguageContext } from './VersionStamp'
 import type { BootstrapData, ProfileLimits, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
+import { StudioPage } from './StudioPage'
 import { ApiPage } from './ApiPage'
 import { BackupsPage } from './BackupsPage'
 import { LimitsPage } from './LimitsPage'
@@ -21,6 +22,7 @@ import { useReleaseControls } from './release-controls'
 const navigation = [
   { id: 'accounts', label: 'nav.accounts', icon: UsersRound },
   { id: 'limits', label: 'nav.limits', icon: CircleGauge },
+  { id: 'studio', label: 'nav.studio', icon: WandSparkles },
   { id: 'api', label: 'nav.api', icon: Cable },
   { id: 'backups', label: 'nav.archive', icon: Archive },
   { id: 'settings', label: 'nav.settings', icon: Settings }
@@ -84,7 +86,7 @@ export default function App() {
   const profileSwitch = useProfileSwitch(t, notifications.put, refresh)
   const actions = { ...bridgeActions, busy: bridgeActions.busy || profileSwitch.active }
   const hasHome = Boolean(data?.diagnostics.codexHome)
-  const limitsQuery = useBridgeQuery<ProfileLimits[]>('getLimits', 15_000, hasHome ? data?.limits : null)
+  const limitsQuery = useBridgeQuery<ProfileLimits[]>('getLimits', 5_000, hasHome ? data?.limits : null)
   const limits = limitsQuery.data ?? data?.limits ?? []
   useEffect(() => {
     if (!hasHome || bridgeActions.busy || profileSwitch.starting) return
@@ -183,8 +185,9 @@ export default function App() {
         </PageHeader>
       </section>}
       {!loading && data && hasHome && <>
-        {page === 'accounts' && <ProfilesPage switchBusy={bridgeActions.busy || profileSwitch.starting} activate={profile => profileSwitch.activate(profile, runtime)} data={data} limits={limits} runtime={runtime} t={t} language={language} actions={actions} refresh={refresh} />}
+        {page === 'accounts' && <ProfilesPage switchBusy={bridgeActions.busy || profileSwitch.starting} activate={(profile, peerIds) => profileSwitch.activate(profile, runtime, peerIds)} data={data} limits={limits} runtime={runtime} t={t} language={language} actions={actions} refresh={refresh} />}
         {page === 'limits' && <LimitsPage onArchived={id => notifications.dismiss(`reset:${id}`)} profiles={data.profiles} query={limitsQuery} limits={limits} t={t} language={language} actions={actions} />}
+        {page === 'studio' && <StudioPage t={t} />}
         {page === 'api' && <ApiPage actions={actions} t={t} language={language} diagnostics={data.diagnostics} />}
         {page === 'backups' && <BackupsPage actions={actions} t={t} language={language} logDays={data.settings.logDays ?? 7} refresh={refresh} />}
         {page === 'settings' && <SettingsPage data={data} runtime={runtime} t={t} actions={actions} refresh={refresh}

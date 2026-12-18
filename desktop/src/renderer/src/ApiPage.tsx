@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Cable, Clipboard, KeyRound, Plus, Trash2 } from 'lucide-react'
+import { Cable, Clipboard, KeyRound, Monitor, Plus, Trash2 } from 'lucide-react'
+import { PeersSettings } from './PeersSettings'
 import { Dropdown } from './Dropdown'
 import type { ApiAction, ApiGroup, BootstrapData, LocalApiAccess, LocalApiKey, LocalApiStatus, NewLocalApiKey, RemoteConnectionSummary, RemoteConnectionTestResult } from '../../shared/contracts'
 import { formatDateTime, type Language, type Translator } from './locales/i18n'
@@ -8,19 +9,22 @@ import { Confirm, Dialog, ErrorMessage, PageHeader, Pending, useBridgeQuery, typ
 type Props = { actions: Actions; t: Translator; language: Language }
 
 export function ApiPage({ actions, t, language }: Props & { diagnostics: BootstrapData['diagnostics'] }) {
-  const [tab, setTab] = useState<'keys' | 'integrations'>('keys')
+  const [tab, setTab] = useState<'keys' | 'integrations' | 'peers'>('keys')
   const [creating, setCreating] = useState(false)
 
   return <section className="page-stack">
     <PageHeader title={t('api.title')} tabs={<div className="segmented" role="group" aria-label={t('api.title')}>
       <button aria-pressed={tab === 'keys'} onClick={() => { actions.reset(); setTab('keys') }}><KeyRound size={15} />{t('api.keys')}</button>
       <button aria-pressed={tab === 'integrations'} onClick={() => { actions.reset(); setTab('integrations') }}><Cable size={15} />{t('api.integrations')}</button>
+      <button aria-pressed={tab === 'peers'} onClick={() => { actions.reset(); setTab('peers') }}><Monitor size={15} />{t('peers.title')}</button>
     </div>}>
       <button className="button button--primary" disabled={actions.busy} onClick={() => { actions.reset(); setCreating(true) }}>
-        <Plus size={16} />{t(tab === 'keys' ? 'api.create' : 'remote.addConnection')}
+        <Plus size={16} />{t(tab === 'keys' ? 'api.create' : tab === 'peers' ? 'peers.add' : 'remote.addConnection')}
       </button>
     </PageHeader>
-    {tab === 'keys'
+    {tab === 'peers'
+      ? <PeersSettings actions={actions} t={t} creating={creating} closeCreate={() => setCreating(false)} />
+      : tab === 'keys'
       ? <KeysTab actions={actions} t={t} language={language} creating={creating} closeCreate={() => setCreating(false)} />
       : <IntegrationsTab actions={actions} t={t} creating={creating} closeCreate={() => setCreating(false)} />}
   </section>
@@ -117,11 +121,13 @@ function ListenerSettings({ status, actions, t, reload }: {
   </section>
 }
 
-function GrantFields({ access, setAccess, groups, setGroups, t }: {
+function GrantFields({ access, setAccess, groups, setGroups, t, companion }: {
+  companion?: boolean
   access: LocalApiAccess; setAccess: (value: LocalApiAccess) => void; groups: ApiGroup[]; setGroups: (value: ApiGroup[]) => void; t: Translator
 }) {
   const catalog = useBridgeQuery<ApiAction[]>('getApiCatalog')
   const available = [...new Set((catalog.data ?? []).map(a => a.group))]
+    .filter(group => !companion || !['studio', 'studioConfig', 'pi'].includes(group))
   return <>
     <div className="field"><span>{t('api.access')}</span><Dropdown label={t('api.access')} value={access} options={[{ value: 'read', label: t('api.read') }, { value: 'control', label: t('api.control') }]} onChange={setAccess} /></div>
     <fieldset className="api-grant-groups"><legend>{t('api.groups')}</legend>{available.map(group => <label key={group} className="check-row">
@@ -236,7 +242,7 @@ function NewConnectionDialog({ t, actions, close, create }: {
       if (valid && !actions.busy) void create({ displayName: displayName.trim(), access, groups, endpoint: endpoint.trim(), token: token.trim() })
     }}>
       <label className="field">{t('remote.connectionName')}<input data-initial-focus value={displayName} maxLength={80} onChange={event => setDisplayName(event.target.value)} required /></label>
-      <GrantFields {...{ access, setAccess, groups, setGroups, t }} />
+      <GrantFields companion {...{ access, setAccess, groups, setGroups, t }} />
       <label className="field">{t('api.serverUrl')}<input type="url" placeholder="https://svichka.example/" value={endpoint} onChange={event => setEndpoint(event.target.value)} required /></label>
       <label className="field">{t('api.deviceKey')}<input type="password" autoComplete="new-password" value={token} onChange={event => setToken(event.target.value)} required /></label>
       <div className="dialog-actions">

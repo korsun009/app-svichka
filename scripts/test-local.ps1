@@ -21,6 +21,22 @@ Invoke-TestStep "Companion queue, permissions and transport tests" {
     python -B -m unittest discover -s (Join-Path $root "companion") -p "test_*.py"
 }
 
+Invoke-TestStep "Paseo and Pi adapters" {
+    $tests = foreach ($plugin in "paseo","pi") {
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $root "$plugin/tests") -File -Filter "*.test.mjs")
+        if (!$files.Count) { throw "Missing tests for $plugin" }
+        $files.FullName
+    }
+    $report = Join-Path $results "plugins.xml"
+    node --test --test-reporter=junit "--test-reporter-destination=$report" @tests
+    if ($LASTEXITCODE) { Get-Content $report; throw "Adapter tests failed." }
+    $xml = [xml](Get-Content -LiteralPath $report -Raw)
+    if (!$xml.SelectNodes("//testcase").Count -or $xml.SelectNodes("//skipped|//failure|//error").Count) {
+        throw "Missing, failed or skipped adapter tests."
+    }
+    node (Join-Path $root "pi/package.mjs") (Join-Path $root "artifacts/integrations")
+}
+
 Invoke-TestStep "Backend unit, integration and regression tests" {
     $project = Join-Path $root "codex-account-switcher/CodexAccountSwitcher.Tests/CodexAccountSwitcher.Tests.csproj"
     dotnet test $project --configuration Release --verbosity minimal --results-directory $results --logger "trx;LogFileName=backend.trx"

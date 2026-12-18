@@ -53,6 +53,8 @@ async function runDesktop(): Promise<void> {
   const currentDirectory = dirname(fileURLToPath(import.meta.url))
   const trial = isUpdatedTrialLaunch()
   const isE2E = process.env.CODEX_SWITCHER_E2E === '1'
+  const hiddenFixture = !app.isPackaged && isE2E && !!process.env.CODEX_SWITCHER_CORE_ROOT &&
+    !!process.env.CODEX_SWITCHER_E2E_UPDATE_URL
   const ownsAutostart = process.platform === 'win32' && app.isPackaged && !isE2E
   // Keep the existing Electron state and singleton identity across the rename.
   const legacyUserData = join(app.getPath('appData'), 'codex-account-switcher-desktop')
@@ -86,7 +88,8 @@ async function runDesktop(): Promise<void> {
   let showOnReady = !process.argv.includes(autostartArgument)
   const translate = () => desktopState ? createTranslator(desktopState.language) : startupTranslator()
   const backend = new BackendClient((key, variables) => translate()(key, variables))
-  const workers = new Workers(backend, isE2E)
+  const toolsBackend = new BackendClient((key, variables) => translate()(key, variables))
+  const workers = new Workers(backend, isE2E, () => reopen('studio'))
   const updates = createReleaseManager({ bridge: backend, stopForUpdate: () => stopDesktop(true) })
   const developmentUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
   const entry = developmentUrl ?? pathToFileURL(join(currentDirectory, '../renderer/index.html')).toString()
@@ -108,6 +111,7 @@ async function runDesktop(): Promise<void> {
         ...flags, '--svichka-welcome', ...(trial || hasOlderDesktopState ? ['--svichka-upgrade'] : [])
       ]
     }
+    if (hiddenFixture && options.webPreferences) options.webPreferences.backgroundThrottling = false
     const window = new BrowserWindow({ ...options, icon: applicationIcon })
     mainWindow = window
     observeWindowState(window)
@@ -116,7 +120,7 @@ async function runDesktop(): Promise<void> {
       if (url !== entry) event.preventDefault()
     })
     window.once('ready-to-show', () => {
-      if (!confirmStartup && window === currentMainWindow() && !stopPromise) window.show()
+      if (!hiddenFixture && !confirmStartup && window === currentMainWindow() && !stopPromise) window.show()
     })
     window.on('closed', () => {
       if (window !== mainWindow) return
@@ -138,6 +142,7 @@ async function runDesktop(): Promise<void> {
       await createMainWindow()
       return
     }
+    if (hiddenFixture) return
     if (window.isMinimized()) window.restore()
     window.show()
     window.focus()
@@ -178,6 +183,7 @@ async function runDesktop(): Promise<void> {
   }
 
   async function drainDesktop(forUpdate: boolean): Promise<boolean> {
+    toolsBackend.pause()
     backend.pause()
     updates.stopPolling()
     tray?.stop()
@@ -189,11 +195,13 @@ async function runDesktop(): Promise<void> {
         const ready = await backend.prepareShutdown()
         if (!ready.ok || ready.data?.pendingProfileLogin !== false) return false
       }
+      if (!await toolsBackend.shutdown()) return false
       if (!await backend.shutdown()) return false
       allowQuit = true
       notices?.stop()
       unregisterIpc()
       stopUpdatesListener?.()
+      toolsBackend.dispose()
       backend.dispose()
       tray?.dispose()
       tray = undefined
@@ -203,6 +211,7 @@ async function runDesktop(): Promise<void> {
       return false
     } finally {
       if (!allowQuit) {
+        toolsBackend.resume()
         backend.resume()
         workers.start()
         updates.beginPolling()
@@ -261,7 +270,7 @@ async function runDesktop(): Promise<void> {
         const profile = desktopState.profiles.find(row => row.name === name)
         const key = desktopState.runtime.state === 'closed' ? 'profiles.opened' : profile?.active ? 'profiles.restarted' : 'profiles.switched'
         void notices?.watchSwitch(id, profile?.displayName ?? name, key)
-      })
+      }, toolsBackend)
       const currentRenderer = () => currentMainWindow()?.webContents
       notices = desktopNotices(userData,currentRenderer,()=>desktopState.language,backend,updates,showMainWindow,!isE2E,
         () => desktopState.notificationSeconds ?? 20)

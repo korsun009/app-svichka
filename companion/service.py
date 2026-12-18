@@ -15,9 +15,10 @@ import threading
 import time
 import uuid
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 ROOT = Path(__file__).parent
-ACTIONS = {action["id"]: action for action in json.loads((ROOT / "catalog.json").read_text())}
+ACTIONS = {action["id"]: action for action in json.loads((ROOT / "catalog.json").read_text())
+           if action["group"] not in ("studio","pi","studioConfig")}
 GROUPS = {action["group"] for action in ACTIONS.values()}
 MAX_BODY = 2 * 1024 * 1024
 ID = re.compile(r"[0-9a-f]{32}")
@@ -48,6 +49,15 @@ def validate_args(action, payload):
         if kind.endswith("?") and name not in payload:
             continue
         value = payload.get(name)
+        if kind == "threshold":
+            require(name in payload and (value is None or type(value) is int and 0 <= value <= 99))
+            continue
+        if kind == "ids":
+            require(isinstance(value,list) and len(value) <= 100)
+            for item in value:
+                validate_args({"args":{"id":"id"}},{"id":item})
+            require(len({item.casefold() for item in value}) == len(value))
+            continue
         if kind == "seconds":
             require(type(value) is int and 1 <= value <= 600)
             continue
@@ -90,6 +100,9 @@ class Store:
                     outcome text not null, at integer not null, unique(device,client,dedup));
                 create index if not exists jobs_pending on jobs(device,outcome,at);
             """)
+            db.execute("begin immediate")
+            if not any(row["name"] == "ttl" for row in db.execute("pragma table_info(jobs)")):
+                db.execute("alter table jobs add column ttl integer")
 
     @contextmanager
     def db(self):
@@ -162,32 +175,44 @@ class Store:
             if method == "POST" and resource == "jobs":
                 return self.enqueue(db,key,device,body,allowed,writable)
             if method == "GET" and resource.startswith("jobs/"):
-                job = db.execute("select id,action,outcome,at from jobs where id=? and device=? and client=?",
-                                 (resource[5:],device["id"],key["id"])).fetchone()
+                job = db.execute("""select id,action,at,case when outcome='pending' and
+                                 at + ttl * 1000000000 <= ? then 'expired' else outcome end as outcome
+                                 from jobs where id=? and device=? and client=?""",
+                                 (time.time_ns(),resource[5:],device["id"],key["id"])).fetchone()
                 require(job and ACTIONS[job["action"]]["group"] in allowed,404,"not_found")
                 return 200, dict(job)
             raise Problem(404,"not_found")
 
     @staticmethod
+    def expire(db,device):
+        # A job already dispatched may have run, even if its acknowledgement was lost.
+        db.execute("""update jobs set outcome='expired' where device=? and outcome='pending'
+                   and ttl is not null and at + ttl * 1000000000 <= ?""",(device["id"],time.time_ns()))
+
+    @staticmethod
     def enqueue(db,key,device,body,allowed,writable):
-        require(isinstance(body,dict) and set(body) == {"action","args","requestId"})
+        require(isinstance(body,dict) and set(body) - {"ttlSeconds"} == {"action","args","requestId"})
         action_id = body["action"]
+        ttl = body.get("ttlSeconds")
+        if "ttlSeconds" in body:
+            require(action_id == "profiles.switch" and type(ttl) is int and 1 <= ttl <= 60)
         action = ACTIONS.get(action_id) if isinstance(action_id,str) else None
         require(action and action["write"] and action["group"] in allowed and writable,403,"forbidden")
         validate_args(action,body["args"])
         dedup = body["requestId"]
         require(isinstance(dedup,str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,120}",dedup))
         args = encode(body["args"])
+        Store.expire(db,device)
         prior = db.execute("select * from jobs where device=? and client=? and dedup=?",
                            (device["id"],key["id"],dedup)).fetchone()
         if prior:
-            require(prior["action"] == action_id and prior["args"] == args,409,"idempotency_conflict")
+            require(prior["action"] == action_id and prior["args"] == args and prior["ttl"] == ttl,409,"idempotency_conflict")
             return 200, {"id":prior["id"],"outcome":prior["outcome"]}
         count = db.execute("select count(*) from jobs where device=? and outcome in ('pending','dispatched')",(device["id"],)).fetchone()[0]
         require(count < 256,429,"queue_full")
         id_ = uuid.uuid4().hex
-        db.execute("insert into jobs values(?,?,?,?,?,?,'pending',?)",
-                   (id_,device["id"],key["id"],dedup,action_id,args,time.time_ns()))
+        db.execute("insert into jobs(id,device,client,dedup,action,args,outcome,at,ttl) values(?,?,?,?,?,?,'pending',?,?)",
+                   (id_,device["id"],key["id"],dedup,action_id,args,time.time_ns(),ttl))
         return 202, {"id":id_,"outcome":"pending"}
 
     @staticmethod
@@ -216,6 +241,7 @@ class Store:
                     ack.get("outcome") in ("done","failed","forbidden","uncertain","revoked"))
             db.execute("update jobs set outcome=? where id=? and device=? and outcome='dispatched'",
                        (ack["outcome"],ack["id"],device["id"]))
+        Store.expire(db,device)
         jobs = db.execute("select * from jobs where device=? and outcome in ('pending','dispatched') order by (outcome='dispatched') desc,at,id",(device["id"],))
         for job in jobs:
             if job["outcome"] == "pending":

@@ -1,0 +1,16 @@
+{
+  "name": "svichka-pi",
+  "version": "4.2.0",
+  "author": "korsyn.<div>",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.js"
+    ]
+  }
+}

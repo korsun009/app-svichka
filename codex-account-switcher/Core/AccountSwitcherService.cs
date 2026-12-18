@@ -136,7 +136,7 @@ public sealed partial class AccountSwitcherService
         => SwitchToAsync(profileName, cancellationToken, null);
 
     internal async Task<SwitchResult> SwitchToAsync(string profileName, CancellationToken cancellationToken,
-        Action<SwitchStatus>? report)
+        Action<SwitchStatus>? report, Func<bool>? admitAutomaticSwitch = null)
     {
         EnsureBaseRuntimeDirectories();
         using var heldLock = TryLockProfileChange();
@@ -193,9 +193,10 @@ public sealed partial class AccountSwitcherService
         {
             var observationOwner = Guid.NewGuid().ToString("N");
             var observationDatabase = _profileStore as SqliteAppDatabase;
-            observationDatabase?.SetSetting(PendingChatObservation.OwnerKey, observationOwner);
+            if (admitAutomaticSwitch is null)
+                observationDatabase?.SetSetting(PendingChatObservation.OwnerKey, observationOwner);
             ChatSessionSnapshot? chatSnapshot = null;
-            var continueChats = _continueChats();
+            var continueChats = admitAutomaticSwitch is null && _continueChats();
             var realtimeChats = _realtimeChats();
             var chatNotice = "";
             string? chatWarning = null;
@@ -205,16 +206,31 @@ public sealed partial class AccountSwitcherService
             var wasOpen = _processService is WindowsCodexProcessService
                 ? desktopProcess is not null
                 : _processService.FindRunningCodexProcesses().Count > 0;
+            if (admitAutomaticSwitch is not null && (!wasOpen || _chatSessions is null)) return ProfileBusy;
             if (_chatSessions is not null && wasOpen)
             {
                 var workerDatabase = _useChatCaptureWorker ? _profileStore as SqliteAppDatabase : null;
                 try
                 {
-                    chatSnapshot = await ChatMonitorWorker.CaptureForTransitionAsync(_chatSessions, _layout, workerDatabase,
-                        realtimeChats ? desktopProcess : null, continueChats, cancellationToken);
+                    if (admitAutomaticSwitch is not null)
+                    {
+                        // Do not overwrite another operation's recovery snapshot while waiting for idle.
+                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+                        chatSnapshot = _chatSessions is ChatSessionService live
+                            ? await live.CollectAsync(timeout.Token)
+                            : await _chatSessions.CaptureAsync(timeout.Token);
+                        if (!AutomationOptions.IsIdle(chatSnapshot)) return ProfileBusy;
+                    }
+                    else
+                    {
+                        chatSnapshot = await ChatMonitorWorker.CaptureForTransitionAsync(_chatSessions, _layout, workerDatabase,
+                            realtimeChats ? desktopProcess : null, continueChats, cancellationToken);
+                    }
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
+                    if (admitAutomaticSwitch is not null) return ProfileBusy;
                     if (continueChats) throw new InvalidOperationException("Не удалось сохранить активные чаты. Переключение остановлено до закрытия Codex.", ex);
                     cancellationToken.ThrowIfCancellationRequested();
                     chatNotice = " Снимок состояний чатов недоступен для этой версии Codex.";
@@ -233,6 +249,14 @@ public sealed partial class AccountSwitcherService
             cancellationToken.ThrowIfCancellationRequested();
             try { drafts = ChatMonitorWorker.CaptureDraftsForTransition(_layout.CodexHome); }
             catch (Exception ex) when (DraftStorageError(ex)) { draftCheckFailed = true; }
+            if (admitAutomaticSwitch is not null)
+            {
+                // A background switch may never interrupt a turn, an approval, or an unverified desktop.
+                if (draftCheckFailed ||
+                    desktopProcess is not null && WindowsCodexDesktopProbe.FindOpenProcess(requireUnique: true) != desktopProcess ||
+                    !admitAutomaticSwitch()) return ProfileBusy;
+                observationDatabase?.SetSetting(PendingChatObservation.OwnerKey, observationOwner);
+            }
             try
             {
                 await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);

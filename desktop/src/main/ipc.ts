@@ -1,4 +1,4 @@
-import { dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron'
 import { isBackendCommand, type BridgeResponse, type DesktopApi, type WindowBehavior } from '../shared/contracts'
 import {
   allowedIpcChannels,
@@ -27,7 +27,8 @@ function assertTrusted(event: IpcMainInvokeEvent, trustedEntryUrl: string): void
 
 export function registerIpc(backend: BackendClient, updates: UpdateManager, trustedEntryUrl: string, reconcileWorkers: () => void,
   setWindowBehavior?: (value: unknown) => Promise<BridgeResponse<WindowBehavior>>, translator: () => Translator = () => createTranslator('ru'),
-  switchStarted?: (operationId: string, name: string) => void): void {
+  switchStarted?: (operationId: string, name: string) => void, toolsBackend = backend): void {
+  let managing = false
   ipcMain.handle(IPC_EXPORT_PROFILES, async (event, names: unknown, password: unknown) => {
     assertTrusted(event, trustedEntryUrl)
     validateTransferPassword(password)
@@ -51,6 +52,28 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
     assertTrusted(event, trustedEntryUrl)
     if (!isBackendCommand(command)) {
       throw new Error('Unsupported desktop command.')
+    }
+    if (command === 'runStudio') return toolsBackend.invoke(command, payload)
+    if (command === 'manageIntegration') {
+      const failure = (error:string) => ({id:'integration',ok:false,data:null,error})
+      if (managing || !app.isPackaged || process.env.CODEX_SWITCHER_E2E === '1') return failure('studio.integrationUnavailable')
+      const {target,action,configure,chat} = (payload ?? {}) as Record<string,unknown>
+      if ((target !== 'pi' && target !== 'paseo') || (action !== 'install' && action !== 'remove') ||
+          typeof configure !== 'boolean' || typeof chat !== 'boolean') return failure('studio.invalid')
+      managing = true
+      try {
+        const {installIntegration} = await import('./install-integrations')
+        if (action === 'install') {
+          const status = await backend.invoke<{ enabled:boolean }>('getApiStatus')
+          if (!status.data?.enabled) return failure('studio.apiDisabled')
+          await installIntegration(target,action)
+        }
+        const result = await backend.invoke('provisionIntegration',{target,action,configure,chat})
+        if (result.ok && action === 'remove') await installIntegration(target,action)
+        return result
+      } catch (e) {
+        return failure(e instanceof Error && /^studio\.integration[A-Za-z]+$/.test(e.message) ? e.message : 'studio.integrationFailed')
+      } finally { managing = false }
     }
     if (command === 'setWindowBehavior' && setWindowBehavior) return setWindowBehavior(payload)
     const response = await backend.invoke(command, payload)

@@ -2,7 +2,8 @@ import { switchNotice } from '../../shared/switch-notice'
 import { useEffect, useRef, useState } from 'react'
 import type { ProfileSummary, RuntimeSummary, SwitchStatus } from '../../shared/contracts'
 import type { NoticeContent } from './Notifications'
-import type { Translator } from './locales/i18n'
+import { translateServiceMessage, type Translator } from './locales/i18n'
+import type { PeerOutcome } from './PeersSettings'
 
 export function useProfileSwitch(t: Translator, put: (id: string, content: NoticeContent) => void, refresh: () => Promise<unknown>) {
   const [active, setActive] = useState(false)
@@ -24,7 +25,48 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
     }
   }, [])
 
-  async function activate(profile: ProfileSummary, runtime: RuntimeSummary) {
+  function watchPeers(operationId: string, name: string) {
+    const timerId = 'peers:' + operationId
+    const seen = new Map<string, PeerOutcome>()
+    let failures = 0
+    pending.current.set(timerId, undefined)
+    async function poll() {
+      try {
+        const result = await window.codexSwitcher.invoke<{ id: string; label: string; outcome: PeerOutcome }[]>(
+          'getPeerSwitchStatus', { operationId })
+        if (!pending.current.has(timerId)) return
+        if (!result.ok || !result.data?.length) throw new Error()
+        failures = 0
+        for (const row of result.data) {
+          if (seen.get(row.id) === row.outcome) continue
+          seen.set(row.id, row.outcome)
+          const waiting = row.outcome === 'waiting'
+          put(timerId + row.id, {
+            message: row.label + ' · ' + translator.current(`peers.${row.outcome}`, { name }),
+            tone: waiting ? 'working' : row.outcome === 'done' ? 'success' : row.outcome === 'uncertain' ? 'warning' : 'error',
+            pinned: waiting
+          })
+        }
+        if (result.data.every(row => row.outcome !== 'waiting')) {
+          pending.current.delete(timerId)
+          return
+        }
+      } catch {
+        if (!pending.current.has(timerId)) return
+        if (++failures >= 3) {
+          const warning = { message: translator.current('peers.uncertain', { name }), tone: 'warning' as const }
+          if (!seen.size) put(timerId, warning)
+          for (const [id, outcome] of seen) if (outcome === 'waiting') put(timerId + id, warning)
+          pending.current.delete(timerId)
+          return
+        }
+      }
+      pending.current.set(timerId, window.setTimeout(() => void poll(), 1000))
+    }
+    void poll()
+  }
+
+  async function activate(profile: ProfileSummary, runtime: RuntimeSummary, peerIds?: string[]) {
     if (lock.current !== null) return
     const id = crypto.randomUUID()
     lock.current = id
@@ -75,14 +117,16 @@ export function useProfileSwitch(t: Translator, put: (id: string, content: Notic
 
     put(id, { message: t('notifications.starting', { name }), tone: 'working', pinned: true })
     try {
-      const result = await window.codexSwitcher.invoke<{ operationId: string }>('startProfileSwitch', { name: profile.name })
+      const result = await window.codexSwitcher.invoke<{ operationId: string }>('startProfileSwitch',
+        peerIds?.length ? { name: profile.name, peerIds } : { name: profile.name })
       if (!pending.current.has(id)) return
       const operationId = result.data?.operationId
       if (!result.ok || !operationId) {
         finish({ message: result.error === 'switch.starting' ? t('notifications.startBusy') :
-          [t('notifications.failed', { name }), result.error].filter(Boolean).join(' '), tone: 'error' })
+          [t('notifications.failed', { name }), translateServiceMessage(result.error ?? '', t)].filter(Boolean).join(' '), tone: 'error' })
         return
       }
+      if (peerIds?.length) watchPeers(operationId, name)
 
       let failures = 0
       let previous = ''

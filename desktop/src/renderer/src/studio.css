@@ -1,0 +1,21 @@
+.studio, .studio-integrations { padding: 16px; }
+.studio { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.studio-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 14px; }
+.studio-fields .field { min-width: 0; }
+.studio textarea, .studio-text {
+  font: inherit; line-height: 1.5; color: var(--text); background: var(--field);
+  border: 1px solid var(--line-strong); border-radius: 8px; padding: 10px 12px;
+  resize: vertical; user-select: text; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.studio textarea:focus { outline: 2px solid var(--accent); }
+.studio-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 15px; }
+.studio-submit, .studio-actions strong + button { margin-inline-start: auto; }
+.studio img { max-width: 100%; max-height: 52vh; justify-self: center; border-radius: 9px; }
+.studio a { justify-self: center; text-decoration: none; }
+.studio-chip { max-width: 180px; }
+.studio-chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.studio-file { position: relative; overflow: hidden; }
+.studio-file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.studio-file:focus-within { outline: 2px solid var(--accent); }
+.studio-integrations summary { font-weight: 600; cursor: pointer; }
+.studio-integrations .studio-actions, .studio-integrations .check-row { margin-top: 10px; }

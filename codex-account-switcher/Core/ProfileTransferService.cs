@@ -61,6 +61,7 @@ public sealed partial class AccountSwitcherService
 {
     // Legacy archives begin with a positive record count. The encrypted marker versions the payload.
     private const int TransferPayloadV2 = -2;
+    private const int TransferPayloadV3 = -3;
 
     public byte[] ExportProfiles(IReadOnlyList<string> names, string password)
     {
@@ -75,7 +76,7 @@ public sealed partial class AccountSwitcherService
         byte[]? plaintext = null;
         try
         {
-            writer.Write(TransferPayloadV2);
+            writer.Write(TransferPayloadV3);
             writer.Write(names.Count);
             foreach (var name in names)
             {
@@ -88,6 +89,7 @@ public sealed partial class AccountSwitcherService
                         throw new InvalidDataException("transfer.invalidArchive");
                     writer.Write(profile.DisplayName);
                     writer.Write(NormalizeProfileIcon(profile.Icon) ?? string.Empty);
+                    writer.Write(JsonSerializer.Serialize(profile.Tools));
                     writer.Write(auth.Length);
                     writer.Write(auth);
                 }
@@ -106,7 +108,7 @@ public sealed partial class AccountSwitcherService
     public int ImportProfiles(byte[] archive, string password)
     {
         var plaintext = ProfileTransferArchive.Decrypt(archive, password);
-        var records = new List<(string DisplayName, string? Icon, byte[] Auth)>();
+        var records = new List<(string DisplayName, string? Icon, StudioTools Tools, byte[] Auth)>();
         try
         {
             // Parse and validate every record before touching the profile registry or vault.
@@ -114,7 +116,8 @@ public sealed partial class AccountSwitcherService
             using (var reader = new BinaryReader(stream, new UTF8Encoding(false, true)))
             {
                 var count = reader.ReadInt32();
-                var hasPresentation = count == TransferPayloadV2;
+                var hasTools = count == TransferPayloadV3;
+                var hasPresentation = hasTools || count == TransferPayloadV2;
                 if (hasPresentation) count = reader.ReadInt32();
                 if (count is < 1 or > 1000) throw new InvalidDataException("transfer.invalidArchive");
                 for (var i = 0; i < count; i++)
@@ -122,10 +125,11 @@ public sealed partial class AccountSwitcherService
                     var displayName = reader.ReadString().Normalize(NormalizationForm.FormC);
                     ValidateTransferName(displayName);
                     var icon = hasPresentation ? NormalizeProfileIcon(reader.ReadString()) : null;
+                    var tools = hasTools ? StudioTools.Parse(reader.ReadString()) : new StudioTools();
                     var length = reader.ReadInt32();
                     if (length < 1 || length > stream.Length - stream.Position) throw new InvalidDataException("transfer.invalidArchive");
                     var auth = reader.ReadBytes(length);
-                    records.Add((displayName, icon, auth));
+                    records.Add((displayName, icon, tools, auth));
                     AuthDocumentValidator.Validate(auth);
                 }
                 if (stream.Position != stream.Length) throw new InvalidDataException("transfer.invalidArchive");
@@ -147,7 +151,7 @@ public sealed partial class AccountSwitcherService
                     while (_fileSystem.DirectoryExists(_layout.ProfileDirectory(name)) || combined.Any(p => p.Name == name));
                     created.Add(name);
                     _credentialStore.Write(name, record.Auth);
-                    combined.Add(new ProfileDefinition(name, displayName) { Icon = record.Icon });
+                    combined.Add(new ProfileDefinition(name, displayName) { Icon = record.Icon, Tools = record.Tools });
                 }
                 SaveProfileDefinitions(combined);
                 return records.Count;

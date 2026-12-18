@@ -98,7 +98,7 @@ internal static class Program
             {
                 "runtime" => CodexRuntimeWorker.RunAsync(database, lifetime.Token),
                 "chat" => ChatMonitorWorker.RunAsync(database, lifetime.Token),
-                "usage" => UsageRefreshWorker.RunAsync(database, lifetime.Token),
+                "usage" => new DesktopBridgeServer(database, backupCreated: StartBackupCleanup).RunUsageWorkerAsync(lifetime.Token),
                 "logs" => DiagnosticLogWorker.RunAsync(database, lifetime.Token),
                 "managed-api" => new ConnectionWorker(database, new DesktopBridgeServer(database, backupCreated: StartBackupCleanup))
                     .RunAsync(lifetime.Token),

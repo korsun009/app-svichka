@@ -504,3 +504,27 @@ describe('App', () => {
   })
 
 })
+
+it('runs image requests under the selected account and keeps a separate model', async () => {
+  const name = 'profile-test'
+  const model = 'gpt-image-2.5-flare'
+  const { invoke } = setup(command => command === 'getStudio' ? {
+    profiles: [{name,displayName:'Test',ready:true,image:true,search:false,audio:false,model}],
+    models:[model], selection:{image:name,search:'',audio:''}
+  } : command === 'runStudio' ? {text:'',image:'iVBORw0KGgo='} : undefined)
+  await clickNav('Инструменты')
+  fireEvent.click(await screen.findByRole('button',{name:'Изображения'}))
+  fireEvent.change(await screen.findByLabelText('Запрос'),{target:{value:'Ocean'}})
+  fireEvent.click(screen.getByRole('button',{name:'Создать'}))
+  await screen.findByRole('img',{name:'Результат'})
+  expect(invoke).toHaveBeenCalledWith('runStudio', {name,kind:'image',prompt:'Ocean',model})
+  const pasted = new File(['abc'],'ocean.png',{type:'image/png'})
+  fireEvent.paste(screen.getByLabelText('Запрос'),{clipboardData:{files:[pasted]}})
+  expect(await screen.findByText('ocean.png')).toBeVisible()
+  expect(invoke.mock.calls.filter(([key])=>key==='runStudio')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button',{name:'Изменить'}))
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('runStudio',{
+    name,kind:'image',prompt:'Ocean',model,mime:'image/png',file:'YWJj'
+  }))
+  expect(invoke.mock.calls.some(([key]) => key === 'switchProfile')).toBe(false)
+})

@@ -8,7 +8,7 @@ namespace CodexAccountSwitcher.DesktopBridge;
 
 public sealed partial class DesktopBridgeServer
 {
-    internal const int MaximumRequestLength = 1_048_576;
+    internal const int MaximumRequestLength = 13 * 1024 * 1024;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static string[] RequiredGroups(JsonElement? payload) =>
         payload is {} element && element.TryGetProperty("groups", out var groups) && groups.ValueKind == JsonValueKind.Array
@@ -16,6 +16,8 @@ public sealed partial class DesktopBridgeServer
 
     private static readonly HashSet<string> AllowedCommands = new(StringComparer.Ordinal)
     {
+        "provisionIntegration", "getAutomation", "setAutomation", "getStudio", "configureStudio", "openStudio", "runStudio",
+        "listPeers", "createPeer", "deletePeer", "testPeer", "getPeerSwitchStatus", "getPeerListener", "configurePeerListener",
         "exportProfiles",
         "importProfiles",
         "bootstrap",
@@ -134,6 +136,8 @@ public sealed partial class DesktopBridgeServer
             return DesktopBridgeResponse.Failure("", "Desktop request id is required.");
         }
 
+        if (line.Length > 1_048_576 && request.Command != "runStudio")
+            return DesktopBridgeResponse.Failure(request.Id, "Desktop request is too large.");
         return await HandleCommandAsync(request, cancellationToken);
     }
 
@@ -165,12 +169,29 @@ public sealed partial class DesktopBridgeServer
     }
 
     private async Task<object?> DispatchAsync(string command, JsonElement? payload, CancellationToken cancellationToken,
-        Action<SwitchStatus>? report = null)
+        Action<SwitchStatus>? report, Func<bool>? authorize)
     {
         switch (command)
         {
             case "startProfileSwitch": return StartProfileSwitch(payload, cancellationToken);
             case "getSwitchStatus": return GetSwitchStatus(RequiredString(payload, "operationId"));
+            case "listPeers" or "createPeer" or "deletePeer" or "testPeer" or "getPeerSwitchStatus" or "getPeerListener" or "configurePeerListener":
+                return await DispatchPeerAsync(command, payload, cancellationToken);
+            case "provisionIntegration":
+                try
+                {
+                    var clientName = RequiredString(payload,"target");
+                    var store = new IntegrationStore(_database,Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Svichka","integrations"));
+                    if (RequiredString(payload,"action") == "remove") store.Disconnect(clientName);
+                    else store.Connect(clientName,RequiredBoolean(payload,"configure"),RequiredBoolean(payload,"chat"));
+                    return true;
+                }
+                catch (Exception ex) when (!ex.Message.StartsWith("studio.",StringComparison.Ordinal))
+                { throw new InvalidOperationException("studio.integrationFailed"); }
+            case "openStudio":
+                _database.SetSetting("studioOpen", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
+                return true;
             case "getRuntime": return CodexRuntimeWorker.ReadStatus(_database);
             case "importResetAnnouncements":
                 var changed = _database.ImportResetFeed(OptionalString(payload, "catalog") ?? throw new ArgumentException("Missing reset feed."));
@@ -215,6 +236,7 @@ public sealed partial class DesktopBridgeServer
             case "prepareDesktopShutdown": return await PrepareDesktopShutdownAsync(cancellationToken);
             case "getWorkerConfiguration": return new
             {
+                openStudio = TakeStudioOpen(),
                 realtimeChats = _database.GetSetting("realtimeChats") != "false",
                 apiWorkerEnabled = _database.ApiConfiguration.Enabled || _database.CompanionLinks().Count > 0
             };
@@ -345,6 +367,11 @@ public sealed partial class DesktopBridgeServer
         }
         return command switch
         {
+            "getAutomation" => GetAutomation(layout, switcher),
+            "setAutomation" => SetAutomation(layout, switcher, payload),
+            "getStudio" => GetStudio(layout, switcher),
+            "configureStudio" => await ConfigureStudioAsync(layout, switcher, payload, cancellationToken, authorize),
+            "runStudio" => await RunStudioAsync(layout, switcher, payload, cancellationToken, authorize),
             "bootstrap" => CreateBootstrap(layout, switcher),
             "listProfiles" => CreateProfiles(switcher),
             "addProfile" => switcher.AddProfile(RequiredString(payload, "displayName")),

@@ -24,6 +24,9 @@ internal sealed class ConnectionWorker(SqliteAppDatabase database, DesktopBridge
                 var desired = links.Select(SessionKey).ToHashSet();
                 var listener = $"listener:{config.Port}";
                 if (config.Enabled) desired.Add(listener);
+                var bind = PeerListener.Read(database);
+                var peerId = $"peer:{bind.Address}:{bind.Port}:{bind.Fingerprint}";
+                if (config.Enabled && bind.Enabled) desired.Add(peerId);
                 foreach (var key in connections.Keys.Except(desired).ToArray())
                 {
                     var child = connections[key];
@@ -35,6 +38,8 @@ internal sealed class ConnectionWorker(SqliteAppDatabase database, DesktopBridge
                 if (desired.Count == 0) break;
                 if (config.Enabled && !connections.ContainsKey(listener))
                     Start(listener, ct => new ManagedRemoteApi(database, bridge).RunAsync(ct));
+                if (desired.Contains(peerId) && !connections.ContainsKey(peerId))
+                    Start(peerId, ct => new PeerListener(database,bridge,bind).RunAsync(ct));
                 foreach (var link in links.Where(c => !connections.ContainsKey(SessionKey(c))))
                 {
                     var session = new CompanionSession(database, bridge, link, client, cache: snapshotCache);
@@ -80,7 +85,8 @@ internal sealed class CompanionSession(SqliteAppDatabase database, DesktopBridge
     HttpClient client, ISecretProtector? protector = null, CompanionSnapshotCache? cache = null)
 {
     private readonly RemoteConnectionService _service = new(database, protector);
-    private readonly ApiGrant _grant = new(credential.Link.Access, credential.Link.Groups);
+    private readonly ApiGrant _grant = new(credential.Link.Access,
+        credential.Link.Groups.Where(RemoteConnectionService.CompanionGroup).ToArray());
     private readonly string _instance = database.GetInstallationId();
     private string? _acceptedDigest;
     private object? _ack;
@@ -92,7 +98,8 @@ internal sealed class CompanionSession(SqliteAppDatabase database, DesktopBridge
     private DateTimeOffset _freshSince = DateTimeOffset.UtcNow;
     private bool Authorized() => database.CompanionLinks(credential.Link.Id).SingleOrDefault() is {} current &&
         current.Link.Endpoint == credential.Link.Endpoint && current.Link.Access == credential.Link.Access &&
-        current.Link.Groups.SequenceEqual(_grant.Groups) && CryptographicOperations.FixedTimeEquals(current.ProtectedToken, credential.ProtectedToken);
+        current.Link.Groups.SequenceEqual(credential.Link.Groups) && _grant.Groups.Length > 0 &&
+        CryptographicOperations.FixedTimeEquals(current.ProtectedToken, credential.ProtectedToken);
 
     internal async Task RunAsync(CancellationToken token)
     {
@@ -125,6 +132,8 @@ internal sealed class CompanionSession(SqliteAppDatabase database, DesktopBridge
         using var request = _service.Request(credential,HttpMethod.Post,"v1/device/sync");
         request.Content = JsonContent.Create(new { protocol = 1, instance = _instance, groups = _grant.Groups, access = _grant.Access, digest,
             state = _acceptedDigest == digest ? null : _snapshot.State, ack = _ack });
+        // The companion accepts a fixed Content-Length only, not chunked transfer encoding.
+        await request.Content.LoadIntoBufferAsync(2 * 1024 * 1024);
         using var response = await client.SendAsync(request,token);
         response.EnsureSuccessStatusCode();
         var reply = await response.Content.ReadFromJsonAsync<JsonElement>(ApiCatalog.Json,token);

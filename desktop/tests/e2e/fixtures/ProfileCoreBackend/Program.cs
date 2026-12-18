@@ -28,6 +28,11 @@ switch (args)
         var migrated = SqliteAppDatabase.CreateDefault();
         migrated.SetSelectedCodexHome(home);
         migrated.SetSetting("realtimeChats", "false");
+        // Production announcements must not cover unrelated fixture controls.
+        // The local reset server starts two revisions later and survives restarts.
+        migrated.ImportResetFeed(System.Text.Json.JsonSerializer.Serialize(new {
+            schemaVersion = 1, revision = ResetFeed.Bundled.Value.Revision + 1, announcements = Array.Empty<object>()
+        }));
         UpdateRuntime(installFixture: true);
         break;
     case ["--desktop-bridge"]:
@@ -181,6 +186,18 @@ sealed class FixtureUsage(string root) : HttpMessageHandler
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.Method == HttpMethod.Post && request.RequestUri?.Host == "chatgpt.com")
+        {
+            var result = request.RequestUri.AbsolutePath switch
+            {
+                "/backend-api/codex/responses" => """data: {"type":"response.completed","response":{"output":[{"type":"web_search_call"},{"type":"message","content":[{"type":"output_text","text":"Тестовый ответ"}]}]}}""",
+                "/backend-api/codex/images/generations" or "/backend-api/codex/images/edits" =>
+                    """{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZEAAAAASUVORK5CYII="}]}""",
+                "/backend-api/transcribe" => """{"text":"Тестовая запись"}""",
+                _ => throw new InvalidOperationException()
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(result) });
+        }
         if (request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri == "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits")
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
                 Content = new StringContent("""{"available_count":1,"credits":[{"status":"available","granted_at":"2026-11-29T10:00:00Z","expires_at":null}]}""")

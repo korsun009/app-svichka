@@ -11,7 +11,7 @@ public sealed partial class DesktopBridgeServer
         "addProfile", "createProfileFromCurrentLogin", "updateProfile", "deleteProfile", "captureProfile", "prepareLogin",
         "beginProfileLogin", "finishProfileLogin", "cancelProfileLogin", "switchProfile",
         "createBackup", "deleteBackup", "restoreBackup", "ensureFileAuth", "openCodex",
-        "setCodexHome", "setRetention", "importProfiles"
+        "setCodexHome", "setRetention", "importProfiles", "setAutomation"
     };
 
     private static readonly HashSet<string> PreventedDuringLogin = new(StringComparer.Ordinal)
@@ -71,7 +71,7 @@ public sealed partial class DesktopBridgeServer
 
             // Once a remote mutation begins, finish its transaction even if the desktop closes.
             var executionToken = authorize is not null && gate is not null ? CancellationToken.None : cancellationToken;
-            var data = await DispatchAsync(command, payload, executionToken, report);
+            var data = await DispatchAsync(command, payload, executionToken, report, authorize);
             if (log)
             {
                 var result = data switch
@@ -128,15 +128,25 @@ public sealed partial class DesktopBridgeServer
         var credentials = new ProfileCredentialStore(layout, _fileSystem);
         var cached = _database.ReadLimits(layout.CodexHome, name => profileNames.Contains(name)
             ? UsageRefreshWorker.ReadCredentialVersion(name, layout, active, credentials, _fileSystem)
-            : "");
+            : "", name => profileNames.Contains(name)
+            ? UsageRefreshWorker.ReadAccountFingerprint(name, layout, active, credentials, _fileSystem)
+            : null);
+        var now = DateTimeOffset.UtcNow;
+        AutomationState? automation = null;
+        try { automation = AutomationState.Read(_database, layout.CodexHome); }
+        catch (JsonException) { /* A damaged automation journal must not block profile and quota reads. */ }
         return profiles.Select(profile =>
         {
+            var isActive = profile.Name.Equals(active, StringComparison.OrdinalIgnoreCase);
             if (!cached.TryGetValue(profile.Name, out var usage))
                 return new DesktopLimitDto(profile.Name, profile.DisplayName, false, null, null, null,
-                    profile.HasAuthJson ? null : "Вход не сохранён.");
-            return new DesktopLimitDto(profile.Name, profile.DisplayName, usage.Success,
-                usage.FiveHour, usage.Weekly, usage.FetchedAt, usage.Success ? null : usage.Message, usage.PlanName, usage.Banked,
-                usage.Monthly, usage.HasUnrecognizedWindows);
+                    profile.HasAuthJson ? null : "Вход не сохранён.", Active: isActive);
+            var fresh = usage.IsFresh(now);
+            return new DesktopLimitDto(profile.Name, profile.DisplayName, fresh,
+                usage.FiveHour, usage.Weekly, usage.FetchedAt,
+                fresh ? null : usage.Success ? "limits.stale" : usage.Message, usage.PlanName, usage.Banked,
+                usage.Monthly, usage.HasUnrecognizedWindows, usage.LoginRequired, isActive,
+                usage.AccountFingerprint is { } account ? automation?.GreetingStatus(account) : null);
         }).ToArray();
     }
 

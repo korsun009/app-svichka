@@ -10,7 +10,11 @@ public sealed record ChatState(string Id, string Title, string Status, bool Unre
     string? TurnId, string? TurnStatus, string[] ActiveFlags, string? Error, string Continuation = "");
 public sealed record ChatMonitorStamp(int ProcessId, long ProcessStartedTicks, string FileState);
 public sealed record ChatSessionSnapshot(string OperationId, DateTimeOffset CapturedAt, ChatState[] Chats,
-    ChatMonitorStamp? MonitorStamp = null);
+    ChatMonitorStamp? MonitorStamp = null)
+{
+    // Computed only by a fresh scan. Background switch admission never trusts a cached snapshot.
+    internal bool HasUncertainActivity { get; init; }
+}
 
 public sealed record ChatContinuationDetail(string Id, string Title, string State);
 public sealed record ChatContinuationOutcome(string Message, bool RequiresReview, int Sent = 0, int Resumed = 0,
@@ -151,6 +155,7 @@ public sealed class ChatSessionService : IChatSessionService
             return new ChatSessionSnapshot(Guid.NewGuid().ToString(), capturedAt, []);
         }
         var chats = new List<ChatState>();
+        var uncertain = false;
         var client = _client.ForDesktopOperation();
         var localUnread = new Lazy<HashSet<string>>(ReadLocalUnreadIds);
         var indexedTurns = new Lazy<IReadOnlyDictionary<string, CapturedTurn>>(ReadIndexedLastTurns);
@@ -195,12 +200,15 @@ public sealed class ChatSessionService : IChatSessionService
                         turn.TurnStatus == "failed"
                         ? new ChatState(id, Text(thread["title"]) ?? id, turn.Status, unread,
                             turn.Id, turn.TurnStatus, flags, error) : null;
-                    return (Id: id, Cached: cached, Chat: chat);
+                    var busy = status is not ("idle" or "notLoaded") ||
+                        turn.Status is not ("idle" or "notLoaded") || turn.TurnStatus == "inProgress";
+                    return (Id: id, Cached: cached, Chat: chat, Busy: busy);
                 }));
                 foreach (var item in captured)
                 {
                     if (item.Cached.UpdatedAt > 0 && item.Cached.Turn.Status is "idle" or "notLoaded")
                         nextTurns[item.Id] = item.Cached;
+                    uncertain |= item.Busy;
                     if (item.Chat is not null) chats.Add(item.Chat);
                 }
             }
@@ -208,7 +216,7 @@ public sealed class ChatSessionService : IChatSessionService
             if (cursor is not null && !cursors.Add(cursor)) throw new IOException("Codex повторил страницу списка чатов.");
         } while (cursor is not null);
         _inactiveTurns = nextTurns;
-        return new ChatSessionSnapshot(Guid.NewGuid().ToString(), capturedAt, chats.ToArray());
+        return new ChatSessionSnapshot(Guid.NewGuid().ToString(), capturedAt, chats.ToArray()) { HasUncertainActivity = uncertain };
     }
 
     public Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken)

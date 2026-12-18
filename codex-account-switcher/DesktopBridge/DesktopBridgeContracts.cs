@@ -38,7 +38,10 @@ public sealed record DesktopLimitDto(
     string? PlanName = null,
     Core.BankedResets? Banked = null,
     Core.CodexUsageWindow? Monthly = null,
-    bool HasUnrecognizedWindows = false);
+    bool HasUnrecognizedWindows = false,
+    bool LoginRequired = false,
+    bool Active = false,
+    string? GreetingStatus = null);
 
 public sealed record DesktopDiagnosticsDto(
     string BackendVersion,

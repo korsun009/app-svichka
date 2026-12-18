@@ -58,7 +58,7 @@ public sealed partial class CodexUsageService
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             return CodexUsageResult.Failed("Codex не принял текущий токен. Откройте Codex под этим профилем, дождитесь обновления входа и попробуйте снова.")
-                with { AccessTokenExpired = await UsageTokenRenewal.IsExpiredResponseAsync(response, cancellationToken) };
+                with { LoginRequired = true, AccessTokenExpired = await UsageTokenRenewal.IsExpiredResponseAsync(response, cancellationToken) };
         }
 
         if (!response.IsSuccessStatusCode)
@@ -85,8 +85,16 @@ public sealed partial class CodexUsageService
         return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow)
             with { PlanName = ReadPlanName(planCode), Banked = banked, Monthly = windows.Monthly,
                 HasUnrecognizedWindows = windows.HasUnrecognizedWindows,
-                AccountFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes(auth.AccountId))) };
+                AccountFingerprint = Fingerprint(auth.AccountId) };
+    }
+
+    private static string Fingerprint(string accountId) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(accountId)));
+
+    internal static string? ReadFingerprint(byte[] document)
+    {
+        var auth = ReadAuth(document);
+        return auth.Success ? Fingerprint(auth.AccountId) : null;
     }
 
     // Mirrors the Codex status labels for RateLimitStatusPayload.plan_type.
@@ -111,7 +119,7 @@ public sealed partial class CodexUsageService
             _ => null
         };
 
-    private static AuthReadResult ReadAuth(ReadOnlySpan<byte> authDocument)
+    internal static AuthReadResult ReadAuth(ReadOnlySpan<byte> authDocument)
     {
         try
         {
@@ -354,7 +362,7 @@ public sealed partial class CodexUsageService
         }
     }
 
-    private sealed record AuthReadResult(bool Success, string AccessToken, string AccountId, string ErrorMessage)
+    internal sealed record AuthReadResult(bool Success, string AccessToken, string AccountId, string ErrorMessage)
     {
         public static AuthReadResult Succeeded(string accessToken, string accountId) => new(true, accessToken, accountId, "");
 
@@ -372,6 +380,17 @@ public sealed record CodexUsageResult(
     public CodexUsageWindow? Monthly { get; init; }
     public bool HasUnrecognizedWindows { get; init; }
     public string? PlanName { get; init; }
+    public bool LoginRequired { get; init; }
+    internal bool IsFresh(DateTimeOffset now) => Success && FetchedAt is { } time && time <= now &&
+        now - time <= TimeSpan.FromMinutes(1);
+
+    internal CodexUsageResult KeepLastGood(CodexUsageResult old) => this with
+    {
+        FiveHour = old.FiveHour, Weekly = old.Weekly, Monthly = old.Monthly,
+        HasUnrecognizedWindows = old.HasUnrecognizedWindows, FetchedAt = old.FetchedAt,
+        PlanName = old.PlanName, Banked = old.Banked, AccountFingerprint = old.AccountFingerprint
+    };
+
     internal bool AccessTokenExpired { get; init; }
     public bool Retryable { get; init; }
     public BankedResets? Banked { get; init; }

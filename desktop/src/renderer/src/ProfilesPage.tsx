@@ -7,7 +7,8 @@ import {
 import type { BootstrapData, ProfileLimits, ProfileSummary, RuntimeSummary } from '../../shared/contracts'
 import { formatDateTime, type Language, type TranslationKey, type Translator } from './locales/i18n'
 import { exhausted, UsageMeters } from './UsageMeters'
-import { Confirm, Dialog, PageHeader, type Actions } from './ui'
+import { Confirm, Dialog, PageHeader, readBridge, type Actions } from './ui'
+import { PeerPicker, type Peer } from './PeersSettings'
 
 const icons = [
   { key: 'user-round', label: 'personal', icon: UserRound },
@@ -74,11 +75,24 @@ type Mode = { type: 'create' | 'resume' } | { type: 'edit' | 'delete'; profile: 
 type Refresh = () => Promise<BootstrapData | null>
 
 export function ProfilesPage({ data, limits, language, runtime, actions, refresh, t, activate, switchBusy }: {
-  data: BootstrapData; limits: ProfileLimits[]; language: Language; runtime: RuntimeSummary; actions: Actions; refresh: Refresh; t: Translator; activate: (profile: ProfileSummary) => Promise<void>; switchBusy: boolean
+  data: BootstrapData; limits: ProfileLimits[]; language: Language; runtime: RuntimeSummary; actions: Actions; refresh: Refresh; t: Translator; activate: (profile: ProfileSummary, peerIds?: string[]) => Promise<void>; switchBusy: boolean
 }) {
   const [mode, setMode] = useState<Mode | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [target, setTarget] = useState<{ profile: ProfileSummary; peers: Peer[] } | null>(null)
   const pending = data.settings.pendingProfileLogin ?? false
   const limitsByProfile = new Map(limits.map(item => [item.name, item]))
+
+  async function chooseComputers(profile: ProfileSummary) {
+    setChecking(true)
+    try {
+      const peers = await readBridge<Peer[]>('listPeers')
+      if (peers.length) setTarget({ profile, peers })
+      else await activate(profile)
+    } catch {
+      actions.fail(t('peers.loadError'))
+    } finally { setChecking(false) }
+  }
 
   function show(next: Mode) {
     actions.reset()
@@ -97,6 +111,11 @@ export function ProfilesPage({ data, limits, language, runtime, actions, refresh
       </button>
     </PageHeader>
     {pending && <div className="inline-callout"><KeyRound size={16} />{t('profiles.pending')}</div>}
+    {target && <PeerPicker t={t} peers={target.peers} profile={target.profile.displayName} close={() => setTarget(null)}
+      busy={switchBusy || pending || runtime.state === 'updating'} activate={ids => {
+        setTarget(null)
+        void activate(target.profile, ids)
+      }} />}
     {data.profiles.length === 0 ? <div className="empty-state">
       <span className="empty-icon"><UsersRound size={25} strokeWidth={1.65} /></span>
       <h2>{t('accounts.emptyTitle')}</h2><p>{t('profiles.empty')}</p>
@@ -131,8 +150,8 @@ export function ProfilesPage({ data, limits, language, runtime, actions, refresh
             <UsageMeters usage={usage} t={t} language={language} compact />
           </div>}
           <footer className="profile-card__actions">
-            <button className={'button' + (profile.active ? ' button--tint' : '')} disabled={switchBusy || pending || runtime.state === 'updating' || profile.credentialStatus !== 'ready'}
-              onClick={() => void activate(profile)}><ActionIcon size={15} />{t(action === 'open' ? 'common.open' : action === 'restart' ? 'profiles.restart' : 'accounts.switch')}</button>
+            <button className={'button' + (profile.active ? ' button--tint' : '')} disabled={switchBusy || checking || pending || runtime.state === 'updating' || profile.credentialStatus !== 'ready'}
+              onClick={() => void chooseComputers(profile)}><ActionIcon size={15} />{t(action === 'open' ? 'common.open' : action === 'restart' ? 'profiles.restart' : 'accounts.switch')}</button>
             <button className="icon-button icon-button--danger" disabled={actions.busy || pending}
               title={t('accounts.delete')} aria-label={t('profiles.deleteNamed', { name: profile.displayName })}
               onClick={() => show({ type: 'delete', profile })}><Trash2 size={16} /></button>

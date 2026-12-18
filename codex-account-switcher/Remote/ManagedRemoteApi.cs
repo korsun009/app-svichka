@@ -100,6 +100,16 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
                 await WriteAsync(context.Response, 200, ApiCatalog.Actions.Where(grant.Allows));
                 return;
             }
+            if (request.HttpMethod == "POST" && path?.StartsWith("/v1/pi/", StringComparison.Ordinal) == true &&
+                path.Split('/') is ["","v1","pi", var name,"responses"])
+            {
+                var pi = ApiCatalog.Actions.Single(a => a.Id == "pi.responses");
+                if (!grant.Allows(pi)) { await WriteAsync(context.Response,403,new {error="forbidden"}); return; }
+                var args = await ReadBodyAsync(request,cancellationToken,12 * 1024 * 1024);
+                await bridge.StreamPiAsync(Uri.UnescapeDataString(name),args,context.Response,
+                    () => database.ApiConfiguration.Enabled && database.ApiGrant(secret)?.Allows(pi) == true,cancellationToken);
+                return;
+            }
             var action = ApiCatalog.Actions.FirstOrDefault(a => path == "/v1/" + a.Route &&
                 request.HttpMethod == (a.Write ? "POST" : "GET"));
             if (action is null)
@@ -112,13 +122,24 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
                 await WriteAsync(context.Response, 403, new { error = "forbidden" });
                 return;
             }
-            JsonElement? payload = request.HasEntityBody ? await ReadBodyAsync(request, cancellationToken) : null;
+            JsonElement? payload = request.HasEntityBody ? await ReadBodyAsync(request, cancellationToken,
+                action.Id == "studio.run" ? 13 * 1024 * 1024 : 4096) : null;
             var result = await ApiCatalog.ExecuteAsync(bridge, action, payload,
                 () => database.ApiConfiguration.Enabled && database.ApiGrant(secret)?.Allows(action) == true, cancellationToken);
             await WriteAsync(context.Response, 200, result);
         }
         catch (UnauthorizedAccessException) { await TryWriteFailureAsync(context.Response, 401, "unauthorized"); }
-        catch (InvalidOperationException) { await TryWriteFailureAsync(context.Response, 409, "operation_failed"); }
+        catch (InvalidOperationException ex)
+        {
+            var (status, error) = ex.Message switch
+            {
+                "studio.quota" => (429, "quota"),
+                "studio.login" or "studio.disabled" => (403, "forbidden"),
+                "studio.size" => (413, "file_too_large"),
+                _ => (409, "operation_failed")
+            };
+            await TryWriteFailureAsync(context.Response, status, error);
+        }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or OperationCanceledException)
         {
             await TryWriteFailureAsync(context.Response, 400, "invalid_request");
@@ -133,14 +154,13 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
         }
     }
 
-    private static async Task<JsonElement> ReadBodyAsync(HttpListenerRequest request, CancellationToken cancellationToken)
+    private static async Task<JsonElement> ReadBodyAsync(HttpListenerRequest request, CancellationToken cancellationToken, int maximumBytes)
     {
-        const int maximumBytes = 4096;
         if (request.ContentLength64 > maximumBytes)
             throw new InvalidDataException();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(BodyTimeout);
-        var buffer = new byte[maximumBytes + 1];
+        var buffer = new byte[(request.ContentLength64 >= 0 ? (int)request.ContentLength64 : maximumBytes) + 1];
         var total = await request.InputStream.ReadAtLeastAsync(buffer, buffer.Length, false, timeout.Token);
         if (total == 0 || total > maximumBytes)
             throw new InvalidDataException();
@@ -151,7 +171,7 @@ internal sealed class ManagedRemoteApi(SqliteAppDatabase database, DesktopBridge
     private static async Task TryWriteFailureAsync(HttpListenerResponse response, int status, string error)
     {
         try { await WriteAsync(response, status, new { error }); }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or HttpListenerException or InvalidOperationException) { }
+        catch (Exception ex) when (ex is IOException or HttpListenerException or InvalidOperationException) { }
     }
 
     private static async Task WriteAsync(HttpListenerResponse response, int status, object? data)

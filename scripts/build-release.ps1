@@ -77,6 +77,9 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid desktop version" }
 
 Copy-SourceTree -Source $backendSource -Destination $backendStage -ExcludedDirectoryNames @("bin", "obj", ".vs")
 Copy-SourceTree -Source $desktopSource -Destination $desktopStage -ExcludedDirectoryNames @("node_modules", "out", "release", "test-results", "playwright-report", "bin", "obj")
+foreach ($plugin in "paseo", "pi") {
+    Copy-SourceTree -Source (Join-Path $root $plugin) -Destination (Join-Path $StageRoot $plugin) -ExcludedDirectoryNames @("node_modules", "out", "test-results", "bin", "obj")
+}
 $companionStage = New-Item -ItemType Directory -Path (Join-Path $StageRoot "companion") -Force
 foreach ($file in "catalog.json", "service.py", "test_service.py", "Dockerfile", ".dockerignore", "compose.yaml") {
     Copy-Item -LiteralPath (Join-Path $root "companion/$file") -Destination $companionStage.FullName
@@ -230,6 +233,8 @@ $knownReleasePatterns = @(
     "Svichka-*-Setup.exe.blockmap",
     "Svichka-*-Setup.msi",
     "Svichka-*-Portable.zip",
+    "Svichka-*-paseo.zip",
+    "Svichka-*-pi.zip",
     "latest.yml",
     "Svichka-*.range.blockmap",
     "switcher-updates.json",
@@ -239,7 +244,17 @@ foreach ($pattern in $knownReleasePatterns) {
     Get-ChildItem -LiteralPath $output -Filter $pattern -File -ErrorAction SilentlyContinue | Remove-Item -Force
 }
 
-$releaseAssetNames = @($requiredPackages) + @($requiredBlockMaps) + $rangeMaps + $verifiedManifest + @(
+$pluginArchives = foreach ($plugin in "paseo","pi") {
+    $archive = "Svichka-$version-$plugin.zip"
+    $folder = Join-Path $StageRoot "artifacts/integrations/$plugin"
+    foreach ($arch in $unpackedByArchitecture.Values) {
+        $included = Join-Path $arch "resources/integrations/$plugin/package.json"
+        if ((Get-Content -LiteralPath $included -Raw | ConvertFrom-Json).version -ne $version) { throw "Missing or incompatible $plugin package." }
+    }
+    Compress-Archive -LiteralPath $folder -DestinationPath (Join-Path $stageRelease $archive) -Force
+    $archive
+}
+$releaseAssetNames = @($pluginArchives) + @($requiredPackages) + @($requiredBlockMaps) + $rangeMaps + $verifiedManifest + @(
     "Svichka-${version}-x64-Portable.zip",
     "Svichka-${version}-ia32-Portable.zip",
     "latest.yml"

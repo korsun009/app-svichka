@@ -5,6 +5,8 @@ namespace CodexAccountSwitcher.Core;
 
 internal static class UsageRefreshWorker
 {
+    // Start-to-start cadence leaves headroom for service latency and the UI poll.
+    internal static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(35);
     public static async Task RunAsync(SqliteAppDatabase database, CancellationToken cancellationToken)
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
@@ -12,16 +14,18 @@ internal static class UsageRefreshWorker
             Timeout = TimeSpan.FromSeconds(12)
         };
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
-        var nextDue = DateTimeOffset.MinValue;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var nextDue = TimeSpan.Zero;
         string? lastRequest = null;
         do
         {
             try
             {
                 var requested = database.GetSetting("usageRefreshRequested");
-                if (DateTimeOffset.UtcNow < nextDue && requested == lastRequest)
+                if (clock.Elapsed < nextDue && requested == lastRequest)
                     continue;
 
+                nextDue = clock.Elapsed + RefreshInterval;
                 var home = database.GetSelectedCodexHome() ?? CodexHomeLocator.FindCodexHome();
                 if (home is not null && CodexHomeLocator.LooksLikeCodexHome(home))
                 {
@@ -31,7 +35,6 @@ internal static class UsageRefreshWorker
                     await RefreshAsync(database, layout, switcher, files, client, cancellationToken);
                 }
                 lastRequest = requested;
-                nextDue = DateTimeOffset.UtcNow.AddMinutes(5);
             }
             catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException)
             {
@@ -60,15 +63,42 @@ internal static class UsageRefreshWorker
         }
         var usage = new CodexUsageService(client);
         var trackGrants = database.TracksBankedEvents(layout.CodexHome);
-        using var concurrency = new SemaphoreSlim(3);
+        var previous = database.ReadLimits(layout.CodexHome);
+        var sampled = new Dictionary<string, (string Version, ResetSample Sample)>(StringComparer.OrdinalIgnoreCase);
+        using var concurrency = new SemaphoreSlim(6);
         try
         {
-            var outcomes = await Task.WhenAll(inputs.Select(async input =>
+            await Task.WhenAll(inputs.Select(RefreshOneAsync));
+            await using (await ApplicationOperationGate.AcquireAsync(database, cancellationToken))
             {
-                await concurrency.WaitAsync(cancellationToken);
+                var active = switcher.ReadActiveProfile();
+                var samples = switcher.ListProfiles().Select(p =>
+                    sampled.TryGetValue(p.Name, out var saved) &&
+                    ReadCredentialVersion(p.Name, layout, active, credentials, files) == saved.Version
+                        ? saved.Sample with { DisplayName = p.DisplayName }
+                        : new ResetSample(p.Name, p.DisplayName, true, null, null)).ToArray();
+                database.ReconcileResetSamples(layout.CodexHome, samples, DateTimeOffset.UtcNow);
+            }
+            var accepted = sampled.Values.Count(x => x.Sample.Latest?.Success == true);
+            if (sampled.Count != 0)
+                DiagnosticLogWorker.Record(database, OperationEvent.LimitsRefresh,
+                    accepted == sampled.Count ? OperationResult.Success : accepted == 0 ? OperationResult.Failed : OperationResult.Partial);
+        }
+        finally
+        {
+            foreach (var input in inputs)
+                Zero(input.Bytes);
+        }
+
+        async Task RefreshOneAsync(UsageInput input)
+        {
+            await concurrency.WaitAsync(cancellationToken);
+            try
+            {
+                CodexUsageResult data;
                 try
                 {
-                    var data = input.Bytes is not null
+                    data = input.Bytes is not null
                         ? await usage.FetchAsync(input.Bytes, cancellationToken, trackGrants)
                         : CodexUsageResult.Failed(input.Error!);
                     if (data.AccessTokenExpired)
@@ -78,63 +108,34 @@ internal static class UsageRefreshWorker
                         if (renewed is not null)
                         {
                             input = renewed;
-                            try { data = await usage.FetchAsync(renewed.Bytes!, cancellationToken, trackGrants); }
-                            finally { Zero(renewed.Bytes); }
+                            data = await usage.FetchAsync(renewed.Bytes!, cancellationToken, trackGrants);
                         }
                     }
-                    return (input, data);
                 }
                 catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or
                     CryptographicException or System.Text.Json.JsonException ||
                     ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
                 {
-                    return (input, CodexUsageResult.Failed("Сервис лимитов временно недоступен.") with { Retryable = true });
+                    data = CodexUsageResult.Failed("Сервис лимитов временно недоступен.") with { Retryable = true };
                 }
-                finally
-                {
-                    concurrency.Release();
-                }
-            }));
 
-            var accepted = 0;
-            var written = 0;
-            await using (await ApplicationOperationGate.AcquireAsync(database, cancellationToken))
-            {
-                var profileList = switcher.ListProfiles();
-                var currentProfiles = profileList.Select(profile => profile.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var old = database.ReadLimits(layout.CodexHome);
-                var sampled = new Dictionary<string, ResetSample>(StringComparer.OrdinalIgnoreCase);
-                var active = switcher.ReadActiveProfile();
-                foreach (var (input, data) in outcomes)
-                {
-                    if (!currentProfiles.Contains(input.Name))
-                        continue;
-                    var current = ReadInput(input.Name, layout, active, credentials, files);
-                    var sameCredential = current.Version == input.Version;
-                    Zero(current.Bytes);
-                    if (!sameCredential)
-                        continue;
-                    database.SaveLimits(layout.CodexHome, input.Name, input.Version, data, retainPrior: data.Retryable);
-                    old.TryGetValue(input.Name, out var previous);
-                    sampled[input.Name] = new(input.Name, "", input.Bytes != null, previous, data);
-                    written++;
-                    if (data.Success)
-                        accepted++;
-                }
-                var samples = profileList.Select(p => sampled.TryGetValue(p.Name, out var sample)
-                    ? sample with { DisplayName = p.DisplayName }
-                    : new ResetSample(p.Name, p.DisplayName, true, null, null)).ToArray();
-                database.ReconcileResetSamples(layout.CodexHome, samples, DateTimeOffset.UtcNow);
+                // Publish independently. The same lock protects profile changes and the sample list.
+                await using var guard = await ApplicationOperationGate.AcquireAsync(database, cancellationToken);
+                if (!database.LoadProfiles(layout).Any(p => p.Name == input.Name) ||
+                    ReadCredentialVersion(input.Name, layout, switcher.ReadActiveProfile(), credentials, files) != input.Version)
+                    return;
+                previous.TryGetValue(input.Name, out var old);
+                var stored = !data.Success && old?.AccountFingerprint is { } fingerprint && input.Bytes is not null &&
+                    fingerprint == CodexUsageService.ReadFingerprint(input.Bytes) ? data.KeepLastGood(old) : data;
+                database.SaveLimits(layout.CodexHome, input.Name, input.Version, stored,
+                    retainPrior: data.Retryable || data.LoginRequired);
+                sampled[input.Name] = (input.Version, new(input.Name, "", input.Bytes != null, old, data));
             }
-
-            if (written != 0)
-                DiagnosticLogWorker.Record(database, OperationEvent.LimitsRefresh,
-                    accepted == written ? OperationResult.Success : accepted == 0 ? OperationResult.Failed : OperationResult.Partial);
-        }
-        finally
-        {
-            foreach (var input in inputs)
+            finally
+            {
                 Zero(input.Bytes);
+                concurrency.Release();
+            }
         }
     }
 
@@ -165,6 +166,14 @@ internal static class UsageRefreshWorker
             catch { Zero(renewed); throw; }
         }
         finally { Zero(current.Bytes); Zero(live); }
+    }
+
+    internal static string? ReadAccountFingerprint(string name, CodexHomeLayout layout, string? active,
+        ProfileCredentialStore credentials, IFileSystem files)
+    {
+        var input = ReadInput(name, layout, active, credentials, files);
+        try { return input.Bytes is null ? null : CodexUsageService.ReadFingerprint(input.Bytes); }
+        finally { Zero(input.Bytes); }
     }
 
     internal static string ReadCredentialVersion(string name, CodexHomeLayout layout, string? active,

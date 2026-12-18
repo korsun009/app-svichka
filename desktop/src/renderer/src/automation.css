@@ -1,0 +1,11 @@
+.automation-settings { display: grid; gap: 14px; min-width: 0; }
+.automation-settings .setting-row + .automation-thresholds,
+.automation-settings .automation-thresholds + .setting-row {
+  border-top: 1px solid var(--line);
+}
+.automation-thresholds { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px; }
+.automation-thresholds p, .automation-hint { width: 100%; color: var(--secondary); font-size: 12px; line-height: 1.4; }
+.automation-hint { padding: 10px; }
+.automation-profile { display: flex; align-items: center; gap: 9px; overflow-wrap: anywhere; min-width: 0; }
+.automation-profile b { padding-right: 4px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.automation-settings .settings-footer { justify-content: flex-start; }

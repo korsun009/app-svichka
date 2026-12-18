@@ -1,8 +1,9 @@
 import { useEffect, useId, useState } from 'react'
-import { Database, FolderOpen, MessagesSquare, Monitor, Settings2 } from 'lucide-react'
+import { ArrowRightLeft, Database, FolderOpen, MessagesSquare, Monitor, Settings2 } from 'lucide-react'
 import { build } from '../../../package.json'
 import type { BootstrapData, RuntimeSummary } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
+import { AutomationSettings } from './AutomationSettings'
 import { TimeZoneSetting } from './TimeZoneSetting'
 import { DesktopNoticeSettings } from './DesktopNoticeSettings'
 import { ProfileTransfer } from './ProfileTransfer'
@@ -24,6 +25,7 @@ const { author } = build.extraMetadata
 const tabs = [
   { id: 'interface', label: 'preferences.interface', icon: Monitor },
   { id: 'chats', label: 'preferences.chats', icon: MessagesSquare },
+  { id: 'automation', label: 'automation.tab', icon: ArrowRightLeft },
   { id: 'storage', label: 'preferences.storage', icon: Database },
   { id: 'notices', label: 'notifications.title', icon: MessagesSquare },
   { id: 'maintenance', label: 'preferences.maintenance', icon: Settings2 }
@@ -40,6 +42,7 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
           onClick={() => { actions.reset(); setTab(id) }}><Icon size={15} />{t(label)}</button>)}
       </div>
     } />
+    {tab === 'automation' && <AutomationSettings key={data.diagnostics.codexHome} profiles={data.profiles} t={t} actions={actions} />}
     {tab === 'notices' && <DesktopNoticeSettings t={t} seconds={settings.notificationSeconds ?? 20}
       saveSeconds={async seconds => {
         if (await actions.run('setNotificationSeconds', { seconds })) updateSettings({ notificationSeconds: seconds })

@@ -6,11 +6,55 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from service import ACTIONS, Handler, Problem, Store, VERSION
 
 
 class CompanionTests(unittest.TestCase):
+    def test_expired_peer_switch_never_runs_on_next_login(self):
+        state = {"profiles.list":[]}
+        self.sync(groups=["profiles"], state=state)
+        _,client = self.store.issue("svc",self.device,access="control",allowed=["profiles"])
+        payload = {"action":"profiles.switch","args":{"name":"office"},"requestId":"switch","ttlSeconds":60}
+        with patch("service.time.time_ns",return_value=1):
+            _,job = self.request("POST","jobs",payload,client)
+        self.assertIsNone(self.sync(groups=["profiles"],state=state)["job"])
+        self.assertEqual(self.request("GET","jobs/"+job["id"],key=client)[1]["outcome"],"expired")
+        self.rejected(400,self.request,"POST","jobs",{**payload,"ttlSeconds":True},client)
+        self.rejected(400,self.request,"POST","jobs",{**payload,"ttlSeconds":999},client)
+        self.rejected(400,self.request,"POST","jobs",{**payload,"args":{"name":"foo","peerIds":[]}},client)
+
+    def test_desktop_only_groups_are_excluded(self):
+        for group in ("studio","pi","studioConfig"):
+            self.rejected(400,self.store.issue,"svc",self.device,allowed=[group])
+            self.assertFalse(any(action["group"] == group for action in ACTIONS.values()))
+
+    def test_scoped_automation_and_explicit_null_threshold(self):
+        state = {"automation.read":{}}
+        self.sync(groups=["automation"], state=state)
+        _,client = self.store.issue("svc",self.device,access="control",allowed=["automation"])
+        args = {"enabled":False,"fiveHour":None,"weekly":0,"monthly":99,"returnOnReset":False,
+                "greetOnReset":False,"order":[]}
+        payload = {"action":"automation.configure","args":args,"requestId":"configure"}
+        self.assertEqual(self.request("POST","jobs",payload,client)[0],202)
+        self.assertEqual(self.sync(groups=["automation"],state=state)["job"]["args"],args)
+        for invalid in ({"weekly":True},{"monthly":100},{"order":["a","A"]},{"order":["../other"]}):
+            self.rejected(400,self.request,"POST","jobs",{**payload,"args":{**args,**invalid}},client)
+        self.rejected(400,self.request,"POST","jobs",{**payload,"ttlSeconds":60},client)
+        self.rejected(403,self.request,"POST","jobs",payload,self.client)
+
+    def test_peer_queue_expiry_preserves_dispatched_outcome(self):
+        state = {"profiles.list":[]}
+        self.sync(groups=["profiles"],state=state)
+        _,client = self.store.issue("svc",self.device,access="control",allowed=["profiles"])
+        payload = {"action":"profiles.switch","args":{"name":"office"},"requestId":"switch","ttlSeconds":60}
+        with patch("service.time.time_ns",return_value=1):
+            _,job = self.request("POST","jobs",payload,client)
+            self.assertEqual(self.sync(groups=["profiles"],state=state)["job"]["id"],job["id"])
+        self.sync(groups=["profiles"],state=state,ack={"id":job["id"],"outcome":"done"})
+        self.assertEqual(self.request("GET","jobs/"+job["id"],key=client)[1]["outcome"],"done")
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

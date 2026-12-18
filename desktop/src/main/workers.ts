@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import type { BackendClient } from './backend-client'
 
 type WorkerMode = 'runtime' | 'chat' | 'usage' | 'managed-api'
-interface WorkerConfiguration { realtimeChats: boolean; apiWorkerEnabled: boolean }
+interface WorkerConfiguration { openStudio?: boolean; realtimeChats: boolean; apiWorkerEnabled: boolean }
 interface WorkerChild { process: ChildProcess; done: Promise<void>; stopping: boolean }
 
 export class Workers {
@@ -15,7 +15,7 @@ export class Workers {
   private reconcileAgain = false
   private paused = false
 
-  constructor(private readonly backend: BackendClient, private readonly fixtures: boolean) {}
+  constructor(private readonly backend: BackendClient, private readonly fixtures: boolean, private readonly openStudio?: () => void) {}
 
   async migrate(): Promise<void> {
     const executable = this.backend.executable()
@@ -65,6 +65,7 @@ export class Workers {
       if (!this.fixtures) this.ensure('usage')
       const response = await this.backend.invoke<WorkerConfiguration>('getWorkerConfiguration')
       if (this.paused || !response.ok || !response.data) return
+      if (response.data.openStudio) this.openStudio?.()
       if (response.data.realtimeChats && !this.fixtures) this.ensure('chat')
       else this.stopChild('chat')
       if (response.data.apiWorkerEnabled) this.ensure('managed-api')

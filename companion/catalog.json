@@ -157,7 +157,9 @@
     "command": "setNotificationSeconds",
     "route": "settings/notification-seconds",
     "write": true,
-    "args": { "seconds": "seconds" }
+    "args": {
+      "seconds": "seconds"
+    }
   },
   {
     "id": "settings.zone",
@@ -207,6 +209,112 @@
     "write": true,
     "args": {
       "name": "id"
+    }
+  },
+  {
+    "id": "studio.read",
+    "group": "studio",
+    "command": "getStudio",
+    "route": "studio",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "studio.run",
+    "group": "studio",
+    "command": "runStudio",
+    "route": "studio/run",
+    "write": true,
+    "args": {
+      "name": "id",
+      "kind": "tool",
+      "prompt": "prompt?",
+      "model": "model?",
+      "file": "media?",
+      "mime": "mime?"
+    }
+  },
+  {
+    "id": "studio.open",
+    "group": "studio",
+    "command": "openStudio",
+    "route": "studio/open",
+    "write": true,
+    "args": {}
+  },
+  {
+    "id": "studio.configure",
+    "group": "studioConfig",
+    "command": "configureStudio",
+    "route": "studio/configure",
+    "write": true,
+    "args": {
+      "name": "id?",
+      "search": "boolean?",
+      "image": "boolean?",
+      "audio": "boolean?",
+      "model": "model?",
+      "selection": "selection?"
+    }
+  },
+  {
+    "id": "pi.responses",
+    "group": "pi",
+    "command": "piResponses",
+    "route": "pi/{name}/responses",
+    "write": true,
+    "args": {}
+  },
+  {
+    "id": "peers.list",
+    "group": "peers",
+    "command": "listPeers",
+    "route": "peers",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "peers.test",
+    "group": "peers",
+    "command": "testPeer",
+    "route": "peers/test",
+    "write": true,
+    "args": {
+      "id": "id"
+    }
+  },
+  {
+    "id": "peers.delete",
+    "group": "peers",
+    "command": "deletePeer",
+    "route": "peers/delete",
+    "write": true,
+    "args": {
+      "id": "id"
+    }
+  },
+  {
+    "id": "automation.read",
+    "group": "automation",
+    "command": "getAutomation",
+    "route": "automation",
+    "write": false,
+    "args": {}
+  },
+  {
+    "id": "automation.configure",
+    "group": "automation",
+    "command": "setAutomation",
+    "route": "automation/configure",
+    "write": true,
+    "args": {
+      "enabled": "boolean",
+      "fiveHour": "threshold",
+      "weekly": "threshold",
+      "monthly": "threshold",
+      "order": "ids",
+      "returnOnReset": "boolean",
+      "greetOnReset": "boolean"
     }
   }
 ]

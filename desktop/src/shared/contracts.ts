@@ -1,4 +1,6 @@
 export const backendCommands = [
+  'manageIntegration', 'getAutomation', 'setAutomation', 'getStudio', 'configureStudio', 'runStudio',
+  'listPeers', 'createPeer', 'deletePeer', 'testPeer', 'getPeerSwitchStatus', 'getPeerListener', 'configurePeerListener',
   'bootstrap',
   'listProfiles',
   'addProfile',
@@ -68,6 +70,9 @@ export interface LimitWindow {
 }
 
 export interface ProfileLimits {
+  active?: boolean
+  loginRequired?: boolean
+  greetingStatus?: 'checking'|'confirmed'|'unconfirmed'|'failed'|null
   name: string
   displayName: string
   success: boolean
@@ -127,7 +132,7 @@ export interface ActivityLogEntry {
   result: string
 }
 
-export type ApiGroup = 'runtime' | 'profiles' | 'limits' | 'settings' | 'backups' | 'logs'
+export type ApiGroup = 'runtime' | 'profiles' | 'limits' | 'settings' | 'backups' | 'logs' | 'automation' | 'peers' | 'studio' | 'studioConfig' | 'pi'
 export interface ApiAction { id: string; group: ApiGroup; command: string; route: string; write: boolean }
 
 export interface LocalApiStatus {

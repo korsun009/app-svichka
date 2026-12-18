@@ -7,6 +7,8 @@ namespace CodexAccountSwitcher.Core;
 
 internal sealed class RemoteConnectionService(SqliteAppDatabase database, ISecretProtector? protector = null)
 {
+    internal static bool CompanionGroup(string group) => group is not ("studio" or "pi" or "studioConfig");
+
     internal static readonly Regex DeviceKey = new("\\Asvd_[0-9a-f]{32}_[A-Za-z0-9_-]{43}\\z", RegexOptions.CultureInvariant);
     private readonly ISecretProtector _protector = protector ?? new WindowsDpapiSecretProtector();
     public IReadOnlyList<CompanionLink> List() => database.CompanionLinks().Select(c => c.Link).ToArray();
@@ -15,7 +17,8 @@ internal sealed class RemoteConnectionService(SqliteAppDatabase database, ISecre
     {
         displayName = displayName.Trim();
         if (displayName.Length is < 1 or > 80 || displayName.Any(char.IsControl) ||
-            access is not ("read" or "control")) throw new ArgumentException("api.invalidConnection");
+            access is not ("read" or "control") || !groups.All(CompanionGroup))
+            throw new ArgumentException("api.invalidConnection");
         if (!Uri.TryCreate(endpoint.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || uri.Query.Length != 0 ||
             endpoint.Length > 2048) throw new ArgumentException("api.invalidEndpoint");

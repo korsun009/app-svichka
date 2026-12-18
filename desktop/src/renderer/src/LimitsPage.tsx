@@ -67,6 +67,8 @@ export function LimitsPage({ profiles, limits, query, t, language, actions, onAr
         </header>
         {waiting ? <p className="limit-warning limit-warning--pending"><Clock3 size={14} />{t('limits.pending')}</p>
           : !item.success && <p className="limit-warning"><TriangleAlert size={14} />{t(cached ? 'limits.stale' : 'limits.unavailable')}</p>}
+        {item.loginRequired && <p className="limit-warning">{t('automation.loginRequired')}</p>}
+        {item.greetingStatus && <p className="limit-warning limit-warning--pending">{t(`automation.${item.greetingStatus}`)}</p>}
         {hasWindows ? <UsageMeters usage={item} t={t} language={language} />
           : item.success && <p className="limit-warning limit-warning--pending">{t('limits.noWindows')}</p>}
         {item.banked && <div className="banked-credits"><strong>{t('resets.bankedCount', { count: item.banked.availableCount })}</strong>

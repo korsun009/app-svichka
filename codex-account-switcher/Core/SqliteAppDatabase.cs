@@ -90,7 +90,7 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            select Name, DisplayName, Icon
+            select Name, DisplayName, Icon, ToolsJson
             from Profiles
             where CodexHome = $codexHome
             order by SortOrder, DisplayName collate nocase;
@@ -108,7 +108,8 @@ public sealed partial class SqliteAppDatabase : IProfileStore
                 var repairedDisplayName = TextEncodingRepair.Repair(displayName);
                 profiles.Add(new ProfileDefinition(name, repairedDisplayName)
                 {
-                    Icon = reader.IsDBNull(2) ? null : reader.GetString(2)
+                    Icon = reader.IsDBNull(2) ? null : reader.GetString(2),
+                    Tools = reader.IsDBNull(3) ? new() : StudioTools.Parse(reader.GetString(3))
                 });
                 if (!string.Equals(displayName, repairedDisplayName, StringComparison.Ordinal))
                 {
@@ -172,12 +173,13 @@ public sealed partial class SqliteAppDatabase : IProfileStore
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                insert into Profiles(CodexHome, Name, DisplayName, SortOrder, CreatedUtc, Icon)
-                values ($codexHome, $name, $displayName, $sortOrder, $createdUtc, $icon);
+                insert into Profiles(CodexHome, Name, DisplayName, SortOrder, CreatedUtc, Icon, ToolsJson)
+                values ($codexHome, $name, $displayName, $sortOrder, $createdUtc, $icon, $tools);
                 """;
             insert.Parameters.AddWithValue("$codexHome", codexHome);
             insert.Parameters.AddWithValue("$name", profiles[index].Name);
             insert.Parameters.AddWithValue("$displayName", profiles[index].DisplayName);
+            insert.Parameters.AddWithValue("$tools", System.Text.Json.JsonSerializer.Serialize(profiles[index].Tools));
             insert.Parameters.AddWithValue("$icon", (object?)profiles[index].Icon ?? DBNull.Value);
             insert.Parameters.AddWithValue("$sortOrder", index);
             insert.Parameters.AddWithValue("$createdUtc", DateTimeOffset.UtcNow.ToString("O"));
@@ -187,16 +189,24 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         transaction.Commit();
     }
 
+    private static bool HasStudio(SqliteConnection connection, SqliteTransaction? transaction = null)
+    {
+        using var check = connection.CreateCommand();
+        check.Transaction = transaction;
+        check.CommandText = "select exists(select 1 from pragma_table_info('Profiles') where Name='ToolsJson')";
+        return Convert.ToInt32(check.ExecuteScalar()) == 1;
+    }
+
     private void Initialize()
     {
         using var connection = OpenConnection();
         if (ReadSchemaVersion(connection) == SchemaVersion && HasContinuationOwner(connection) &&
-            HasCompatibilityTables(connection) && HasApiSchema(connection)) return;
+            HasStudio(connection) && HasCompatibilityTables(connection) && HasApiSchema(connection) && HasPeers(connection)) return;
 
         using var transaction = connection.BeginTransaction();
         var version = ReadSchemaVersion(connection, transaction);
         if (version == SchemaVersion && HasContinuationOwner(connection, transaction) &&
-            HasCompatibilityTables(connection, transaction) && HasApiSchema(connection, transaction)) return;
+            HasStudio(connection, transaction) && HasCompatibilityTables(connection, transaction) && HasApiSchema(connection, transaction) && HasPeers(connection, transaction)) return;
         if (version > SchemaVersion)
             throw new InvalidDataException("База данных создана более новой версией Svichka.");
 
@@ -243,6 +253,11 @@ public sealed partial class SqliteAppDatabase : IProfileStore
             command.CommandText = "alter table Profiles add column Icon text;";
             command.ExecuteNonQuery();
         }
+        if (!HasStudio(connection, transaction))
+        {
+            command.CommandText = "alter table Profiles add column ToolsJson text";
+            command.ExecuteNonQuery();
+        }
         InitializeChatRuntime(connection, transaction);
         if (!HasContinuationOwner(connection, transaction))
         {
@@ -252,6 +267,7 @@ public sealed partial class SqliteAppDatabase : IProfileStore
         InitializeV3Operations(connection, transaction);
         InitializeCompatibility(connection, transaction);
         InitializeApiSchema(connection, transaction);
+        InitializePeers(connection, transaction);
         command.CommandText = $"pragma user_version = {SchemaVersion};";
         command.ExecuteNonQuery();
         transaction.Commit();
