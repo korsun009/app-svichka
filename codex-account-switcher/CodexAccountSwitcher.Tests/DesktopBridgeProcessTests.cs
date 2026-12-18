@@ -5,6 +5,7 @@ using CodexAccountSwitcher.Core;
 
 namespace CodexAccountSwitcher.Tests;
 
+[Collection(nameof(WindowsTimingCollection))]
 public sealed class DesktopBridgeProcessTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "codex-switcher-process-tests", Guid.NewGuid().ToString("N"));

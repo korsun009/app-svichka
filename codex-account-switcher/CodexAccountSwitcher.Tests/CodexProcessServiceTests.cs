@@ -2,6 +2,7 @@ using CodexAccountSwitcher.Core;
 
 namespace CodexAccountSwitcher.Tests;
 
+[Collection(nameof(WindowsTimingCollection))]
 public sealed class CodexProcessServiceTests
 {
     private const string StoreRoot =

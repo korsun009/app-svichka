@@ -5,6 +5,7 @@ using CodexAccountSwitcher.DesktopBridge;
 
 namespace CodexAccountSwitcher.Tests;
 
+[Collection(nameof(WindowsTimingCollection))]
 public sealed class UsageFreshnessTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("usage-refresh-").FullName;

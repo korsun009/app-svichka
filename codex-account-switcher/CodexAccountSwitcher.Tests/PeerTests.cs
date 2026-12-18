@@ -9,6 +9,7 @@ using CodexAccountSwitcher.Remote;
 
 namespace CodexAccountSwitcher.Tests;
 
+[Collection(nameof(WindowsTimingCollection))]
 public sealed class PeerTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "svichka-peers", Guid.NewGuid().ToString("N"));

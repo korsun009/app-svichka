@@ -9,6 +9,7 @@ using CodexAccountSwitcher.Remote;
 
 namespace CodexAccountSwitcher.Tests;
 
+[Collection(nameof(WindowsTimingCollection))]
 public sealed class StudioTests : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("studio-test-").FullName;

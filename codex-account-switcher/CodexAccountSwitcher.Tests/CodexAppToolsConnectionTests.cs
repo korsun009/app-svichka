@@ -5,11 +5,13 @@ using CodexAccountSwitcher.Core;
 
 namespace CodexAccountSwitcher.Tests;
 
-// These integration tests measure real Windows pipe deadlines, including a separate server process.
-[CollectionDefinition(nameof(WindowsPipeTimingCollection), DisableParallelization = true)]
-public sealed class WindowsPipeTimingCollection { }
+// These tests observe real elapsed time across process, pipe and loopback operations.
+// Under xUnit 2.5 a queued Task.Yield can otherwise run after the stop deadline
+// when other test classes occupy the runner's synchronization context.
+[CollectionDefinition(nameof(WindowsTimingCollection), DisableParallelization = true)]
+public sealed class WindowsTimingCollection { }
 
-[Collection(nameof(WindowsPipeTimingCollection))]
+[Collection(nameof(WindowsTimingCollection))]
 public sealed class CodexAppToolsConnectionTests
 {
     [Fact]

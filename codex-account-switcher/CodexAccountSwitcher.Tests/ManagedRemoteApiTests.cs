@@ -7,6 +7,7 @@ using CodexAccountSwitcher.Remote;
 
 namespace CodexAccountSwitcher.Tests;
 
+[Collection(nameof(WindowsTimingCollection))]
 public sealed class ManagedRemoteApiTests
 {
     [Fact]
