@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 3,
+  "revision": 4,
   "announcements": [
     {
       "id": "codex-banked-2026-11-12",
@@ -349,6 +349,64 @@
       },
       "execution": "reported",
       "placement": "history"
+    },
+    {
+      "id": "codex-reset-2026-12-19",
+      "scheduledUtc": "2026-12-19",
+      "probability": "high",
+      "kind": "full",
+      "messages": {
+        "ru": [
+          {
+            "text": "Тибо анонсировал сброс лимитов Codex на 19 декабря по тихоокеанскому времени, не позднее 16:00 PST (20 декабря в 03:00 МСК). Точное время сброса и охват аккаунтов не уточнены. Выполнение пока не подтверждено. "
+          },
+          {
+            "text": "Анонс Тибо",
+            "href": "https://x.com/thsottiaux/status/2134162240869916889"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Подробности",
+            "href": "https://codexreset.dev/"
+          }
+        ],
+        "en": [
+          {
+            "text": "Tibo announced a Codex usage reset for December 19 Pacific time, by 4 PM PST (December 20 at 00:00 UTC). The exact reset time and account eligibility have not been specified. Completion has not yet been confirmed. "
+          },
+          {
+            "text": "Tibo’s announcement",
+            "href": "https://x.com/thsottiaux/status/2134162240869916889"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "Details",
+            "href": "https://codexreset.dev/"
+          }
+        ],
+        "zh": [
+          {
+            "text": "Tibo 宣布 Codex 将于太平洋时间 12 月 19 日进行额度重置，最迟为 PST 16:00（UTC 12 月 20 日 00:00）。具体重置时间和适用账户范围尚未说明，完成情况尚未确认。 "
+          },
+          {
+            "text": "Tibo 的公告",
+            "href": "https://x.com/thsottiaux/status/2134162240869916889"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "text": "详情",
+            "href": "https://codexreset.dev/"
+          }
+        ]
+      },
+      "execution": "pending",
+      "placement": "current"
     }
   ]
 }
