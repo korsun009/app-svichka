@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 4,
+  "revision": 5,
   "announcements": [
     {
       "id": "codex-banked-2026-11-12",
@@ -358,55 +358,55 @@
       "messages": {
         "ru": [
           {
-            "text": "Тибо анонсировал сброс лимитов Codex на 19 декабря по тихоокеанскому времени, не позднее 16:00 PST (20 декабря в 03:00 МСК). Точное время сброса и охват аккаунтов не уточнены. Выполнение пока не подтверждено. "
+            "text": "Тибо подтвердил сброс лимитов Codex 19 декабря по UTC. Подтверждение опубликовано 20 декабря в 01:21 МСК. Точное время поступления сброса на отдельные аккаунты и охват тарифов не уточнены. "
           },
           {
-            "text": "Анонс Тибо",
-            "href": "https://x.com/thsottiaux/status/2134162240869916889"
+            "href": "https://x.com/thsottiaux/status/2134413765903069224",
+            "text": "Подтверждение Тибо"
           },
           {
             "text": " · "
           },
           {
-            "text": "Подробности",
-            "href": "https://codexreset.dev/"
+            "href": "https://x.com/thsottiaux/status/2134162240869916889",
+            "text": "Объявление о сбросе"
           }
         ],
         "en": [
           {
-            "text": "Tibo announced a Codex usage reset for December 19 Pacific time, by 4 PM PST (December 20 at 00:00 UTC). The exact reset time and account eligibility have not been specified. Completion has not yet been confirmed. "
+            "text": "Tibo confirmed the Codex usage reset on December 19 UTC. He posted the confirmation at 22:21 UTC. The exact delivery time for individual accounts and plan eligibility were not specified. "
           },
           {
-            "text": "Tibo’s announcement",
-            "href": "https://x.com/thsottiaux/status/2134162240869916889"
+            "href": "https://x.com/thsottiaux/status/2134413765903069224",
+            "text": "Tibo’s confirmation"
           },
           {
             "text": " · "
           },
           {
-            "text": "Details",
-            "href": "https://codexreset.dev/"
+            "href": "https://x.com/thsottiaux/status/2134162240869916889",
+            "text": "Reset announcement"
           }
         ],
         "zh": [
           {
-            "text": "Tibo 宣布 Codex 将于太平洋时间 12 月 19 日进行额度重置，最迟为 PST 16:00（UTC 12 月 20 日 00:00）。具体重置时间和适用账户范围尚未说明，完成情况尚未确认。 "
+            "text": "Tibo 确认 Codex 于 UTC 12 月 19 日进行了额度重置。确认帖发布于当日 22:21（UTC）。各账户的实际到账时间和适用套餐范围尚未说明。 "
           },
           {
-            "text": "Tibo 的公告",
-            "href": "https://x.com/thsottiaux/status/2134162240869916889"
+            "href": "https://x.com/thsottiaux/status/2134413765903069224",
+            "text": "Tibo 的确认帖"
           },
           {
             "text": " · "
           },
           {
-            "text": "详情",
-            "href": "https://codexreset.dev/"
+            "href": "https://x.com/thsottiaux/status/2134162240869916889",
+            "text": "重置公告"
           }
         ]
       },
-      "execution": "pending",
-      "placement": "current"
+      "execution": "reported",
+      "placement": "history"
     }
   ]
 }
