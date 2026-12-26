@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 8,
+  "revision": 9,
   "announcements": [
     {
       "id": "codex-banked-2026-11-12",
@@ -474,29 +474,50 @@
       "messages": {
         "ru": [
           {
-            "text": "Тибо объявил второй сброс лимитов Codex на 26 декабря до 16:00 по тихоокеанскому времени (00:00 UTC, 03:00 МСК 27 декабря). Точное время и список тарифов он не уточнил. "
+            "text": "Тибо объявил второй сброс лимитов Codex до 16:00 по тихоокеанскому времени 26 декабря (03:00 МСК 27 декабря). В 22:21 UTC 26 декабря он написал, что всё должно быть готово примерно через 15 минут. Завершение сброса пока не подтверждено. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136595292728484104",
             "text": "Объявление Тибо"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2136950577896870018",
+            "text": "Уточнение Тибо"
           }
         ],
         "en": [
           {
-            "text": "Tibo announced a second Codex usage reset for December 26 by 4:00 PM PST (00:00 UTC on December 27). He did not specify the exact time or which plans are included. "
+            "text": "Tibo announced a second Codex usage reset by 4 PM PST on December 26 (00:00 UTC on December 27). At 22:21 UTC on December 26, he estimated that everything should be ready in about 15 minutes. Completion is still unconfirmed. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136595292728484104",
             "text": "Tibo’s announcement"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2136950577896870018",
+            "text": "Tibo’s update"
           }
         ],
         "zh": [
           {
-            "text": "Tibo 宣布，第二次 Codex 额度重置将在 12 月 26 日太平洋标准时间下午 4 点前完成（UTC 12 月 27 日 00:00）。他未说明具体时间和适用套餐。 "
+            "text": "Tibo 宣布，第二次 Codex 额度重置将于12月26日太平洋标准时间下午4点前完成（北京时间12月27日上午8点）。他在12月26日22:21（UTC）表示，预计约15分钟后就绪。目前尚未确认重置已完成。 "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136595292728484104",
             "text": "Tibo 的公告"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2136950577896870018",
+            "text": "Tibo 的最新说明"
           }
         ]
       },
