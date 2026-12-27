@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 9,
+  "revision": 10,
   "announcements": [
     {
       "id": "codex-banked-2026-11-12",
@@ -474,7 +474,7 @@
       "messages": {
         "ru": [
           {
-            "text": "Тибо объявил второй сброс лимитов Codex до 16:00 по тихоокеанскому времени 26 декабря (03:00 МСК 27 декабря). В 22:21 UTC 26 декабря он написал, что всё должно быть готово примерно через 15 минут. Завершение сброса пока не подтверждено. "
+            "text": "Срок второго сброса лимитов Codex истёк 27 декабря в 03:00 МСК (26 декабря в 16:00 по тихоокеанскому времени). Тибо сообщил о начале сброса 26 декабря в 22:21 UTC и оценил ожидание примерно в 15 минут. Публичного подтверждения завершения пока нет. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136595292728484104",
@@ -490,7 +490,7 @@
         ],
         "en": [
           {
-            "text": "Tibo announced a second Codex usage reset by 4 PM PST on December 26 (00:00 UTC on December 27). At 22:21 UTC on December 26, he estimated that everything should be ready in about 15 minutes. Completion is still unconfirmed. "
+            "text": "The deadline for the second Codex usage reset passed at 4 PM PST on December 26 (00:00 UTC on December 27). At 22:21 UTC on December 26, Tibo signaled the start of the reset and estimated a wait of about 15 minutes. Completion has yet to be publicly confirmed. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136595292728484104",
@@ -506,7 +506,7 @@
         ],
         "zh": [
           {
-            "text": "Tibo 宣布，第二次 Codex 额度重置将于12月26日太平洋标准时间下午4点前完成（北京时间12月27日上午8点）。他在12月26日22:21（UTC）表示，预计约15分钟后就绪。目前尚未确认重置已完成。 "
+            "text": "第二次 Codex 额度重置的预定期限已过（太平洋标准时间12月26日下午4点，北京时间12月27日上午8点）。Tibo 在12月26日22:21（UTC）表示重置已开始，预计需要约15分钟。目前尚无公开消息确认重置已完成。 "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136595292728484104",
@@ -521,7 +521,7 @@
           }
         ]
       },
-      "execution": "pending",
+      "execution": "unconfirmed",
       "placement": "current"
     }
   ]
