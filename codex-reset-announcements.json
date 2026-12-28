@@ -1,7 +1,44 @@
 {
   "schemaVersion": 1,
-  "revision": 13,
+  "revision": 14,
   "announcements": [
+    {
+      "id": "codex-reset-2026-12-28",
+      "scheduledUtc": "2026-12-28",
+      "probability": "high",
+      "kind": "full",
+      "messages": {
+        "ru": [
+          {
+            "text": "Тибо анонсировал сброс лимитов Codex до 16:00 по тихоокеанскому времени 28 декабря (03:00 МСК 29 декабря). Какие тарифы он затронет, пока неизвестно. "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137685978311720999",
+            "text": "Объявление Тибо"
+          }
+        ],
+        "en": [
+          {
+            "text": "Tibo announced a Codex usage reset by 4 PM PST on December 28 (00:00 UTC on December 29). He did not specify which plans it will cover. "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137685978311720999",
+            "text": "Tibo’s announcement"
+          }
+        ],
+        "zh": [
+          {
+            "text": "Tibo 宣布，Codex 使用额度将在太平洋标准时间12月28日下午4点前（北京时间12月29日上午8点前）重置。具体涉及哪些套餐尚未公布。 "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137685978311720999",
+            "text": "Tibo 的公告"
+          }
+        ]
+      },
+      "execution": "pending",
+      "placement": "current"
+    },
     {
       "id": "codex-banked-2026-11-12",
       "scheduledUtc": "2026-11-12",
