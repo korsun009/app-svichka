@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 12,
+  "revision": 13,
   "announcements": [
     {
       "id": "codex-banked-2026-11-12",
@@ -553,29 +553,50 @@
       "messages": {
         "ru": [
           {
-            "text": "Тибо объявил ещё один праздничный сброс лимитов Codex до 16:00 по тихоокеанскому времени 27 декабря (03:00 МСК 28 декабря). Срок уже прошёл. Пока нет публичного подтверждения, что сброс завершён. Тибо не уточнил, какие тарифы он охватывает. "
+            "text": "Тибо сообщил, что в 16:00 по тихоокеанскому времени 27 декабря (03:00 МСК 28 декабря) нажали кнопку. По его оценке, изменения должны стать заметны через 10–15 минут. Завершение праздничного сброса лимитов Codex пока не подтверждено. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136995950824673692",
             "text": "Объявление Тибо"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137338978378641753",
+            "text": "Сообщение Тибо"
           }
         ],
         "en": [
           {
-            "text": "Tibo announced another holiday reset of Codex usage limits by 4 PM PST on December 27 (00:00 UTC on December 28). The deadline has passed. Completion is still unconfirmed, and Tibo did not specify which plans were included. "
+            "text": "Tibo reported that a button was pressed at 4 PM PST on December 27 (00:00 UTC on December 28). He estimated that users would notice the change after 10–15 minutes. Completion of the holiday Codex usage reset is still unconfirmed. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136995950824673692",
             "text": "Tibo’s announcement"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137338978378641753",
+            "text": "Tibo’s update"
           }
         ],
         "zh": [
           {
-            "text": "Tibo 宣布，Codex 将在12月27日太平洋标准时间下午4点前再次重置额度，庆祝节日（北京时间12月28日上午8点）。预定期限已过，目前尚无公开消息确认重置已完成。Tibo 未说明适用套餐。 "
+            "text": "Tibo 表示，太平洋标准时间12月27日下午4点（北京时间12月28日上午8点）已按下按钮，预计用户会在10至15分钟后看到变化。目前尚未确认此次节日 Codex 额度重置已完成。 "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136995950824673692",
             "text": "Tibo 的公告"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137338978378641753",
+            "text": "Tibo 的最新说明"
           }
         ]
       },
