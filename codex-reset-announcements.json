@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 15,
+  "revision": 16,
   "announcements": [
     {
       "id": "codex-reset-2026-12-28",
@@ -10,34 +10,76 @@
       "messages": {
         "ru": [
           {
-            "text": "Тибо анонсировал сброс лимитов Codex до 16:00 по тихоокеанскому времени 28 декабря (03:00 МСК 29 декабря). Этот срок прошёл. Подтверждения сброса пока нет. "
+            "text": "После анонса Тибо о сбросе лимитов Codex на 28 декабря по тихоокеанскому времени два трекера сообщили о восстановлении лимитов на наблюдаемых аккаунтах. NextReset подтвердил наблюдение 29 декабря в 00:12 UTC. Время получения на каждом аккаунте и охват тарифов неизвестны. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2137685978311720999",
             "text": "Объявление Тибо"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://nextreset.org/codex-reset-20261229.txt",
+            "text": "NextReset"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ],
         "en": [
           {
-            "text": "Tibo announced a Codex usage reset by 4 PM PST on December 28 (00:00 UTC on December 29). The deadline has passed and the reset remains unconfirmed. "
+            "text": "After Tibo announced a Codex usage reset for December 28 Pacific time, two trackers reported restored limits on monitored accounts. NextReset confirmed its observation at 00:12 UTC on December 29. Timing for individual accounts and plan coverage remain unknown. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2137685978311720999",
             "text": "Tibo’s announcement"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://nextreset.org/codex-reset-20261229.txt",
+            "text": "NextReset"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ],
         "zh": [
           {
-            "text": "Tibo 宣布，Codex 使用额度将在太平洋标准时间12月28日下午4点前（北京时间12月29日上午8点前）重置。预计时间已过，目前尚未确认重置是否完成。 "
+            "text": "Tibo 宣布将于太平洋时间12月28日重置 Codex 额度后，两个追踪网站报告称，受监测的账号已恢复额度。NextReset 于北京时间12月29日上午8点12分确认了这一观察结果。各账号的到账时间和涉及的套餐尚不明确。 "
           },
           {
             "href": "https://x.com/thsottiaux/status/2137685978311720999",
             "text": "Tibo 的公告"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://nextreset.org/codex-reset-20261229.txt",
+            "text": "NextReset"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ]
       },
-      "execution": "unconfirmed",
-      "placement": "current"
+      "execution": "reported",
+      "placement": "history"
     },
     {
       "id": "codex-banked-2026-11-12",
@@ -590,7 +632,7 @@
       "messages": {
         "ru": [
           {
-            "text": "Тибо сообщил, что в 16:00 по тихоокеанскому времени 27 декабря (03:00 МСК 28 декабря) нажали кнопку. По его оценке, изменения должны стать заметны через 10–15 минут. Завершение праздничного сброса лимитов Codex пока не подтверждено. "
+            "text": "Тибо сообщил о запуске сброса лимитов Codex 27 декабря в 16:00 по тихоокеанскому времени (03:00 МСК 28 декабря). NextReset и Codex Reset Observatory зафиксировали восстановление лимитов на наблюдаемых аккаунтах. Время получения на каждом аккаунте и охват тарифов неизвестны. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136995950824673692",
@@ -602,11 +644,25 @@
           {
             "href": "https://x.com/thsottiaux/status/2137338978378641753",
             "text": "Сообщение Тибо"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://nextreset.org/codex-reset-history/",
+            "text": "NextReset"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ],
         "en": [
           {
-            "text": "Tibo reported that a button was pressed at 4 PM PST on December 27 (00:00 UTC on December 28). He estimated that users would notice the change after 10–15 minutes. Completion of the holiday Codex usage reset is still unconfirmed. "
+            "text": "Tibo reported that the Codex usage reset started at 4 PM PST on December 27 (00:00 UTC on December 28). NextReset and Codex Reset Observatory reported restored limits on monitored accounts. Timing for individual accounts and plan coverage remain unknown. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136995950824673692",
@@ -618,11 +674,25 @@
           {
             "href": "https://x.com/thsottiaux/status/2137338978378641753",
             "text": "Tibo’s update"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://nextreset.org/codex-reset-history/",
+            "text": "NextReset"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ],
         "zh": [
           {
-            "text": "Tibo 表示，太平洋标准时间12月27日下午4点（北京时间12月28日上午8点）已按下按钮，预计用户会在10至15分钟后看到变化。目前尚未确认此次节日 Codex 额度重置已完成。 "
+            "text": "Tibo 表示，Codex 额度重置于太平洋标准时间12月27日下午4点（北京时间12月28日上午8点）启动。NextReset 和 Codex Reset Observatory 报告称，受监测的账号已恢复额度。各账号的到账时间和涉及的套餐尚不明确。 "
           },
           {
             "href": "https://x.com/thsottiaux/status/2136995950824673692",
@@ -634,11 +704,25 @@
           {
             "href": "https://x.com/thsottiaux/status/2137338978378641753",
             "text": "Tibo 的最新说明"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://nextreset.org/codex-reset-history/",
+            "text": "NextReset"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ]
       },
-      "execution": "unconfirmed",
-      "placement": "current"
+      "execution": "reported",
+      "placement": "history"
     }
   ]
 }
