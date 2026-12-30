@@ -1,7 +1,86 @@
 {
   "schemaVersion": 1,
-  "revision": 16,
+  "revision": 17,
   "announcements": [
+    {
+      "id": "codex-reset-2026-12-29",
+      "scheduledUtc": "2026-12-30",
+      "probability": "high",
+      "kind": "full",
+      "messages": {
+        "ru": [
+          {
+            "text": "Тибо сообщил о запуске сброса лимитов Codex 29 декабря по тихоокеанскому времени. Он ожидал завершения к 18:00 по местному времени (05:00 МСК 30 декабря). Codex Reset Observatory сообщил о восстановлении недельного лимита 30 декабря в 01:50 UTC. Охват тарифов и время получения на отдельных аккаунтах неизвестны. "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137714741552595054",
+            "text": "Объявление Тибо"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2138086935554113935",
+            "text": "Сообщение о запуске"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
+          }
+        ],
+        "en": [
+          {
+            "text": "Tibo reported that the Codex usage reset was underway on December 29 Pacific time. He expected it to finish by 6 PM PST (02:00 UTC on December 30). Codex Reset Observatory reported that the weekly limit had reset at 01:50 UTC on December 30. Plan coverage and timing for individual accounts remain unknown. "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137714741552595054",
+            "text": "Tibo’s announcement"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2138086935554113935",
+            "text": "Rollout update"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
+          }
+        ],
+        "zh": [
+          {
+            "text": "Tibo 表示，Codex 额度重置已于太平洋时间12月29日启动，预计在当地时间下午6点前（北京时间12月30日上午10点前）完成。Codex Reset Observatory 报告称，周额度已于北京时间12月30日上午9点50分恢复。涉及的套餐和各账号的到账时间尚不明确。 "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2137714741552595054",
+            "text": "Tibo 的公告"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://x.com/thsottiaux/status/2138086935554113935",
+            "text": "重置进展"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
+          }
+        ]
+      },
+      "execution": "reported",
+      "placement": "history"
+    },
     {
       "id": "codex-reset-2026-12-28",
       "scheduledUtc": "2026-12-28",
