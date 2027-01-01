@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 19,
+  "revision": 20,
   "announcements": [
     {
       "id": "codex-reset-2026-12-31",
@@ -10,7 +10,7 @@
       "messages": {
         "ru": [
           {
-            "text": "Тибо анонсировал сброс лимитов Codex на 31 декабря по тихоокеанскому времени. В следующем сообщении он указал только «5pm PST». По контексту сброс ожидался 1 января в 01:00 UTC (04:00 МСК). Это время прошло, публичного подтверждения сброса пока нет. "
+            "text": "Тибо анонсировал сброс лимитов Codex на 31 декабря в 17:00 по тихоокеанскому времени (1 января в 04:00 МСК). 1 января в 01:10 UTC он сообщил о полном сбросе. Codex Reset Observatory зафиксировал восстановление недельного лимита в 01:09 UTC. Время получения на отдельных аккаунтах и охват тарифов не уточнены. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2138509638547222619",
@@ -27,13 +27,20 @@
             "text": " · "
           },
           {
-            "href": "https://retroaitracker.com/codex-resets/2026-12-31-reset-announced-2210",
-            "text": "Retro AI Tracker"
+            "href": "https://x.com/thsottiaux/status/2138805081932001443",
+            "text": "Сообщение о сбросе"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ],
         "en": [
           {
-            "text": "Tibo announced a Codex usage reset for December 31 Pacific time. His later post said only “5pm PST”. In context, the reset was expected at 01:00 UTC on January 1. That time has passed and the reset has yet to be publicly confirmed. "
+            "text": "Tibo announced a Codex usage reset for December 31 at 5 PM PST (01:00 UTC on January 1). He reported a full reset at 01:10 UTC on January 1. Codex Reset Observatory recorded a weekly limit reset at 01:09 UTC. Plan coverage and timing for individual accounts remain unspecified. "
           },
           {
             "href": "https://x.com/thsottiaux/status/2138509638547222619",
@@ -50,13 +57,20 @@
             "text": " · "
           },
           {
-            "href": "https://retroaitracker.com/codex-resets/2026-12-31-reset-announced-2210",
-            "text": "Retro AI Tracker"
+            "href": "https://x.com/thsottiaux/status/2138805081932001443",
+            "text": "Reset confirmation"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ],
         "zh": [
           {
-            "text": "Tibo 宣布将于太平洋时间12月31日重置 Codex 使用额度。随后他只写了“5pm PST”。结合上下文，预计重置时间为1月1日 01:00 UTC（北京时间上午9点）。该时间已过，目前尚无公开消息确认重置已完成。 "
+            "text": "Tibo 宣布将于太平洋时间12月31日下午5点（北京时间1月1日上午9点）重置 Codex 使用额度。1月1日 01:10 UTC，他公布了完整重置的消息。Codex Reset Observatory 记录到周额度于 01:09 UTC 恢复。适用套餐和各账户的实际生效时间尚未公布。 "
           },
           {
             "href": "https://x.com/thsottiaux/status/2138509638547222619",
@@ -73,13 +87,20 @@
             "text": " · "
           },
           {
-            "href": "https://retroaitracker.com/codex-resets/2026-12-31-reset-announced-2210",
-            "text": "Retro AI Tracker"
+            "href": "https://x.com/thsottiaux/status/2138805081932001443",
+            "text": "重置确认"
+          },
+          {
+            "text": " · "
+          },
+          {
+            "href": "https://codex.gussuriworks.com/en",
+            "text": "Codex Reset Observatory"
           }
         ]
       },
-      "execution": "unconfirmed",
-      "placement": "current"
+      "execution": "reported",
+      "placement": "history"
     },
     {
       "id": "codex-reset-2026-12-29",
